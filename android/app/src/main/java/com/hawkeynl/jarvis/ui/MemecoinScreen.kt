@@ -209,7 +209,7 @@ private fun rememberNow(): Long = rememberClock().value
 
 /** The same clock as state, so a row can read it without its parent passing the time. */
 @Composable
-private fun rememberClock(): State<Long> {
+internal fun rememberClock(): State<Long> {
     val now = remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {

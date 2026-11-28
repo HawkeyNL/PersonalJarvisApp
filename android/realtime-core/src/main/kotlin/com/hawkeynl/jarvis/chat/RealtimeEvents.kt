@@ -29,7 +29,9 @@ import kotlinx.serialization.json.jsonObject
 )
 @Serializable data class RealtimeEvent(val protocol: Int, val epoch: String, val sequence: Long, val event_id: String, val type: String, val payload: RealtimePayload)
 
-/** Event types this app reads. Keep in sync with the receivers' `when` branches. */
+/** Event types this app reads. Keep in sync with the receivers' `when` branches.
+ *  `memory.changed` stays off on purpose: the app reads it by type only, so its payload is
+ *  dropped like an unknown type's and never decoded. */
 val knownRealtimeTypes = setOf(
     "connection.ready", "conversation.created", "conversation.updated", "conversation.deleted",
     "message.created", "assistant.started", "assistant.delta", "assistant.completed", "assistant.failed",

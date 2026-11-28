@@ -157,6 +157,17 @@ interface JarvisApi {
     suspend fun decideProposal(endpoint: HomeNodeEndpoint, token: String, id: String, proposalId: String, accept: Boolean): ApiResult<RoadmapSnapshot?> =
         ApiResult.InvalidResponse("Not supported")
 
+    /** Jarvis's memory (desktop memoryApi.ts); answers pass the guards in Memory.kt. A refusal
+     *  carries Core's short `error` text, which the page maps to its own words. [before] is a
+     *  cursor Core sent (checked with isCursor). */
+    suspend fun memories(endpoint: HomeNodeEndpoint, token: String, before: String? = null): ApiResult<FactPage> =
+        ApiResult.InvalidResponse("Not supported")
+    /** Text and sensitivity, built on [revision]; HttpError(409) when the fact moved on. */
+    suspend fun updateMemory(endpoint: HomeNodeEndpoint, token: String, id: String, revision: Long, edit: FactEdit): ApiResult<Unit> =
+        ApiResult.InvalidResponse("Not supported")
+    /** HttpError(404) when the fact is already gone. */
+    suspend fun deleteMemory(endpoint: HomeNodeEndpoint, token: String, id: String): ApiResult<Unit> = ApiResult.InvalidResponse("Not supported")
+
     suspend fun androidUpdate(
         endpoint: HomeNodeEndpoint,
         token: String,
