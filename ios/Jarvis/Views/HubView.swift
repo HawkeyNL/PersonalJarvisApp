@@ -107,7 +107,6 @@ struct HomeView: View {
                     RouteList(routes: AppTab.jarvis.links.filter { $0 != .chat && $0 != .voice }) { route in
                         switch route {
                         case .conversations: return conversationsCard(model.conversations.map(\.updatedAt), now: now).line1
-                        case .memory: return "Not yet available"
                         default: return nil
                         }
                     }

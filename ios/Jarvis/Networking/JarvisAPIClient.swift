@@ -404,6 +404,25 @@ actor JarvisAPIClient {
                               expectedBinding: expectedBinding, limit: 64 * 1024, cooldown: true, response: EmptyOrJSON.self)
     }
 
+    // Memory (desktop memoryApi.ts): `before` only as Core sent it in next_before. The
+    // answers to a change are not needed: the page reloads.
+    func memories(before: String?, token: String, expectedBinding: UUID) async throws -> MemoryFacts {
+        guard let path = Memory.listPath(before: before) else { throw JarvisAPIError.invalidConfiguration }
+        return try await request(path: path, method: "GET", token: token, expectedBinding: expectedBinding,
+                                 limit: 512 * 1024, response: MemoryFacts.self)
+    }
+
+    func updateMemory(id: String, revision: Int, edit: MemoryEdit, token: String, expectedBinding: UUID) async throws {
+        guard let path = Memory.factPath(id) else { throw JarvisAPIError.invalidConfiguration }
+        _ = try await request(path: "\(path)?expected_revision=\(revision)", method: "PATCH", body: edit, token: token,
+                              expectedBinding: expectedBinding, limit: 64 * 1024, response: EmptyOrJSON.self)
+    }
+
+    func deleteMemory(id: String, token: String, expectedBinding: UUID) async throws {
+        guard let path = Memory.factPath(id) else { throw JarvisAPIError.invalidConfiguration }
+        try await delete(path, token: token, expectedBinding: expectedBinding)
+    }
+
     private func delete(_ path: String, token: String, expectedBinding: UUID) async throws {
         _ = try await request(path: path, method: "DELETE", token: token,
                               expectedBinding: expectedBinding, response: EmptyOrJSON.self)

@@ -29,6 +29,9 @@ final class JarvisAppModel: ObservableObject {
     @Published private(set) var jobProposals: [ProposalCard] = []
     /// Roadmaps answers in this conversation proposed; only Add makes one.
     @Published private(set) var roadmapProposals: [RoadmapCard] = []
+    /// Bumped on Core's `memory.changed` hint and on every realtime (re)connect: the Memory
+    /// page reloads. Core's list is the authority.
+    @Published private(set) var memoryHints = 0
     /// Each proposal (job or roadmap) shows once per session, also after a replayed event.
     private var seenProposals: Set<UUID> = []
     /// Photos in the composer, in order (ChatPhotos).
@@ -307,6 +310,16 @@ final class JarvisAppModel: ObservableObject {
     func deleteCryptoWallet(_ id: UUID) async throws { try await ownerWrite { try await self.chat.deleteCryptoWallet(id) } }
 
     func refreshCrypto() async throws { try await ownerWrite { try await self.chat.refreshCrypto() } }
+
+    // Memory: reads go through the write gate too, so a failure keeps Core's message
+    // (503 "memory is not enabled" is off, any other 503 is not).
+    func memories(before: String? = nil) async throws -> MemoryFacts { try await ownerWrite { try await self.chat.memories(before: before) } }
+
+    func updateMemory(_ id: String, revision: Int, edit: MemoryEdit) async throws {
+        try await ownerWrite { try await self.chat.updateMemory(id, revision: revision, edit: edit) }
+    }
+
+    func deleteMemory(_ id: String) async throws { try await ownerWrite { try await self.chat.deleteMemory(id) } }
 
     // The memecoin paper trader's two tightening actions, behind the same gate.
     func pauseMemecoin() async throws -> MemeAnswer { try await ownerWrite { try await self.chat.pauseMemecoin() } }
@@ -1073,6 +1086,7 @@ final class JarvisAppModel: ObservableObject {
         let payload = event.payload
         switch event.type {
         case "connection.ready":
+            memoryHints &+= 1
             do {
                 let origin = endpointStore.endpoint
                 let recovered = try await chat.recover(requests: pendingRequests.requests)
@@ -1095,6 +1109,8 @@ final class JarvisAppModel: ObservableObject {
                 if presentation.accepts(generation) { notice = "History reconciliation failed; reconnecting to retry." }
                 throw error
             }
+        case "memory.changed":
+            memoryHints &+= 1
         case "conversation.created", "conversation.updated":
             if let id = payload.id, let title = payload.title, let at = payload.updated_at {
                 conversations.removeAll { $0.id == id }

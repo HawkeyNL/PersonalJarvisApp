@@ -249,6 +249,25 @@ actor ChatService {
         return try await api.disableMemeStrategy(id: id, token: token, expectedBinding: binding)
     }
 
+    // Memory (Jarvis › Memory), bound like the job writes.
+    func memories(before: String?) async throws -> MemoryFacts {
+        let binding = await api.binding()
+        let token = try await requiredToken()
+        return try await api.memories(before: before, token: token, expectedBinding: binding)
+    }
+
+    func updateMemory(_ id: String, revision: Int, edit: MemoryEdit) async throws {
+        let binding = await api.binding()
+        let token = try await requiredToken()
+        try await api.updateMemory(id: id, revision: revision, edit: edit, token: token, expectedBinding: binding)
+    }
+
+    func deleteMemory(_ id: String) async throws {
+        let binding = await api.binding()
+        let token = try await requiredToken()
+        try await api.deleteMemory(id: id, token: token, expectedBinding: binding)
+    }
+
     private func requiredToken() async throws -> String {
         guard let token = try await loadToken() else { throw JarvisAPIError.unauthorized }
         return token

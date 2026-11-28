@@ -869,32 +869,6 @@ struct HealthPage: View {
     }
 }
 
-// MARK: - Memory
-
-/// D-Memory. Core has no browsable memory store yet: the page says so and lists
-/// the categories under Later.
-struct MemoryPage: View {
-    @ObservedObject var model: JarvisAppModel
-
-    private static let items: [NodeItem] = [
-        .planned("people", "People", "People", icon: "person.2", detail: "Who matters and how you know them."),
-        .planned("projects", "Projects", "Projects", icon: "folder", detail: "Everything about what you build."),
-        .planned("preferences", "Preferences", "Preferences", icon: "heart", detail: "How you like things done."),
-        .planned("knowledge", "Knowledge", "Knowledge", icon: "book", detail: "Notes, clips and saved insights."),
-        .planned("routines", "Routines", "Routines", icon: "repeat", detail: "Your habits and recurring days."),
-        .planned("ideas", "Ideas", "Ideas", icon: "lightbulb", detail: "Sparks worth coming back to."),
-    ]
-
-    var body: some View {
-        PageScaffold(title: "Memory", subtitle: "What Jarvis remembers") {
-            UnavailableState(title: "No memory store yet",
-                             detail: "Core keeps your conversations but has no browsable memory store yet, so there is nothing to show here.",
-                             symbol: "brain")
-            LaterList(items: Self.items)
-        }
-    }
-}
-
 // MARK: - Devices and context
 
 /// D-Devices: the devices linked to the Home Node, Revoke for the other active
