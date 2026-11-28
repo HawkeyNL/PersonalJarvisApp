@@ -154,6 +154,39 @@ mod tests {
     }
 
     #[test]
+    fn memory_changed_reaches_the_webview_without_text() {
+        let id = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+        for (revision, payload) in [
+            (Some(3), serde_json::json!({ "id": id, "revision": 3 })),
+            (None, serde_json::json!({ "id": id, "revision": null })),
+        ] {
+            let event = decode(&frame(2, "memory.changed", payload.clone()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                event.event,
+                Event::MemoryChanged {
+                    id: id.into(),
+                    revision
+                }
+            );
+            // The Memory page reloads on `type`; nothing else is passed on.
+            let emitted = serde_json::to_value(&event).unwrap();
+            assert_eq!(emitted["type"], "memory.changed");
+            assert_eq!(emitted["payload"], payload);
+        }
+        // A known type with a bad payload stays malformed.
+        assert_eq!(
+            decode(&frame(
+                3,
+                "memory.changed",
+                serde_json::json!({ "revision": 1 })
+            )),
+            Err(())
+        );
+    }
+
+    #[test]
     fn chat_proposals_reach_the_webview() {
         let payload = serde_json::json!({
             "run": {
