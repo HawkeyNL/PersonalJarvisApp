@@ -40,7 +40,7 @@ test("node pages: a section list and one card, no orb stage", () => {
   assert.match(node, /<nav class="np-sections"/);
   assert.match(node, /:aria-current="item\.id === selected \? 'true' : undefined"/);
   for (const view of ["Agents.vue", "Integrations.vue", "Health.vue"]) assert.match(read(`views/${view}`), /<NodePage /, view);
-  // Memory has no store to browse: a plain empty state, no section list.
+  // Memory is a plain list page with an empty state, no section list.
   const memory = read("views/Memory.vue");
   assert.doesNotMatch(memory, /NodePage/);
   assert.match(memory, /class="card empty"/);
