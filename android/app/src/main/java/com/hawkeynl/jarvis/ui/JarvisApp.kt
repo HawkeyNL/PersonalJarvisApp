@@ -141,7 +141,7 @@ private fun AuthenticatedShell(
                 Screen.HEALTH -> key(state.healthNode) {
                     HealthScreen(state, data, navigate, core::refreshHealth, actions::checkConnection, modelControls, state.healthNode)
                 }
-                Screen.MEMORY -> MemoryScreen(navigate)
+                Screen.MEMORY -> MemoryScreen(actions, navigate)
                 Screen.ROADMAPS -> RoadmapsScreen(actions, navigate)
                 Screen.JOBS -> JobsScreen(actions, navigate)
                 Screen.CONTEXT -> ContextScreen(data, navigate, core::refreshContext) { id ->

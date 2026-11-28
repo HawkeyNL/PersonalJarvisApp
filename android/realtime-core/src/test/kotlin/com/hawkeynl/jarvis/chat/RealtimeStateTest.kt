@@ -96,6 +96,21 @@ class RealtimeStateTest {
         assertEquals("Hi", delta.payload.text)
         assertTrue(cursor.accept(delta))
     }
+    @Test fun memoryChangedIsReadByTypeOnlyWhateverItsPayload() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        fun frame(n: Long, payload: String, type: String = "memory.changed") =
+            """{"protocol":1,"epoch":"$epoch","sequence":$n,"event_id":"${UUID(0, n)}","type":"$type","payload":$payload}"""
+        val cursor = RealtimeCursor()
+        assertTrue(cursor.accept(decodeRealtimeEvent(json, frame(1, "{}", "connection.ready"))))
+        val payloads = listOf("""{"id":"${UUID(1, 1)}","revision":2}""", """{"id":5,"revision":"x"}""", """{"id":{},"text":[1]}""", "[]", "null", "7")
+        for ((i, payload) in payloads.withIndex()) {
+            val event = decodeRealtimeEvent(json, frame(i + 2L, payload))
+            assertEquals("memory.changed", event.type)
+            assertEquals(RealtimePayload(), event.payload)
+            assertTrue(cursor.accept(event))
+        }
+        assertFalse("memory.changed" in knownRealtimeTypes)
+    }
     @Test fun malformedFramesStillFail() {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         for (text in listOf(

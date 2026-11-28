@@ -189,6 +189,11 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
     // Apart from [state]: it changes many times a second while listening.
     private val _micLevel = MutableStateFlow(0f)
     val micLevel: StateFlow<Float> = _micLevel.asStateFlow()
+    // Apart from [state]: only the Memory page follows it.
+    private val _memoryHints = MutableStateFlow(0)
+    /** Bumped on Core's `memory.changed` hint and on every realtime (re)connect: the Memory page
+     *  reads its facts again. */
+    val memoryHints: StateFlow<Int> = _memoryHints.asStateFlow()
 
     init {
         container.localSpeech.rate = _state.value.voiceRate
@@ -1013,6 +1018,7 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
         container.realtime.start(viewModelScope, endpoint, disconnected = { speech.stop() }) { event ->
             if (_state.value.endpoint != endpoint || _state.value.locked || !_state.value.authenticated) return@start
             if (passesToSpeech(_state.value.listening, event.type)) speech.event(event)
+            if (com.hawkeynl.jarvis.network.Memory.isHint(event.type)) _memoryHints.update { it + 1 }
             if (event.type == "connection.ready") {
                 val recovered = container.realtime.recover(endpoint, pending.requests())
                 if (_state.value.endpoint != endpoint || _state.value.locked || !_state.value.authenticated) return@start

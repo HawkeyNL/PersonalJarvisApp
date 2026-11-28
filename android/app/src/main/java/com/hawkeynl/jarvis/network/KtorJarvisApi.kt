@@ -568,6 +568,33 @@ class KtorJarvisApi(
         }
     }
 
+    override suspend fun memories(endpoint: HomeNodeEndpoint, token: String, before: String?): ApiResult<FactPage> {
+        if (before != null && !isCursor(before)) return ApiResult.InvalidResponse("Invalid cursor")
+        return jobCall({ requireNotNull(Memory.readPage(it)) }, coreError = true) {
+            client.prepareGet(endpoint.url(Memory.PATH)) {
+                bearerAuth(token)
+                parameter("limit", Memory.PAGE_SIZE)
+                if (before != null) parameter("before", before)
+            }
+        }
+    }
+
+    override suspend fun updateMemory(endpoint: HomeNodeEndpoint, token: String, id: String, revision: Long, edit: FactEdit): ApiResult<Unit> {
+        if (!Memory.isFactId(id) || revision < 0) return ApiResult.InvalidResponse(INVALID_MEMORY_ID)
+        // Only the status matters (the page reloads); the body is read within the bound and dropped.
+        return jobCall({ }, coreError = true) {
+            client.preparePatch(endpoint.url("${Memory.PATH}/$id")) {
+                bearerAuth(token); parameter("expected_revision", revision)
+                setBody(TextContent(edit.json().toString(), ContentType.Application.Json))
+            }
+        }
+    }
+
+    override suspend fun deleteMemory(endpoint: HomeNodeEndpoint, token: String, id: String): ApiResult<Unit> {
+        if (!Memory.isFactId(id)) return ApiResult.InvalidResponse(INVALID_MEMORY_ID)
+        return jobCall({ }, coreError = true) { client.prepareDelete(endpoint.url("${Memory.PATH}/$id")) { bearerAuth(token) } }
+    }
+
     /** A Jobs or Roadmaps call: the answer is read within [limit] and passed through [read],
      *  which throws IllegalArgumentException for a shape the guards refuse. An answer over the
      *  limit fails closed, also for a write. [coreError]: a refusal carries Core's short
@@ -686,6 +713,7 @@ class KtorJarvisApi(
             return out.toByteArray()
         }
 
+        private const val INVALID_MEMORY_ID = "Invalid memory id"
         private const val PAIRING_PASSWORD_NOT_SET = "pairing_password_not_set"
         const val PAIRING_PASSWORD_NOT_SET_MESSAGE = "Set an account password on an active device first."
 
