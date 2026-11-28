@@ -380,6 +380,7 @@ fn authenticated_api_path(path: &str) -> bool {
         "/v1/roadmaps",
         "/v1/jobs",
         "/v1/photos",
+        "/v1/memories",
     ];
     shared.iter().chain(ACCOUNT_ADMIN_ROUTES).any(|prefix| {
         route == *prefix
@@ -430,11 +431,24 @@ fn native_only_route(path: &str) -> bool {
 
 /// Whether the webview proxy may send `method` to `path`: never to a
 /// native-only route, only GET to a read-only one, and PATCH only to the
-/// roadmap, job and photo routes, so a PATCH route Core adds elsewhere needs
-/// a review here. Photo bytes go through `photo_upload` and `photo_get`; the
-/// proxy only keeps (PATCH) or deletes one photo.
+/// roadmap, job, photo and memory routes, so a PATCH route Core adds
+/// elsewhere needs a review here. Photo bytes go through `photo_upload` and
+/// `photo_get`; the proxy only keeps (PATCH) or deletes one photo.
 fn proxy_method_allowed(method: &reqwest::Method, path: &str) -> bool {
     let route = path.split('?').next().unwrap_or(path);
+    if route == "/v1/memories" || route.starts_with("/v1/memories/") {
+        // List the facts, or edit or delete exactly one: Core has no create
+        // route, and a memory sub-route it adds later needs a review here.
+        return match route.strip_prefix("/v1/memories/") {
+            None => method == reqwest::Method::GET,
+            // Hyphenated ids only: no simple, braced or urn form.
+            Some(id) => {
+                id.len() == 36
+                    && uuid::Uuid::try_parse(id).is_ok()
+                    && (method == reqwest::Method::PATCH || method == reqwest::Method::DELETE)
+            }
+        };
+    }
     if route == "/v1/photos" || route.starts_with("/v1/photos/") {
         // Exactly one photo id: a photo sub-route Core adds later needs a review here.
         return route
@@ -1428,6 +1442,36 @@ mod tests {
                 assert!(!proxy_method_allowed(&method, path), "{method} {path}");
             }
         }
+    }
+
+    #[test]
+    fn webview_proxy_lists_edits_or_deletes_memories() {
+        use reqwest::Method;
+        let fact = "/v1/memories/0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b";
+        let edit = format!("{fact}?expected_revision=3");
+        assert!(authenticated_api_path("/v1/memories?limit=50&before=abc"));
+        assert!(authenticated_api_path(fact));
+        assert!(!authenticated_api_path("/v1/memoriesx"));
+        assert!(proxy_method_allowed(&Method::GET, "/v1/memories?limit=50"));
+        assert!(proxy_method_allowed(&Method::PATCH, &edit));
+        assert!(proxy_method_allowed(&Method::DELETE, fact));
+        for method in [Method::POST, Method::PATCH, Method::DELETE] {
+            assert!(!proxy_method_allowed(&method, "/v1/memories"), "{method}");
+        }
+        for method in [Method::GET, Method::POST, Method::PATCH, Method::DELETE] {
+            for path in [
+                "/v1/memories/",
+                "/v1/memories/a",
+                "/v1/memories/0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b/x",
+                "/v1/memories/0b6f3c2e8d1a4f5e9c3b2a1d0e9f8c7b",
+                "/v1/memories/{0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b}",
+                "/v1/memories/urn:uuid:0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b",
+            ] {
+                assert!(!proxy_method_allowed(&method, path), "{method} {path}");
+            }
+        }
+        assert!(!proxy_method_allowed(&Method::GET, fact));
+        assert!(!proxy_method_allowed(&Method::POST, fact));
     }
 
     #[test]
