@@ -1472,6 +1472,22 @@ mod tests {
         }
         assert!(!proxy_method_allowed(&Method::GET, fact));
         assert!(!proxy_method_allowed(&Method::POST, fact));
+        // Path tricks: refused by the path check or the method rule.
+        let sent = |method: &Method, path: &str| {
+            authenticated_api_path(path) && proxy_method_allowed(method, path)
+        };
+        let id = "0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b";
+        for method in [Method::GET, Method::POST, Method::PATCH, Method::DELETE] {
+            for path in [
+                "/v1/memories/%2e%2e".to_string(),
+                format!("/v1/memories//{id}"),
+                "/v1/Memories".to_string(),
+                format!("/v1/memories/{id}/../x"),
+            ] {
+                assert!(!sent(&method, &path), "{method} {path}");
+            }
+        }
+        assert!(!sent(&Method::POST, "/v1/memories?x=1"));
     }
 
     #[test]

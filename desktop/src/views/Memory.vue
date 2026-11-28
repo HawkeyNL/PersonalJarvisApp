@@ -40,6 +40,7 @@ void load();
 useMemoryRefetch(() => void load());
 
 async function loadOlder(): Promise<void> {
+  if (locked.value) return;
   const before = state.value.kind === "ok" ? state.value.data.next : null;
   if (!before || older.value.loading) return;
   const id = seq;
@@ -73,6 +74,7 @@ async function startEdit(fact: Fact): Promise<void> {
 }
 
 async function save(): Promise<void> {
+  if (locked.value) return;
   const draft = editing.value;
   if (!draft || busy.value) return;
   const edit = factEdit(draft.text, draft.sensitivity);
@@ -103,6 +105,7 @@ async function save(): Promise<void> {
 }
 
 async function remove(fact: Fact): Promise<void> {
+  if (locked.value) return;
   if (busy.value) return;
   busy.value = true;
   notice.value = "";
