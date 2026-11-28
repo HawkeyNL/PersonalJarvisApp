@@ -2185,7 +2185,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "jarvis-client-core"
 version = "0.1.0"
-source = "git+https://github.com/HawkeyNL/PersonalJarvis.git?rev=dddc062d048fd5870d2b06abab60992f1733c267#dddc062d048fd5870d2b06abab60992f1733c267"
+source = "git+https://github.com/HawkeyNL/PersonalJarvis.git?rev=204940817f6de4301aaab9ff9ed08a08a9a7df27#204940817f6de4301aaab9ff9ed08a08a9a7df27"
 dependencies = [
  "hex",
  "serde",
