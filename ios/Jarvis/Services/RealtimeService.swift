@@ -49,7 +49,11 @@ struct RealtimeEvent: Decodable {
         "connection.ready", "conversation.created", "conversation.updated", "conversation.deleted",
         "message.created", "assistant.started", "assistant.delta", "assistant.completed", "assistant.failed",
         "voice.owner_changed", "voice.started", "voice.stopped", "voice.failed",
+        "memory.changed",
     ]
+    /// Known types whose payload is never read: a hint to reload, so a payload this build
+    /// cannot read never fails the event.
+    static let hintTypes: Set<String> = ["memory.changed"]
     private enum CodingKeys: String, CodingKey { case `protocol`, epoch, sequence, event_id, type, payload }
 
     /// A newer Core may add event types. Their payload fields can reuse names with
@@ -62,7 +66,7 @@ struct RealtimeEvent: Decodable {
         sequence = try c.decode(UInt64.self, forKey: .sequence)
         event_id = try c.decode(UUID.self, forKey: .event_id)
         type = try c.decode(String.self, forKey: .type)
-        payload = try Self.knownTypes.contains(type) ? c.decode(RealtimePayload.self, forKey: .payload) : RealtimePayload()
+        payload = try Self.knownTypes.contains(type) && !Self.hintTypes.contains(type) ? c.decode(RealtimePayload.self, forKey: .payload) : RealtimePayload()
     }
 }
 struct RealtimeCapability: Decodable { let `protocol`: Int; let asynchronous_chat: Bool }
