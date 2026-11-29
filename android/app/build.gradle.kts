@@ -27,7 +27,7 @@ val releaseSigningConfigured = listOf(
 android {
     namespace = "com.hawkeynl.jarvis"
     compileSdk = 37
-    compileSdkMinor = 0
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "com.hawkeynl.jarvis"

@@ -28,6 +28,6 @@ class ReleaseConfigTests(unittest.TestCase):
                 config_module.release_config(key)
 
     def test_android_release_uses_the_same_sdk_as_successful_ci(self):
-        command = 'sdkmanager "platforms;android-37.0" "build-tools;36.0.0"'
+        command = 'sdkmanager "platforms;android-37.1" "build-tools;36.0.0"'
         for name in ['ci.yml', 'release.yml']:
             self.assertIn(command, (ROOT / '.github/workflows' / name).read_text())
