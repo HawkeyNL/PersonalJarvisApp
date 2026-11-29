@@ -328,7 +328,7 @@ jobs:
           cmdline-tools-version: '12266719'
           packages: 'platform-tools'
       - name: Install Android SDK
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
       - name: Materialize ephemeral release keystore
         env:
           ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
