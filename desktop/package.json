@@ -25,7 +25,7 @@
     "onnxruntime-web": "^1.31.1",
     "pinia": "^4.1.0",
     "vue": "^3.5.45",
-    "vue-router": "^4.4.0"
+    "vue-router": "^5.5.2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
