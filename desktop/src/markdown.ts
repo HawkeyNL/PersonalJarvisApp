@@ -23,7 +23,7 @@ const md = new MarkdownIt({
 // the parser; both parts are escaped here).
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
-  const src = token.attrGet("src") ?? "";
+  const src = String(token.attrGet("src") ?? "");
   const label = self.renderInlineAsText(token.children ?? [], options, env) || src;
   return `<a href="${md.utils.escapeHtml(src)}">${md.utils.escapeHtml(label)}</a>`;
 };
