@@ -130,6 +130,8 @@ struct ProgressMeter: View {
 /// decorative; the list below names every value, so colour is never the only key.
 private struct AllocationBar: View {
     let slices: [Trading.AllocationSlice]
+    /// False: the page shows its own heading.
+    var header = true
 
     /// Positions get the accent at falling strength; crypto and the rest stay neutral.
     private func color(_ slice: Trading.AllocationSlice, _ index: Int) -> Color {
@@ -140,20 +142,24 @@ private struct AllocationBar: View {
         }
     }
 
+    private var title: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Text("Allocation").font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                Spacer()
+                Text("Calculation from position weights").font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+            }
+            VStack(alignment: .leading, spacing: JV.Space.xxs) {
+                Text("Allocation").font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                Text("Calculation from position weights").font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: JV.Space.xs) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Text("Allocation").font(JV.font(13)).foregroundStyle(JV.textPrimary)
-                    Spacer()
-                    Text("Calculation from position weights").font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
-                }
-                VStack(alignment: .leading, spacing: JV.Space.xxs) {
-                    Text("Allocation").font(JV.font(13)).foregroundStyle(JV.textPrimary)
-                    Text("Calculation from position weights").font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
-                }
-            }
-            .accessibilityElement(children: .combine)
+            if header { title }
             GeometryReader { geometry in
                 let total = max(100, slices.reduce(0) { $0 + $1.pct })
                 let width = geometry.size.width - CGFloat(slices.count - 1) * 2
@@ -678,10 +684,10 @@ private struct StocksPage: View {
                     .accessibilityElement(children: .combine)
                 }
                 tradingNote("The mark is your target. Computed by code from your IBKR positions; Jarvis never sells just to rebalance.")
-            } else if !slices.isEmpty {
-                AllocationBar(slices: slices)
             } else {
-                tradingNote("No position weights from Core yet.")
+                // A plain heading, so heading navigation finds the section.
+                TitleBadgeRow(title: "Allocation", badge: Badge(text: "Calculation", style: .accent, dot: false))
+                if slices.isEmpty { tradingNote("No position weights from Core yet.") } else { AllocationBar(slices: slices, header: false) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
