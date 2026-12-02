@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 import UIKit
 
@@ -729,7 +730,7 @@ struct HealthPage: View {
             NodeItem(id: "node", label: "Home Node", title: "Home Node", icon: "house",
                      detail: "The machine Jarvis runs on: hardware inventory, live load and installed tools.", tone: node.0, status: node.1),
             NodeItem(id: "usage", label: "Usage", title: "Usage", icon: "chart.line.uptrend.xyaxis",
-                     detail: "Monthly spend against the hard budget, with token use per backend.", tone: spend.0, status: spend.1),
+                     detail: "Monthly spend against the hard budget, with cost per day and use per backend and model.", tone: spend.0, status: spend.1),
             NodeItem(id: "services", label: "Services", title: "Services and disks", icon: "internaldrive",
                      detail: "The Jarvis services on your Home Node and the free space on its disks.", tone: svc.0, status: svc.1),
         ]
@@ -770,11 +771,26 @@ struct HealthPage: View {
                             TileData(label: "Tokens", value: u.total_tokens.map(formatCompact) ?? "—"),
                             TileData(label: "Latency p95", value: formatMs(u.latency_p95_ms)),
                         ])
+                        ListSection(title: "Cost per day · current calendar month") {
+                            if let days = u.daily, !days.isEmpty {
+                                DailyCostChart(days: days)
+                            } else {
+                                Text("No daily statistics yet.").font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                            }
+                        }
                         ListSection(title: "By backend") {
                             ActivityList(rows: (u.by_backend ?? []).map { backend in
                                 ActivityRow(id: backend.backend, symbol: "sparkles", title: backend.backend,
                                             detail: backend.total_tokens.map { "\(formatCompact($0)) tokens" },
                                             time: formatEuro(backend.spent_eur), tone: .ok, toneLabel: "Used this month", badge: false)
+                            }, emptyText: "No usage this month.")
+                        }
+                        ListSection(title: "By model") {
+                            ActivityList(rows: (u.by_model ?? []).enumerated().map { index, row in
+                                ActivityRow(id: "\(index)-\(row.backend)-\(row.model ?? "")", symbol: "sparkles",
+                                            title: row.model.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown model",
+                                            detail: row.total_tokens.map { "\(row.backend) · \(formatCompact($0)) tokens" } ?? row.backend,
+                                            time: formatEuro(row.spent_eur), tone: .ok, toneLabel: "Used this month", badge: false)
                             }, emptyText: "No usage this month.")
                         }
                     }
@@ -866,6 +882,42 @@ struct HealthPage: View {
         self.usage = results.1
         self.services = results.2
         self.audit = results.3.map(\.entries)
+    }
+}
+
+/// Cost per day as bars (Swift Charts, no animation). VoiceOver reads the summary; the
+/// disclosure lists every day as text.
+private struct DailyCostChart: View {
+    let days: [DailyUsage]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: JV.Space.sm) {
+            Chart(days, id: \.day) { day in
+                BarMark(x: .value("Day", day.day), y: .value("Cost", day.spent_eur)).foregroundStyle(JV.chartAccent)
+            }
+            .chartXAxis(.hidden)
+            .frame(height: 160)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: dailyCostSummary(days)))
+            HStack {
+                Text(verbatim: days.first?.day ?? "")
+                Spacer(minLength: JV.Space.xs)
+                Text(verbatim: days.last?.day ?? "")
+            }
+            .font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+            .accessibilityHidden(true)
+            DisclosureGroup("Daily values") {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(days, id: \.day) { day in
+                        Text(verbatim: "\(day.day) · \(formatEuro(day.spent_eur))").font(JV.mono(12)).foregroundStyle(JV.textPrimary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(JV.font(13))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jvCard(padding: JV.Space.md)
     }
 }
 

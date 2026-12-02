@@ -646,10 +646,28 @@ struct UsageSummary: Decodable {
     let failures: Int?
     let latency_p95_ms: Double?
     let by_backend: [BackendUsage]?
+    /// Absent on an older Core; read as empty. Core keeps only the current calendar month.
+    let daily: [DailyUsage]?
+    let by_model: [ModelUsage]?
 }
 
 struct BackendUsage: Decodable {
     let backend: String
+    let spent_eur: Double
+    let total_tokens: Int?
+}
+
+/// One `daily` row; `day` is `YYYY-MM-DD`.
+struct DailyUsage: Decodable, Equatable {
+    let day: String
+    let spent_eur: Double
+    let total_tokens: Int?
+}
+
+/// One `by_model` row; Core sends `model: null` when the call had no model id.
+struct ModelUsage: Decodable, Equatable {
+    let backend: String
+    let model: String?
     let spent_eur: Double
     let total_tokens: Int?
 }

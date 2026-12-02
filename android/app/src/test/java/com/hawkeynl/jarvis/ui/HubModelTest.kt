@@ -5,6 +5,7 @@ import com.hawkeynl.jarvis.network.AgentsResponse
 import com.hawkeynl.jarvis.network.Availability
 import com.hawkeynl.jarvis.network.CodingSession
 import com.hawkeynl.jarvis.network.ConnectionState
+import com.hawkeynl.jarvis.network.DailyUsage
 import com.hawkeynl.jarvis.network.DiskStatus
 import com.hawkeynl.jarvis.network.IbkrError
 import com.hawkeynl.jarvis.network.IbkrLink
@@ -292,5 +293,18 @@ class HubModelTest {
         // Only active devices.
         assertFalse(revocable(LinkedDevice("ef56", status = "revoked"), "CD34"))
         assertFalse(revocable(LinkedDevice("ef56"), "CD34"))
+    }
+
+    @Test
+    fun `daily cost summary names the month total and the first highest day`() {
+        assertEquals("No spend recorded this calendar month.", dailyCostSummary(emptyList()))
+        assertEquals(
+            "€0.40 spent this calendar month over 1 day, highest day €0.40 on 2026-12-01.",
+            dailyCostSummary(listOf(DailyUsage("2026-12-01", 0.4, 10))),
+        )
+        assertEquals(
+            "€2.50 spent this calendar month over 3 days, highest day €1.00 on 2026-12-02.",
+            dailyCostSummary(listOf(DailyUsage("2026-12-01", 0.5), DailyUsage("2026-12-02", 1.0), DailyUsage("2026-12-03", 1.0))),
+        )
     }
 }
