@@ -205,10 +205,10 @@ final class MemecoinTests: XCTestCase {
 
     func testCore0026CodesHaveLabelsAndUnknownCodesFallBack() {
         let cases: [([String: String], [String: String])] = [
-            (Memecoin.rejectReasons, ["creator_holds_too_much": "Creator holds over 5%", "bundled_launch": "Bundled launch", "creator_selling": "Creator selling"]),
+            (Memecoin.rejectReasons, ["creator_holds_too_much": "Creator holds too much", "bundled_launch": "Bundled launch", "creator_selling": "Creator selling"]),
             (Memecoin.exitReasons, ["leader_exit": "Copied wallet sold", "rug_exit": "Rug warning"]),
-            (Memecoin.copySkipReasons, ["price_ran": "Price ran before our fill", "stale": "Signal too old", "leader_already_out": "Leader already sold", "small_leader": "Leader's trade too small", "queue_full": "Signal queue full", "filter": "Failed the token filters", "caps": "Risk limit reached", "paused": "Trading paused", "disabled": "Copying disabled"]),
-            (Memecoin.copyDropReasons, ["drawdown": "Drawdown too deep", "losing_streak": "Losing streak", "rug_exposure": "Traded rugged tokens", "front_runs_copiers": "Front-runs copiers", "too_fast": "Too fast (holds < 30 s)", "inactive": "Inactive", "clustered": "Linked to other wallets", "claude_review": "Dropped after Claude review"]),
+            (Memecoin.copySkipReasons, ["price_ran": "Price moved up before our fill", "stale": "Signal too old", "leader_already_out": "Leader already sold", "small_leader": "Leader's trade too small", "queue_full": "Signal queue full", "filter": "Failed the token filters", "caps": "Risk limit reached", "paused": "Trading paused", "disabled": "Copying disabled"]),
+            (Memecoin.copyDropReasons, ["drawdown": "Drawdown too deep", "losing_streak": "Losing streak", "rug_exposure": "Copies hit rug exits", "front_runs_copiers": "Front-runs copiers", "too_fast": "Holds too briefly to copy", "inactive": "Inactive", "clustered": "Trades in step with a better wallet", "claude_review": "Dropped after Claude review"]),
             (Memecoin.copyWalletStatuses, ["candidate": "Candidate", "probation": "On probation", "followed": "Followed", "dropped": "Dropped"]),
             (Memecoin.copyWalletSources, ["owner": "Added by you", "discovered": "Discovered"]),
         ]

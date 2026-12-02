@@ -187,10 +187,10 @@ test("display helpers", () => {
 
 test("Core 0026 reason, status and source codes have labels; unknown codes fall back to the code", () => {
   const cases = [
-    [REJECT_REASONS, { creator_holds_too_much: "Creator holds over 5%", bundled_launch: "Bundled launch", creator_selling: "Creator selling" }],
+    [REJECT_REASONS, { creator_holds_too_much: "Creator holds too much", bundled_launch: "Bundled launch", creator_selling: "Creator selling" }],
     [EXIT_REASONS, { leader_exit: "Copied wallet sold", rug_exit: "Rug warning" }],
-    [COPY_SKIP_REASONS, { price_ran: "Price ran before our fill", stale: "Signal too old", leader_already_out: "Leader already sold", small_leader: "Leader's trade too small", queue_full: "Signal queue full", filter: "Failed the token filters", caps: "Risk limit reached", paused: "Trading paused", disabled: "Copying disabled" }],
-    [COPY_DROP_REASONS, { drawdown: "Drawdown too deep", losing_streak: "Losing streak", rug_exposure: "Traded rugged tokens", front_runs_copiers: "Front-runs copiers", too_fast: "Too fast (holds < 30 s)", inactive: "Inactive", clustered: "Linked to other wallets", claude_review: "Dropped after Claude review" }],
+    [COPY_SKIP_REASONS, { price_ran: "Price moved up before our fill", stale: "Signal too old", leader_already_out: "Leader already sold", small_leader: "Leader's trade too small", queue_full: "Signal queue full", filter: "Failed the token filters", caps: "Risk limit reached", paused: "Trading paused", disabled: "Copying disabled" }],
+    [COPY_DROP_REASONS, { drawdown: "Drawdown too deep", losing_streak: "Losing streak", rug_exposure: "Copies hit rug exits", front_runs_copiers: "Front-runs copiers", too_fast: "Holds too briefly to copy", inactive: "Inactive", clustered: "Trades in step with a better wallet", claude_review: "Dropped after Claude review" }],
     [COPY_WALLET_STATUSES, { candidate: "Candidate", probation: "On probation", followed: "Followed", dropped: "Dropped" }],
     [COPY_WALLET_SOURCES, { owner: "Added by you", discovered: "Discovered" }],
   ];

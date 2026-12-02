@@ -464,7 +464,7 @@ val REJECT_REASONS = mapOf(
     "holder_concentration_too_high" to "Top holders own too much",
     "no_sell_route" to "No route to sell",
     "sell_impact_too_high" to "Selling moves the price too much",
-    "creator_holds_too_much" to "Creator holds over 5%",
+    "creator_holds_too_much" to "Creator holds too much",
     "bundled_launch" to "Bundled launch",
     "creator_selling" to "Creator selling",
 )
@@ -482,7 +482,7 @@ val EXIT_REASONS = mapOf(
 
 /** Why a copy wallet's swap was not copied. */
 val COPY_SKIP_REASONS = mapOf(
-    "price_ran" to "Price ran before our fill",
+    "price_ran" to "Price moved up before our fill",
     "stale" to "Signal too old",
     "leader_already_out" to "Leader already sold",
     "small_leader" to "Leader's trade too small",
@@ -497,11 +497,11 @@ val COPY_SKIP_REASONS = mapOf(
 val COPY_DROP_REASONS = mapOf(
     "drawdown" to "Drawdown too deep",
     "losing_streak" to "Losing streak",
-    "rug_exposure" to "Traded rugged tokens",
+    "rug_exposure" to "Copies hit rug exits",
     "front_runs_copiers" to "Front-runs copiers",
-    "too_fast" to "Too fast (holds < 30 s)",
+    "too_fast" to "Holds too briefly to copy",
     "inactive" to "Inactive",
-    "clustered" to "Linked to other wallets",
+    "clustered" to "Trades in step with a better wallet",
     "claude_review" to "Dropped after Claude review",
 )
 

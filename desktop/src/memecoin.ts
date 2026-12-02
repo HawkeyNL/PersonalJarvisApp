@@ -496,7 +496,7 @@ export const REJECT_REASONS: Record<string, string> = {
   holder_concentration_too_high: "Top holders own too much",
   no_sell_route: "No route to sell",
   sell_impact_too_high: "Selling moves the price too much",
-  creator_holds_too_much: "Creator holds over 5%",
+  creator_holds_too_much: "Creator holds too much",
   bundled_launch: "Bundled launch",
   creator_selling: "Creator selling",
 };
@@ -514,7 +514,7 @@ export const EXIT_REASONS: Record<string, string> = {
 
 /** Why a copy wallet's swap was not copied. */
 export const COPY_SKIP_REASONS: Record<string, string> = {
-  price_ran: "Price ran before our fill",
+  price_ran: "Price moved up before our fill",
   stale: "Signal too old",
   leader_already_out: "Leader already sold",
   small_leader: "Leader's trade too small",
@@ -529,11 +529,11 @@ export const COPY_SKIP_REASONS: Record<string, string> = {
 export const COPY_DROP_REASONS: Record<string, string> = {
   drawdown: "Drawdown too deep",
   losing_streak: "Losing streak",
-  rug_exposure: "Traded rugged tokens",
+  rug_exposure: "Copies hit rug exits",
   front_runs_copiers: "Front-runs copiers",
-  too_fast: "Too fast (holds < 30 s)",
+  too_fast: "Holds too briefly to copy",
   inactive: "Inactive",
-  clustered: "Linked to other wallets",
+  clustered: "Trades in step with a better wallet",
   claude_review: "Dropped after Claude review",
 };
 

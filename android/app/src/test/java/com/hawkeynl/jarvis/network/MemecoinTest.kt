@@ -187,10 +187,10 @@ class MemecoinTest {
     @Test
     fun `Core 0026 reason, status and source codes have labels and unknown codes fall back`() {
         val cases = listOf(
-            REJECT_REASONS to mapOf("creator_holds_too_much" to "Creator holds over 5%", "bundled_launch" to "Bundled launch", "creator_selling" to "Creator selling"),
+            REJECT_REASONS to mapOf("creator_holds_too_much" to "Creator holds too much", "bundled_launch" to "Bundled launch", "creator_selling" to "Creator selling"),
             EXIT_REASONS to mapOf("leader_exit" to "Copied wallet sold", "rug_exit" to "Rug warning"),
-            COPY_SKIP_REASONS to mapOf("price_ran" to "Price ran before our fill", "stale" to "Signal too old", "leader_already_out" to "Leader already sold", "small_leader" to "Leader's trade too small", "queue_full" to "Signal queue full", "filter" to "Failed the token filters", "caps" to "Risk limit reached", "paused" to "Trading paused", "disabled" to "Copying disabled"),
-            COPY_DROP_REASONS to mapOf("drawdown" to "Drawdown too deep", "losing_streak" to "Losing streak", "rug_exposure" to "Traded rugged tokens", "front_runs_copiers" to "Front-runs copiers", "too_fast" to "Too fast (holds < 30 s)", "inactive" to "Inactive", "clustered" to "Linked to other wallets", "claude_review" to "Dropped after Claude review"),
+            COPY_SKIP_REASONS to mapOf("price_ran" to "Price moved up before our fill", "stale" to "Signal too old", "leader_already_out" to "Leader already sold", "small_leader" to "Leader's trade too small", "queue_full" to "Signal queue full", "filter" to "Failed the token filters", "caps" to "Risk limit reached", "paused" to "Trading paused", "disabled" to "Copying disabled"),
+            COPY_DROP_REASONS to mapOf("drawdown" to "Drawdown too deep", "losing_streak" to "Losing streak", "rug_exposure" to "Copies hit rug exits", "front_runs_copiers" to "Front-runs copiers", "too_fast" to "Holds too briefly to copy", "inactive" to "Inactive", "clustered" to "Trades in step with a better wallet", "claude_review" to "Dropped after Claude review"),
             COPY_WALLET_STATUSES to mapOf("candidate" to "Candidate", "probation" to "On probation", "followed" to "Followed", "dropped" to "Dropped"),
             COPY_WALLET_SOURCES to mapOf("owner" to "Added by you", "discovered" to "Discovered"),
         )
