@@ -776,6 +776,8 @@ struct HealthPage: View {
                                 DailyCostChart(days: days)
                             } else {
                                 Text("No daily statistics yet.").font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .jvCard(padding: JV.Space.md)
                             }
                         }
                         ListSection(title: "By backend") {
@@ -888,6 +890,7 @@ struct HealthPage: View {
 /// Cost per day as bars (Swift Charts, no animation). VoiceOver reads the summary; the
 /// disclosure lists every day as text.
 private struct DailyCostChart: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let days: [DailyUsage]
 
     var body: some View {
@@ -896,6 +899,12 @@ private struct DailyCostChart: View {
                 BarMark(x: .value("Day", day.day), y: .value("Cost", day.spent_eur)).foregroundStyle(JV.chartAccent)
             }
             .chartXAxis(.hidden)
+            .chartYAxis {
+                AxisMarks { value in
+                    AxisGridLine()
+                    AxisValueLabel { if let euros = value.as(Double.self) { Text(verbatim: formatDailyEuro(euros)) } }
+                }
+            }
             .frame(height: 160)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: dailyCostSummary(days)))
@@ -907,14 +916,15 @@ private struct DailyCostChart: View {
             .font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
             .accessibilityHidden(true)
             DisclosureGroup("Daily values") {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: JV.Space.xxs) {
                     ForEach(days, id: \.day) { day in
-                        Text(verbatim: "\(day.day) · \(formatEuro(day.spent_eur))").font(JV.mono(12)).foregroundStyle(JV.textPrimary)
+                        Text(verbatim: "\(day.day) · \(formatDailyEuro(day.spent_eur))").font(JV.mono(12)).foregroundStyle(JV.textPrimary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(JV.font(13))
+            .transaction { if reduceMotion { $0.animation = nil } }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .jvCard(padding: JV.Space.md)

@@ -74,11 +74,23 @@ final class HubModelTests: XCTestCase {
 
     func testDailyCostSummaryNamesTheMonthTotalAndFirstHighestDay() {
         XCTAssertEqual(dailyCostSummary([]), "No spend recorded this calendar month.")
+        XCTAssertEqual(dailyCostSummary([DailyUsage(day: "2026-12-01", spent_eur: 0, total_tokens: 10)]), "No spend recorded this calendar month.")
         XCTAssertEqual(dailyCostSummary([DailyUsage(day: "2026-12-01", spent_eur: 0.4, total_tokens: 10)]),
-                       "€0.40 spent this calendar month over 1 day, highest day €0.40 on 2026-12-01.")
+                       "€0.40 spent this calendar month over 1 day with usage, highest day €0.40 on 2026-12-01.")
+        XCTAssertEqual(dailyCostSummary([DailyUsage(day: "2026-12-01", spent_eur: 0.0042, total_tokens: 10)]),
+                       "€0.0042 spent this calendar month over 1 day with usage, highest day €0.0042 on 2026-12-01.")
         let days = [DailyUsage(day: "2026-12-01", spent_eur: 0.5, total_tokens: nil), DailyUsage(day: "2026-12-02", spent_eur: 1, total_tokens: nil),
                     DailyUsage(day: "2026-12-03", spent_eur: 1, total_tokens: nil)]
-        XCTAssertEqual(dailyCostSummary(days), "€2.50 spent this calendar month over 3 days, highest day €1.00 on 2026-12-02.")
+        XCTAssertEqual(dailyCostSummary(days), "€2.50 spent this calendar month over 3 days with usage, highest day €1.00 on 2026-12-02.")
+    }
+
+    func testDailyAmountsShowUpToFourDecimalsBelowOneCent() {
+        XCTAssertEqual(formatDailyEuro(1.25), "€1.25")
+        XCTAssertEqual(formatDailyEuro(0.01), "€0.01")
+        XCTAssertEqual(formatDailyEuro(0.0042), "€0.0042")
+        XCTAssertEqual(formatDailyEuro(0.005), "€0.005")
+        XCTAssertEqual(formatDailyEuro(0), "€0.00")
+        XCTAssertEqual(formatDailyEuro(0.00001), "€0.00")
     }
 
     func testTasksCardAndSessions() throws {

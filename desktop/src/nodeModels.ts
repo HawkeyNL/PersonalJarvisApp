@@ -158,3 +158,23 @@ export function resourceMeters(live: LiveHost | undefined, disks: Disk[]): Meter
   });
   return meters;
 }
+
+export function eur(n: number): string { return "€" + n.toFixed(2); }
+export function tokens(n: number): string {
+  return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+}
+
+/** One `/v1/system/usage` `by_model` row; Core sends `model: null` when a call had no model id. */
+export type ModelUsage = { backend: string; model?: string | null; spent_eur: number; total_tokens?: number };
+
+/** The "By model" list rows; an older Core without `by_model` gives none. */
+export function modelUsageRows(rows: ModelUsage[] | undefined): { id: string; title: string; detail: string; time: string; tone: Tone; status: string }[] {
+  return (rows ?? []).map((row, i) => ({
+    id: `${i}-${row.backend}-${row.model ?? ""}`,
+    title: row.model || "Unknown model",
+    detail: `${row.backend} · ${tokens(row.total_tokens ?? 0)} tokens`,
+    time: eur(row.spent_eur),
+    tone: "ok",
+    status: "Used this month",
+  }));
+}
