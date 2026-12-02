@@ -138,7 +138,7 @@ private fun OverviewTiles(data: CoreData, now: Long, onNavigate: (Screen) -> Uni
                 row.forEach { tile ->
                     TileCard(tile, { open(tile) }, Modifier.weight(1f).fillMaxHeight()) {
                         if (tile === spend && days.isNotEmpty()) {
-                            Bars(days.map { BarPoint(it.day, it.spent_eur, eur(it.spent_eur)) }, dailyCostSummary(days), height = 28)
+                            Bars(days.map { BarPoint(it.day, it.spent_eur, dailyEur(it.spent_eur)) }, dailyCostSummary(days), height = 28)
                         }
                     }
                 }
