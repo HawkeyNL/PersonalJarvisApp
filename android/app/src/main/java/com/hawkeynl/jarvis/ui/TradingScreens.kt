@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -57,6 +59,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
 import com.hawkeynl.jarvis.network.addWalletFailureText
 import com.hawkeynl.jarvis.network.ageText
+import com.hawkeynl.jarvis.network.AllocationSlice
+import com.hawkeynl.jarvis.network.allocationSlices
 import com.hawkeynl.jarvis.network.ApiResult
 import com.hawkeynl.jarvis.network.asOfText
 import com.hawkeynl.jarvis.network.Bar
@@ -77,6 +81,7 @@ import com.hawkeynl.jarvis.network.cryptoFailureText
 import com.hawkeynl.jarvis.network.CryptoLimits
 import com.hawkeynl.jarvis.network.CryptoOverview
 import com.hawkeynl.jarvis.network.CryptoRefresh
+import com.hawkeynl.jarvis.network.cryptoShare
 import com.hawkeynl.jarvis.network.DASH
 import com.hawkeynl.jarvis.network.dayText
 import com.hawkeynl.jarvis.network.decimalSign
@@ -114,20 +119,27 @@ import com.hawkeynl.jarvis.network.NO_CHAINS
 import com.hawkeynl.jarvis.network.NO_PRICE
 import com.hawkeynl.jarvis.network.notConnectedText
 import com.hawkeynl.jarvis.network.offTarget
-import com.hawkeynl.jarvis.network.onTarget
+import com.hawkeynl.jarvis.network.OTHER_SLICE_TEXT
 import com.hawkeynl.jarvis.network.otherTokensText
 import com.hawkeynl.jarvis.network.PARTIAL_TEXT
 import com.hawkeynl.jarvis.network.partLabel
 import com.hawkeynl.jarvis.network.Portfolio
 import com.hawkeynl.jarvis.network.Position
+import com.hawkeynl.jarvis.network.rangeChange
+import com.hawkeynl.jarvis.network.rangeChangeText
+import com.hawkeynl.jarvis.network.rangeName
 import com.hawkeynl.jarvis.network.REFRESH_ASKED
 import com.hawkeynl.jarvis.network.removeWalletFailureText
 import com.hawkeynl.jarvis.network.shortAddress
+import com.hawkeynl.jarvis.network.showToday
 import com.hawkeynl.jarvis.network.skippedText
+import com.hawkeynl.jarvis.network.SliceKind
 import com.hawkeynl.jarvis.network.sourceLabel
 import com.hawkeynl.jarvis.network.TOTAL_FAILED_TEXT
 import com.hawkeynl.jarvis.network.tradingState
 import com.hawkeynl.jarvis.network.TradingState
+import com.hawkeynl.jarvis.network.unrealisedPnl
+import com.hawkeynl.jarvis.network.unrealisedText
 import com.hawkeynl.jarvis.network.Wallet
 import com.hawkeynl.jarvis.network.WALLET_ADDED
 import com.hawkeynl.jarvis.network.WALLET_REMOVED
@@ -248,6 +260,70 @@ internal fun RowScope.Kpi(label: String, value: String, sub: String, color: Colo
 
 private fun pct(value: String?): Double = chartNumber(value) ?: 0.0
 
+/** A desk key figure; [signed] colours the value by its sign (the sign is in the text too);
+ *  null keeps the primary text colour. */
+private data class DeskKpi(val label: String, val value: String, val sub: String, val signed: String? = null)
+
+/** The result figures Core's portfolio supports: "Today" only when Core sends a day result,
+ *  and the unrealised P&L summed from the positions (desk and Stocks). */
+private fun valueKpis(data: Portfolio): List<DeskKpi> {
+    val unrealised = unrealisedPnl(data.positions)
+    return listOfNotNull(
+        if (showToday(data)) DeskKpi("Today", formatMoney(data.dayPnl, data.baseCurrency, sign = true), formatPercent(data.dayChangePct), data.dayPnl) else null,
+        DeskKpi(
+            "Unrealised P&L", formatMoney(unrealised.sum, data.baseCurrency, sign = true),
+            unrealisedText(unrealised, data.skippedCount, data.baseCurrency), unrealised.sum,
+        ),
+    )
+}
+
+/** Key figures, two per row. */
+@Composable
+private fun KpiRows(kpis: List<DeskKpi>) {
+    kpis.chunked(2).forEach { pair ->
+        Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
+            pair.forEach { Kpi(it.label, it.value, it.sub, signColor(it.signed)) }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** The desk's allocation bar: one segment per slice, sized by its share. Decorative; the
+ *  list below it names every value, so colour is never the only key. */
+@Composable
+private fun AllocationBar(slices: List<AllocationSlice>) {
+    val c = JvTheme.colors
+    // Positions get the accent at falling strength; crypto and the rest stay neutral.
+    fun color(s: AllocationSlice, i: Int) = when (s.kind) {
+        SliceKind.POSITION -> c.accentSolid.copy(alpha = listOf(1f, 0.8f, 0.64f, 0.5f, 0.38f)[i.coerceAtMost(4)])
+        SliceKind.CRYPTO -> c.chartMa
+        SliceKind.OTHER -> c.borderStrong
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {
+        // Stacked, so neither line is squeezed at large font scales.
+        Column(Modifier.semantics(mergeDescendants = true) {}) {
+            Text("Allocation", style = MaterialTheme.typography.bodySmall)
+            MutedText("Calculation from position weights")
+        }
+        Row(Modifier.fillMaxWidth().height(8.dp).clip(JvShapes.pill).background(c.bgSunken), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            slices.forEachIndexed { i, s -> Box(Modifier.weight(s.pct.toFloat().coerceAtLeast(0.5f)).fillMaxHeight().background(color(s, i))) }
+        }
+        slices.forEachIndexed { i, s ->
+            Row(
+                Modifier.semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(JvSpace.xs),
+            ) {
+                Box(Modifier.size(8.dp).clip(JvShapes.sm).background(color(s, i)))
+                Text(
+                    if (s.kind == SliceKind.OTHER) "${s.label} · $OTHER_SLICE_TEXT" else s.label,
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                )
+                Text("%.1f%%".format(java.util.Locale.ROOT, s.pct), color = c.textSecondary, style = MaterialTheme.typography.bodySmall.tabular())
+            }
+        }
+    }
+}
+
 // ---- the Trading tab ---------------------------------------------------------
 
 /** The Trading tab (desktop TradingDesk.vue): every pot on one desk. Read-only; only the IBKR
@@ -295,21 +371,30 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
                     EmptyState("Nothing in your IBKR account yet", body = "Core is connected, but the account holds no positions and no cash.", icon = JvIcon.TREND)
                 }
             } else {
+                val historyReady = history.state as? TradingState.Ready
+                val change = rangeChange(historyReady?.data?.points.orEmpty())
+                val changeMissing = when {
+                    history.state == TradingState.Loading -> "Loading…"
+                    historyReady != null -> "Not enough history yet"
+                    else -> "No history right now"
+                }
+                val kpis = listOf(
+                    DeskKpi(
+                        if (total.total != null) "IBKR value" else "Total value", formatMoney(data.netLiquidation, data.baseCurrency),
+                        "incl. ${formatMoney(data.cash, data.baseCurrency)} cash",
+                    ),
+                ) + valueKpis(data) + listOf(
+                    // Net liquidation includes deposits: neutral, the sign stays in the text.
+                    if (change != null) {
+                        DeskKpi("Change over ${rangeName(range)}", formatMoney(change.amount, historyReady?.data?.baseCurrency, sign = true), rangeChangeText(change.ratio))
+                    } else {
+                        DeskKpi("Change over ${rangeName(range)}", DASH, changeMissing)
+                    },
+                    DeskKpi("Positions", "${data.positions.size}", "${if (data.positions.size == 1) "1 instrument" else "${data.positions.size} instruments"} at IBKR"),
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
-                        Kpi(
-                            if (total.total != null) "IBKR value" else "Total value", formatMoney(data.netLiquidation, data.baseCurrency),
-                            "incl. ${formatMoney(data.cash, data.baseCurrency)} cash",
-                        )
-                        Kpi("Today", formatMoney(data.dayPnl, data.baseCurrency, sign = true), formatPercent(data.dayChangePct), signColor(data.dayPnl))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
-                        Kpi(
-                            "Total return", formatMoney(data.totalPnl, data.baseCurrency, sign = true),
-                            data.totalReturnPct?.let { "${formatPercent(it)} since start" } ?: "Since start", signColor(data.totalPnl),
-                        )
-                        Kpi("Positions", "${data.positions.size}", "${if (data.positions.size == 1) "1 instrument" else "${data.positions.size} instruments"} at IBKR")
-                    }
+                    KpiRows(kpis)
+                    skippedText(data)?.let { MutedText(it) }
                     if (total.failed) MutedText(TOTAL_FAILED_TEXT)
                 }
             }
@@ -317,8 +402,7 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
 
         ListSection("IBKR value") {
             Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.md)) {
-                val points = (history.state as? TradingState.Ready)?.data?.points.orEmpty()
-                val ratio = if (points.size > 1) changeRatio(points.first().value, points.last().value) else null
+                val ratio = rangeChange((history.state as? TradingState.Ready)?.data?.points.orEmpty())?.ratio
                 Segmented(HISTORY_RANGES.map { it to if (it == "ALL") "All" else it }, range, { range = it })
                 ratio?.let { StatusBadge(formatPercent(it), tone = signTone(it)) }
                 TradingStatus(history, "the value history") { data, empty ->
@@ -326,7 +410,7 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
                         MutedText("Not enough history for this period yet.")
                     } else {
                         val series = remember(data) { data.points.map { Bar(it.t, it.value, it.value, it.value, it.value) } }
-                        val label = "IBKR value over ${if (range == "ALL") "all time" else range}: ${ratio?.let { formatPercent(it) } ?: "no change data"}"
+                        val label = "IBKR value over ${rangeName(range)}: ${ratio?.let { formatPercent(it) } ?: "no change data"}"
                         PriceChart(series, data.baseCurrency, label, height = 220)
                     }
                 }
@@ -344,14 +428,9 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
                     } else {
                         val p = state.data
                         Text(formatMoney(p.netLiquidation, p.baseCurrency), style = MaterialTheme.typography.titleMedium.tabular())
-                        Text("${formatMoney(p.dayPnl, p.baseCurrency, sign = true)} today", color = signColor(p.dayPnl), style = MaterialTheme.typography.bodyMedium)
-                        val allocation = p.allocation
-                        if (!allocation.isNullOrEmpty()) {
-                            Row { Text("Allocation on target", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); MutedText("${onTarget(allocation)} of ${allocation.size}") }
-                            Meter(onTarget(allocation) * 100.0 / allocation.size)
-                        } else {
-                            MutedText("No allocation targets set.")
-                        }
+                        if (showToday(p)) Text("${formatMoney(p.dayPnl, p.baseCurrency, sign = true)} today", color = signColor(p.dayPnl), style = MaterialTheme.typography.bodyMedium)
+                        val slices = allocationSlices(p.positions, cryptoShare(total.total))
+                        if (slices.isNotEmpty()) AllocationBar(slices)
                     }
                     TradingState.Loading -> MutedText("Loading…")
                     else -> MutedText("No IBKR data yet; see above.")
@@ -430,24 +509,23 @@ fun StocksScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
 @Composable
 private fun StocksContent(data: Portfolio, open: (Long) -> Unit) {
     val base = data.baseCurrency
+    // A part Core does not send stays hidden rather than showing "—".
     Column(verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
-            Kpi("Value", formatMoney(data.netLiquidation, base), "incl. ${formatMoney(data.cash, base)} cash")
-            Kpi("Today", formatMoney(data.dayPnl, base, sign = true), formatPercent(data.dayChangePct), signColor(data.dayPnl))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
-            Kpi("Total return", formatMoney(data.totalPnl, base, sign = true), data.totalReturnPct?.let { "${formatPercent(it)} since start" } ?: "Since start", signColor(data.totalPnl))
-            Kpi("Dividends, 12 months", formatMoney(data.dividends12m, base), if (data.dividends12m != null) "Received" else "Not reported by Core")
-        }
+        KpiRows(
+            listOf(DeskKpi("Value", formatMoney(data.netLiquidation, base), "incl. ${formatMoney(data.cash, base)} cash")) + valueKpis(data) +
+                listOfNotNull(if (decimalSign(data.dividends12m) != null) DeskKpi("Dividends, 12 months", formatMoney(data.dividends12m, base), "Received") else null),
+        )
+        skippedText(data)?.let { MutedText(it) }
     }
 
-    ListSection("Allocation and your target") {
+    val allocation = data.allocation
+    ListSection(if (allocation.isNullOrEmpty()) null else "Allocation and your target") {
         Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.md)) {
-            StatusBadge("Calculation")
-            val allocation = data.allocation
             if (allocation.isNullOrEmpty()) {
-                MutedText("No targets set yet. Core reports targets once you set them for the stocks pot.")
+                val slices = allocationSlices(data.positions)
+                if (slices.isEmpty()) MutedText("No position weights from Core yet.") else AllocationBar(slices)
             } else {
+                StatusBadge("Calculation")
                 allocation.forEach { a ->
                     val off = offTarget(a)
                     Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {
@@ -462,12 +540,9 @@ private fun StocksContent(data: Portfolio, open: (Long) -> Unit) {
         }
     }
 
-    ListSection("Monthly deposit") {
-        Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {
-            val deposit = data.monthlyDeposit
-            if (deposit == null) {
-                MutedText("No monthly deposit set.")
-            } else {
+    data.monthlyDeposit?.let { deposit ->
+        ListSection("Monthly deposit") {
+            Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {
                 Text("${formatMoney(deposit.amount, base)} every month on day ${deposit.dayOfMonth}", style = MaterialTheme.typography.bodyMedium)
                 MutedText("Next deposit: ${dayText(deposit.nextDate)}.")
             }
@@ -485,28 +560,30 @@ private fun StocksContent(data: Portfolio, open: (Long) -> Unit) {
         }
     }
 
-    ListSection("Coming dividends") {
-        val dividends = data.upcomingDividends
-        if (dividends.isNullOrEmpty()) EmptyState("No dividends announced for your holdings.", compact = true)
-        dividends.orEmpty().forEachIndexed { i, d ->
-            if (i > 0) ListDivider()
-            Row(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = JvSpace.lg, vertical = JvSpace.md),
-                horizontalArrangement = Arrangement.spacedBy(JvSpace.md), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(dayText(d.exDate), Modifier.width(56.dp), color = JvTheme.colors.textSecondary, style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "${d.symbol} ex-dividend" + (d.payDate?.let { ", paid ${dayText(it)}" } ?: "") + (d.amount?.let { ", about ${formatMoney(it, d.currency)}" } ?: ""),
-                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                )
-                StatusBadge(if (d.amount != null) "Calculation" else "Fact")
+    data.upcomingDividends?.let { dividends ->
+        ListSection("Coming dividends") {
+            if (dividends.isEmpty()) EmptyState("No dividends announced for your holdings.", compact = true)
+            dividends.forEachIndexed { i, d ->
+                if (i > 0) ListDivider()
+                Row(
+                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = JvSpace.lg, vertical = JvSpace.md),
+                    horizontalArrangement = Arrangement.spacedBy(JvSpace.md), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(dayText(d.exDate), Modifier.width(56.dp), color = JvTheme.colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "${d.symbol} ex-dividend" + (d.payDate?.let { ", paid ${dayText(it)}" } ?: "") + (d.amount?.let { ", about ${formatMoney(it, d.currency)}" } ?: ""),
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    )
+                    StatusBadge(if (d.amount != null) "Calculation" else "Fact")
+                }
             }
         }
     }
 }
 
 /** One position: symbol and name, then its figures; [open] makes it a button. [stock] rows
- *  show the day change and share (Stocks), others the class, prices and result (Positions). */
+ *  show the day change (when Core sends it) and share (Stocks), others the class, prices and
+ *  result (Positions). */
 @Composable
 private fun PositionRow(p: Position, base: String, stock: Boolean, open: (() -> Unit)?) {
     Column(
@@ -524,7 +601,7 @@ private fun PositionRow(p: Position, base: String, stock: Boolean, open: (() -> 
         }
         Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
             Text(formatMoney(p.marketValue, base), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.tabular())
-            if (stock) {
+            if (stock && decimalSign(p.dayChangePct) != null) {
                 Text(formatPercent(p.dayChangePct), color = signColor(p.dayChangePct), style = MaterialTheme.typography.bodyMedium.tabular())
             }
             Text(formatMoney(p.unrealizedPnl, base, sign = true), color = signColor(p.unrealizedPnl), style = MaterialTheme.typography.bodyMedium.tabular())

@@ -131,14 +131,108 @@ final class TradingTests: XCTestCase {
         XCTAssertTrue(Trading.errorText(.notHeld).contains("no longer in your portfolio"))
     }
 
-    func testAllocationCountsBucketsWithinTwoPointsOfTarget() throws {
+    func testOffTargetBuckets() throws {
         let value = try XCTUnwrap(read(portfolio(["allocation": [
             ["label": "a", "current_pct": "57", "target_pct": "60"], ["label": "b", "current_pct": "9", "target_pct": "10"],
-            ["label": "c", "current_pct": "x", "target_pct": "10"],
         ]])))
         let allocation = try XCTUnwrap(value.allocation)
-        XCTAssertEqual(Trading.onTarget(allocation), 1)
         XCTAssertEqual(Trading.offTarget(allocation[0])?.text, "3 pt below target")
+        XCTAssertNil(Trading.offTarget(allocation[1]))
+    }
+
+    /// Positions decoded from Core-shaped JSON; each entry overrides fields of `position`.
+    private func positions(_ fields: [[String: Any]]) throws -> [TradingPosition] {
+        try XCTUnwrap(read(portfolio(["positions": fields.map { position.merging($0) { $1 } }]))).positions
+    }
+
+    func testUnrealisedPnlSumsExactlyAndCountsPositionsWithoutAValue() throws {
+        let u = Trading.unrealisedPnl(try positions([
+            ["unrealized_pnl": "1712.40"], ["unrealized_pnl": "-63.1"], [:], ["unrealized_pnl": "x"], ["unrealized_pnl": "0.005"],
+        ]))
+        XCTAssertEqual(u.counted, 3)
+        XCTAssertEqual(u.missing, 2)
+        XCTAssertEqual(Decimal(string: try XCTUnwrap(u.sum)), Decimal(string: "1649.305"))
+        XCTAssertEqual(Trading.formatMoney(u.sum, "EUR", sign: true), "+€1,649.31")
+        XCTAssertEqual(Trading.unrealisedText(u), "Calculation: 3 of 5 positions; 2 have no value")
+        let tenths = Trading.unrealisedPnl(try positions([["unrealized_pnl": "0.1"], ["unrealized_pnl": "0.2"]]))
+        XCTAssertEqual(Decimal(string: try XCTUnwrap(tenths.sum)), Decimal(string: "0.3"))
+        let negative = Trading.unrealisedPnl(try positions([["unrealized_pnl": "-0.5"], ["unrealized_pnl": "0.25"]]))
+        XCTAssertEqual(Decimal(string: try XCTUnwrap(negative.sum)), Decimal(string: "-0.25"))
+        XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl(try positions([["unrealized_pnl": "1"]]))), "Calculation: sum of 1 position")
+        XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl(try positions([["unrealized_pnl": "1"], [:]]))),
+                       "Calculation: 1 of 2 positions; 1 has no value")
+        XCTAssertEqual(Trading.unrealisedPnl(try positions([[:]])), Trading.Unrealised(sum: nil, counted: 0, missing: 1))
+        XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl(try positions([[:]]))), "Calculation: no position has a value")
+        XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl([])), "Calculation: no positions")
+        // Positions Core left out (not in the base currency) are in no sum: say so.
+        XCTAssertEqual(Trading.unrealisedText(u, skipped: 2, base: "EUR"), "Calculation: 3 of 5 positions; 2 have no value; 2 not in EUR left out")
+        XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl(try positions([["unrealized_pnl": "1"]])), skipped: 1, base: "EUR"),
+                       "Calculation: sum of 1 position; 1 not in EUR left out")
+    }
+
+    func testRangeChangeHasExactAmountAndPercentAndNoneWithoutTwoPoints() throws {
+        func points(_ values: String...) -> [PortfolioHistory.Point] { values.map { PortfolioHistory.Point(t: "2026-11-01T12:00:00Z", value: $0) } }
+        let up = try XCTUnwrap(Trading.rangeChange(points("21000.00", "20500", "22008.5")))
+        XCTAssertEqual(Decimal(string: up.amount), Decimal(string: "1008.5"))
+        XCTAssertEqual(up.ratio, "4.80")
+        let down = try XCTUnwrap(Trading.rangeChange(points("100", "99.9")))
+        XCTAssertEqual(Decimal(string: down.amount), Decimal(string: "-0.1"))
+        XCTAssertEqual(down.ratio, "-0.10")
+        XCTAssertNil(try XCTUnwrap(Trading.rangeChange(points("0", "5"))).ratio)
+        XCTAssertNil(Trading.rangeChange([]))
+        XCTAssertNil(Trading.rangeChange(points("1")))
+        // The raw points go in: an unreadable first or last point gives no change.
+        XCTAssertNil(Trading.rangeChange(points("x", "5")))
+        XCTAssertNil(Trading.rangeChange(points("5", "1e3")))
+        // Net liquidation includes deposits: the detail says so, and a zero start has no percent.
+        XCTAssertEqual(Trading.rangeChangeText("4.80"), "+4.80% · net liquidation, incl. deposits")
+        XCTAssertEqual(Trading.rangeChangeText(nil), "Net liquidation, incl. deposits")
+        XCTAssertEqual(Trading.rangeName("ALL"), "all time")
+        XCTAssertEqual(Trading.rangeName("3M"), "3M")
+    }
+
+    func testTodayShowsOnlyWhenCoreSendsADayResult() throws {
+        XCTAssertFalse(Trading.showToday(try XCTUnwrap(read(portfolio()))))
+        XCTAssertFalse(Trading.showToday(try XCTUnwrap(read(portfolio(["day_pnl": "x"])))))
+        XCTAssertTrue(Trading.showToday(try XCTUnwrap(read(portfolio(["day_pnl": "0.00"])))))
+        XCTAssertTrue(Trading.showToday(try XCTUnwrap(read(portfolio(["day_pnl": "-12.3"])))))
+    }
+
+    func testAllocationTopFiveWeightsPlusOtherWithCryptoScaledIn() throws {
+        let weights: [(String, String?)] = [("A", "40"), ("B", "5"), ("C", "20"), ("D", "10"), ("E", "8"), ("F", "6"), ("G", nil), ("H", "-3")]
+        let held = try positions(weights.map { symbol, weight -> [String: Any] in
+            weight.map { ["symbol": symbol, "weight_pct": $0] } ?? ["symbol": symbol]
+        })
+        let slices = Trading.allocationSlices(held)
+        XCTAssertEqual(slices.map(\.label), ["A", "C", "D", "E", "F", "Other"])
+        XCTAssertEqual(slices.last?.kind, .other)
+        XCTAssertEqual(try XCTUnwrap(slices.last).pct, 16, accuracy: 1e-9)
+        let withCrypto = Trading.allocationSlices(held, crypto: 20)
+        XCTAssertEqual(withCrypto.map(\.label), ["A", "C", "D", "E", "F", "Crypto", "Other"])
+        for (want, slice) in zip([32, 16, 8, 6.4, 4.8, 20, 12.8], withCrypto) { XCTAssertEqual(slice.pct, want, accuracy: 1e-9, slice.label) }
+        XCTAssertEqual(Trading.allocationSlices(try positions([["weight_pct": "100"]])), [Trading.AllocationSlice(kind: .position, label: "A", pct: 100)])
+        // Weights over 100 (negative cash) are scaled to 100 before crypto.
+        let over = try positions([["symbol": "A", "weight_pct": "80"], ["symbol": "B", "weight_pct": "40"]])
+        XCTAssertEqual(Trading.allocationSlices(over).map(\.label), ["A", "B"])
+        for (want, slice) in zip([200.0 / 3, 100.0 / 3], Trading.allocationSlices(over)) { XCTAssertEqual(slice.pct, want, accuracy: 1e-9, slice.label) }
+        XCTAssertEqual(Trading.allocationSlices(over, crypto: 20).map(\.label), ["A", "B", "Crypto"])
+        for (want, slice) in zip([160.0 / 3, 80.0 / 3, 20], Trading.allocationSlices(over, crypto: 20)) {
+            XCTAssertEqual(slice.pct, want, accuracy: 1e-9, slice.label)
+        }
+        XCTAssertEqual(Trading.allocationSlices(try positions([[:]])), [])
+        XCTAssertEqual(Trading.allocationSlices([]), [])
+    }
+
+    func testCryptoShareNeedsBothTheIbkrAndTheCryptoPart() {
+        func total(_ sum: String, _ parts: (String, String)...) -> PortfolioTotal {
+            PortfolioTotal(as_of: "2026-11-01T12:00:00Z", base_currency: "EUR", total: sum,
+                           parts: parts.map { PortfolioTotal.Part(source: $0.0, value: $0.1, as_of: "2026-11-01T12:00:00Z") }, partial: false)
+        }
+        XCTAssertEqual(Trading.cryptoShare(total("1000", ("IBKR", "750"), ("crypto", "250"))) ?? -1, 25, accuracy: 1e-9)
+        XCTAssertNil(Trading.cryptoShare(total("250", ("crypto", "250"))))
+        XCTAssertNil(Trading.cryptoShare(total("750", ("IBKR", "750"))))
+        XCTAssertNil(Trading.cryptoShare(total("0", ("IBKR", "0"), ("crypto", "0"))))
+        XCTAssertNil(Trading.cryptoShare(nil))
     }
 
     func testPortfolioGuardChecksRequiredFieldsAndShapes() throws {

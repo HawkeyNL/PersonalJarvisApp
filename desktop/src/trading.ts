@@ -378,13 +378,95 @@ export function ageText(ms: number): string {
   return `${Math.round(h / 24)} days`;
 }
 
-/** Owner's chosen allocation buckets that are within 2 points of target. */
-export function onTarget(allocation: AllocationTarget[]): number {
-  return allocation.filter((a) => {
-    const now = chartNumber(a.current_pct);
-    const goal = chartNumber(a.target_pct);
-    return now !== null && goal !== null && Math.abs(now - goal) < 2;
-  }).length;
+/** Exact sum of valid decimal strings, as a decimal string (on the digits,
+ *  never through a float). */
+function sumDecimals(values: Parsed[]): Decimal {
+  const places = Math.max(0, ...values.map((p) => p.frac.length));
+  let total = 0n;
+  for (const p of values) {
+    const n = BigInt(p.int + p.frac.padEnd(places, "0"));
+    total += p.neg ? -n : n;
+  }
+  const neg = total < 0n;
+  const digits = (neg ? -total : total).toString().padStart(places + 1, "0");
+  const cut = digits.length - places;
+  return `${neg ? "-" : ""}${digits.slice(0, cut)}${places ? `.${digits.slice(cut)}` : ""}`;
+}
+
+/** "Today" shows only when Core sends a day result. Core does not yet, so the
+ *  card stays hidden rather than showing "—". */
+export const showToday = (p: Pick<Portfolio, "day_pnl">): boolean => decimalSign(p.day_pnl) !== null;
+
+/** Unrealised P&L: the sum of the positions' unrealized_pnl (base currency).
+ *  A calculation; positions without a readable value are left out and counted. */
+export function unrealisedPnl(positions: Pick<Position, "unrealized_pnl">[]): { sum: Decimal | null; counted: number; missing: number } {
+  const values = positions.map((p) => parse(p.unrealized_pnl)).filter((p): p is Parsed => p !== null);
+  return { sum: values.length ? sumDecimals(values) : null, counted: values.length, missing: positions.length - values.length };
+}
+
+/** "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no
+ *  value; 2 not in EUR left out". `skipped`: positions Core left out of the
+ *  portfolio (skipped_count), which are in no sum. */
+export function unrealisedText({ counted, missing }: { counted: number; missing: number }, skipped = 0, base = "EUR"): string {
+  const text = counted === 0
+    ? missing ? "Calculation: no position has a value" : "Calculation: no positions"
+    : missing === 0
+      ? `Calculation: sum of ${counted === 1 ? "1 position" : `${counted} positions`}`
+      : `Calculation: ${counted} of ${counted + missing} positions; ${missing === 1 ? "1 has" : `${missing} have`} no value`;
+  return skipped > 0 ? `${text}; ${skipped} not in ${base} left out` : text;
+}
+
+/** "3M", or "all time" for ALL. */
+export const rangeName = (range: HistoryRange): string => (range === "ALL" ? "all time" : range);
+
+/** The range-change card's detail. The change is in net liquidation, so it
+ *  includes deposits and withdrawals: not a result, shown in a neutral tone. */
+export function rangeChangeText(ratio: string | null): string {
+  return ratio === null ? "Net liquidation, incl. deposits" : `${formatPercent(ratio)} · net liquidation, incl. deposits`;
+}
+
+/** Change from the first to the last history point: the exact amount and the
+ *  percent (null when the first value is 0). Null with fewer than 2 points. */
+export function rangeChange(points: { value: Decimal }[]): { amount: Decimal; ratio: string | null } | null {
+  if (points.length < 2) return null;
+  const first = parse(points[0].value);
+  const last = parse(points[points.length - 1].value);
+  if (!first || !last) return null;
+  return { amount: sumDecimals([last, { ...first, neg: !first.neg }]), ratio: changeRatio(points[0].value, points[points.length - 1].value) };
+}
+
+/** Crypto's share of the total, 0..100, when GET /v1/trading/total holds both
+ *  the IBKR and the crypto part (else the shares would not add up). */
+export function cryptoShare(total: { total: Decimal; parts: { source: string; value: Decimal }[] } | null): number | null {
+  const sum = chartNumber(total?.total);
+  const crypto = chartNumber(total?.parts.find((p) => p.source === "crypto")?.value);
+  if (!sum || sum <= 0 || crypto === null || crypto < 0 || !total?.parts.some((p) => p.source === "IBKR")) return null;
+  return Math.min(100, (crypto / sum) * 100);
+}
+
+export type AllocationSlice = { kind: "position" | "crypto" | "other"; label: string; pct: number };
+
+/** What "Other" holds: weight_pct is a share of the whole net liquidation,
+ *  which includes the positions Core leaves out. */
+export const OTHER_SLICE_TEXT = "Smaller positions, cash and positions not shown";
+
+/** Allocation bar: the 5 largest positions by weight_pct, then crypto (when
+ *  known), then "Other" for the rest. Weights that add up to more than 100
+ *  (negative cash) are scaled down to 100 first; with crypto the IBKR weights
+ *  are then scaled to shares of the total. Empty when no position has a
+ *  weight. */
+export function allocationSlices(positions: Pick<Position, "symbol" | "weight_pct">[], crypto: number | null = null): AllocationSlice[] {
+  const weighted = positions
+    .map((p) => ({ kind: "position" as const, label: p.symbol, pct: chartNumber(p.weight_pct) ?? 0 }))
+    .filter((s) => s.pct > 0);
+  if (!weighted.length) return [];
+  const sum = weighted.reduce((total, s) => total + s.pct, 0);
+  const scale = (sum > 100 ? 100 / sum : 1) * (crypto === null ? 1 : (100 - crypto) / 100);
+  const slices: AllocationSlice[] = weighted.sort((a, b) => b.pct - a.pct).slice(0, 5).map((s) => ({ ...s, pct: s.pct * scale }));
+  if (crypto !== null && crypto > 0) slices.push({ kind: "crypto", label: "Crypto", pct: crypto });
+  const other = 100 - slices.reduce((sum, s) => sum + s.pct, 0);
+  if (other >= 0.05) slices.push({ kind: "other", label: "Other", pct: other });
+  return slices;
 }
 
 // ---- response guards ----------------------------------------------------

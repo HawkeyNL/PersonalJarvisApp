@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -130,8 +131,79 @@ class TradingTest {
         assertEquals("5 Nov", dayText("2026-11-05", ZoneOffset.UTC))
     }
 
-    @Test fun `allocation counts buckets within 2 points of target`() {
-        assertEquals(1, onTarget(listOf(AllocationTarget("a", "57", "60"), AllocationTarget("b", "9", "10"), AllocationTarget("c", "x", "10"))))
+    private fun held(symbol: String = "A", unrealizedPnl: String? = null, weightPct: String? = null) =
+        Position(1, symbol, null, "STK", null, "EUR", "1", "1", "1", "1", null, null, unrealizedPnl, weightPct)
+
+    @Test fun `unrealised P&L sums exactly and counts positions without a value`() {
+        val u = unrealisedPnl(listOf(held(unrealizedPnl = "1712.40"), held(unrealizedPnl = "-63.1"), held(), held(unrealizedPnl = "x"), held(unrealizedPnl = "0.005")))
+        assertEquals(Unrealised("1649.305", 3, 2), u)
+        assertEquals("Calculation: 3 of 5 positions; 2 have no value", unrealisedText(u))
+        assertEquals("0.3", unrealisedPnl(listOf(held(unrealizedPnl = "0.1"), held(unrealizedPnl = "0.2"))).sum)
+        assertEquals("-0.25", unrealisedPnl(listOf(held(unrealizedPnl = "-0.5"), held(unrealizedPnl = "0.25"))).sum)
+        assertEquals("Calculation: sum of 1 position", unrealisedText(unrealisedPnl(listOf(held(unrealizedPnl = "1")))))
+        assertEquals("Calculation: 1 of 2 positions; 1 has no value", unrealisedText(unrealisedPnl(listOf(held(unrealizedPnl = "1"), held()))))
+        assertEquals(Unrealised(null, 0, 1), unrealisedPnl(listOf(held())))
+        assertEquals("Calculation: no position has a value", unrealisedText(unrealisedPnl(listOf(held()))))
+        assertEquals("Calculation: no positions", unrealisedText(unrealisedPnl(emptyList())))
+        // Positions Core left out (not in the base currency) are in no sum: say so.
+        assertEquals("Calculation: 3 of 5 positions; 2 have no value; 2 not in EUR left out", unrealisedText(u, 2, "EUR"))
+        assertEquals("Calculation: sum of 1 position; 1 not in EUR left out", unrealisedText(unrealisedPnl(listOf(held(unrealizedPnl = "1"))), 1, "EUR"))
+    }
+
+    @Test fun `range change - exact amount and percent, none without two points`() {
+        fun points(vararg v: String) = v.map { HistoryPoint("2026-11-01T12:00:00Z", it) }
+        assertEquals(RangeChange("1008.50", "4.80"), rangeChange(points("21000.00", "20500", "22008.5")))
+        assertEquals(RangeChange("-0.1", "-0.10"), rangeChange(points("100", "99.9")))
+        assertEquals(RangeChange("5", null), rangeChange(points("0", "5")))
+        assertNull(rangeChange(emptyList()))
+        assertNull(rangeChange(points("1")))
+        // The raw points go in: an unreadable first or last point gives no change.
+        assertNull(rangeChange(points("x", "5")))
+        assertNull(rangeChange(points("5", "1e3")))
+        // Net liquidation includes deposits: the detail says so, and a zero start has no percent.
+        assertEquals("+4.80% · net liquidation, incl. deposits", rangeChangeText("4.80"))
+        assertEquals("Net liquidation, incl. deposits", rangeChangeText(null))
+        assertEquals("all time", rangeName("ALL"))
+        assertEquals("3M", rangeName("3M"))
+    }
+
+    @Test fun `Today shows only when Core sends a day result`() {
+        val p = readPortfolio(json(portfolio))!!
+        assertFalse(showToday(p))
+        assertFalse(showToday(readPortfolio(json(with(portfolio, "day_pnl", "\"x\"")))!!))
+        assertTrue(showToday(readPortfolio(json(with(portfolio, "day_pnl", "\"0.00\"")))!!))
+        assertTrue(showToday(readPortfolio(json(with(portfolio, "day_pnl", "\"-12.3\"")))!!))
+    }
+
+    @Test fun `allocation - top 5 weights plus Other, crypto scaled in from the total`() {
+        val positions = listOf("A" to "40", "B" to "5", "C" to "20", "D" to "10", "E" to "8", "F" to "6", "G" to null, "H" to "-3")
+            .map { (symbol, weight) -> held(symbol, weightPct = weight) }
+        val slices = allocationSlices(positions)
+        assertEquals(listOf("A", "C", "D", "E", "F", "Other"), slices.map { it.label })
+        assertEquals(SliceKind.OTHER, slices.last().kind)
+        assertEquals(16.0, slices.last().pct, 1e-9)
+        val withCrypto = allocationSlices(positions, 20.0)
+        assertEquals(listOf("A", "C", "D", "E", "F", "Crypto", "Other"), withCrypto.map { it.label })
+        listOf(32.0, 16.0, 8.0, 6.4, 4.8, 20.0, 12.8).zip(withCrypto).forEach { (want, s) -> assertEquals(s.label, want, s.pct, 1e-9) }
+        assertEquals(listOf(AllocationSlice(SliceKind.POSITION, "A", 100.0)), allocationSlices(listOf(held("A", weightPct = "100"))))
+        // Weights over 100 (negative cash) are scaled to 100 before crypto.
+        val over = listOf(held("A", weightPct = "80"), held("B", weightPct = "40"))
+        listOf(200.0 / 3, 100.0 / 3).zip(allocationSlices(over)).forEach { (want, s) -> assertEquals(s.label, want, s.pct, 1e-9) }
+        assertEquals(listOf("A", "B"), allocationSlices(over).map { it.label })
+        assertEquals(listOf("A", "B", "Crypto"), allocationSlices(over, 20.0).map { it.label })
+        listOf(160.0 / 3, 80.0 / 3, 20.0).zip(allocationSlices(over, 20.0)).forEach { (want, s) -> assertEquals(s.label, want, s.pct, 1e-9) }
+        assertEquals(emptyList<AllocationSlice>(), allocationSlices(listOf(held("A"))))
+        assertEquals(emptyList<AllocationSlice>(), allocationSlices(emptyList()))
+    }
+
+    @Test fun `crypto share needs both the IBKR and the crypto part`() {
+        fun total(sum: String, vararg parts: Pair<String, String>) =
+            PortfolioTotal("2026-11-01T12:00:00Z", "EUR", sum, parts.map { TotalPart(it.first, it.second, "2026-11-01T12:00:00Z") }, false)
+        assertEquals(25.0, cryptoShare(total("1000", "IBKR" to "750", "crypto" to "250"))!!, 1e-9)
+        assertNull(cryptoShare(total("250", "crypto" to "250")))
+        assertNull(cryptoShare(total("750", "IBKR" to "750")))
+        assertNull(cryptoShare(total("0", "IBKR" to "0", "crypto" to "0")))
+        assertNull(cryptoShare(null))
     }
 
     @Test fun `off-target buckets, stock classes and chart times`() {

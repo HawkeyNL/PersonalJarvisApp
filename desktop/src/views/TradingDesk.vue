@@ -3,12 +3,14 @@ import { computed, ref, watch } from "vue";
 import NavIcon from "../components/NavIcon.vue";
 import PageShell from "../components/PageShell.vue";
 import JvSegmented from "../components/jv/JvSegmented.vue";
+import AllocationBar from "../components/trading/AllocationBar.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import TradingChart from "../components/trading/TradingChart.vue";
 import TradingStatus from "../components/trading/TradingStatus.vue";
 import "../components/trading/trading.css";
 import {
-  HISTORY_RANGES, asOfText, changeRatio, decimalSign, readHistory, readPortfolio, formatMoney, formatPercent, onTarget, signTone, sourceLabel,
+  HISTORY_RANGES, allocationSlices, asOfText, cryptoShare, decimalSign, readHistory, readPortfolio, formatMoney, formatPercent, rangeChange, rangeName,
+  rangeChangeText, showToday, signTone, skippedText, sourceLabel, unrealisedPnl, unrealisedText,
   type HistoryRange, type Portfolio, type PortfolioHistory,
 } from "../trading";
 import { devDataSet, tradingApi, useTradingRead } from "../tradingApi";
@@ -64,13 +66,20 @@ const { state: history, reload: reloadHistory } = useTradingRead<PortfolioHistor
 
 const historyData = computed(() => (history.value.kind === "data" || history.value.kind === "stale" ? history.value.data : null));
 const series = computed(() => (historyData.value?.points ?? []).map((p) => ({ t: p.t, o: p.value, h: p.value, l: p.value, c: p.value })));
-const rangeRatio = computed(() => {
-  const points = historyData.value?.points ?? [];
-  return points.length > 1 ? changeRatio(points[0].value, points[points.length - 1].value) : null;
-});
-const rangeChange = computed(() => (rangeRatio.value === null ? null : formatPercent(rangeRatio.value)));
-const chartLabel = computed(() => `IBKR value over ${range.value === "ALL" ? "all time" : range.value}: ${rangeChange.value ?? "no change data"}`);
+const change = computed(() => rangeChange(historyData.value?.points ?? []));
+const rangeRatio = computed(() => change.value?.ratio ?? null);
+const rangePercent = computed(() => (rangeRatio.value === null ? null : formatPercent(rangeRatio.value)));
+const chartLabel = computed(() => `IBKR value over ${rangeName(range.value)}: ${rangePercent.value ?? "no change data"}`);
 const changeTone = computed(() => ({ pos: "pos", neg: "neg", flat: "" })[signTone(rangeRatio.value)]);
+/** Why the range-change card has no amount. */
+const changeMissing = computed(() => (history.value.kind === "loading" ? "Loading…" : historyData.value ? "Not enough history yet" : "No history right now"));
+
+/** Allocation bar over the IBKR positions, plus crypto when the total has it. */
+const allocation = computed(() => {
+  const p = portfolio.value.kind === "data" || portfolio.value.kind === "stale" ? portfolio.value.data : null;
+  return p ? allocationSlices(p.positions, cryptoShare(total.value.kind === "ok" ? total.value.total : null)) : [];
+});
+const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.value.kind === "stale" ? unrealisedPnl(portfolio.value.data.positions) : null));
 </script>
 
 <template>
@@ -107,15 +116,26 @@ const changeTone = computed(() => ({ pos: "pos", neg: "neg", flat: "" })[signTon
             <span class="t-xs t-2">incl. {{ formatMoney(data.cash, data.base_currency) }} cash</span>
             <span v-if="total.kind === 'ibkr-only' && total.failed" class="t-xs t-2">{{ TOTAL_FAILED_TEXT }}</span>
           </div>
-          <div class="card td-kpi">
+          <div v-if="showToday(data)" class="card td-kpi">
             <span class="t-sm t-2">Today</span>
             <span class="big" :class="`td-${signTone(data.day_pnl)}`">{{ formatMoney(data.day_pnl, data.base_currency, { sign: true }) }}</span>
             <span class="t-xs t-2">{{ formatPercent(data.day_change_pct) }}</span>
           </div>
+          <div v-if="unrealised" class="card td-kpi">
+            <span class="t-sm t-2">Unrealised P&amp;L</span>
+            <span class="big" :class="`td-${signTone(unrealised.sum)}`">{{ formatMoney(unrealised.sum, data.base_currency, { sign: true }) }}</span>
+            <span class="t-xs t-2">{{ unrealisedText(unrealised, data.skipped_count, data.base_currency) }}</span>
+          </div>
           <div class="card td-kpi">
-            <span class="t-sm t-2">Total return</span>
-            <span class="big" :class="`td-${signTone(data.total_pnl)}`">{{ formatMoney(data.total_pnl, data.base_currency, { sign: true }) }}</span>
-            <span class="t-xs t-2">{{ data.total_return_pct ? `${formatPercent(data.total_return_pct)} since start` : "Since start" }}</span>
+            <span class="t-sm t-2">Change over {{ rangeName(range) }}</span>
+            <template v-if="change">
+              <span class="big">{{ formatMoney(change.amount, historyData?.base_currency, { sign: true }) }}</span>
+              <span class="t-xs t-2">{{ rangeChangeText(change.ratio) }}</span>
+            </template>
+            <template v-else>
+              <span class="big td-flat">—</span>
+              <span class="t-xs t-2">{{ changeMissing }}</span>
+            </template>
           </div>
           <div class="card td-kpi">
             <span class="t-sm t-2">Positions</span>
@@ -123,6 +143,7 @@ const changeTone = computed(() => ({ pos: "pos", neg: "neg", flat: "" })[signTon
             <span class="t-xs t-2">{{ data.positions.length === 1 ? "1 instrument" : `${data.positions.length} instruments` }} at IBKR</span>
           </div>
         </div>
+        <p v-if="!empty && skippedText(data)" class="td-note" role="note">{{ skippedText(data) }}</p>
       </template>
     </TradingStatus>
 
@@ -130,7 +151,7 @@ const changeTone = computed(() => ({ pos: "pos", neg: "neg", flat: "" })[signTon
       <div class="td-card-head">
         <div class="td-title">
           <h2 id="desk-value">IBKR value</h2>
-          <span v-if="rangeChange" class="badge" :class="changeTone"><span class="dot" aria-hidden="true"></span>{{ rangeChange }}</span>
+          <span v-if="rangePercent" class="badge" :class="changeTone"><span class="dot" aria-hidden="true"></span>{{ rangePercent }}</span>
         </div>
         <JvSegmented v-model="range" :items="RANGES" label="Period" controls="desk-chart" class="td-seg" />
       </div>
@@ -157,13 +178,9 @@ const changeTone = computed(() => ({ pos: "pos", neg: "neg", flat: "" })[signTon
           <template v-if="portfolio.kind === 'data' || portfolio.kind === 'stale'">
             <div class="td-card-head pot-value">
               <span class="big">{{ formatMoney(portfolio.data.net_liquidation, portfolio.data.base_currency) }}</span>
-              <span class="num today" :class="`td-${signTone(portfolio.data.day_pnl)}`">{{ formatMoney(portfolio.data.day_pnl, portfolio.data.base_currency, { sign: true }) }} today</span>
+              <span v-if="showToday(portfolio.data)" class="num today" :class="`td-${signTone(portfolio.data.day_pnl)}`">{{ formatMoney(portfolio.data.day_pnl, portfolio.data.base_currency, { sign: true }) }} today</span>
             </div>
-            <div v-if="portfolio.data.allocation?.length" class="pot-meter">
-              <div class="td-card-head t-sm"><span>Allocation on target</span><span class="mono t-2">{{ onTarget(portfolio.data.allocation) }} of {{ portfolio.data.allocation.length }}</span></div>
-              <div class="td-meter" aria-hidden="true"><i :style="{ width: `${(onTarget(portfolio.data.allocation) / portfolio.data.allocation.length) * 100}%` }"></i></div>
-            </div>
-            <p v-else class="t-sm t-2">No allocation targets set.</p>
+            <AllocationBar v-if="allocation.length" id="desk-alloc" :slices="allocation" />
           </template>
           <p v-else-if="portfolio.kind === 'empty'" class="t-sm t-2">Connected; nothing held yet.</p>
           <span v-else-if="portfolio.kind === 'loading'" class="skel" style="width: 60%; height: 28px" aria-hidden="true"></span>
@@ -202,6 +219,5 @@ const changeTone = computed(() => ({ pos: "pos", neg: "neg", flat: "" })[signTon
 .pot-value { align-items: flex-end; }
 .pot-value .big { overflow-wrap: anywhere; min-width: 0; }
 .today { font-weight: 500; }
-.pot-meter { display: flex; flex-direction: column; gap: 6px; }
 .pot-open { margin-top: auto; }
 </style>
