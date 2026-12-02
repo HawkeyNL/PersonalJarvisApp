@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   AUTO_REFRESH_MS, CANDIDATE_CAP, MEME_LIMITS, appendCandidates, appendOlder, autoRefresher, candidateKey, candidatesCapped, isCursor,
   prependCandidates, readCandidatePage, settleRead, updatedText, failureText, goalPct, memeFailure, memeStatus, progressPct, readCandidates, readOverview, readTrades,
-  EXIT_REASONS, reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
+  COPY_DROP_REASONS, COPY_SKIP_REASONS, COPY_WALLET_SOURCES, COPY_WALLET_STATUSES, EXIT_REASONS, reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
 } from "../src/memecoin.ts";
 import { STALE_AFTER_MS } from "../src/trading.ts";
 import { candidatesFixture, overviewFixture, tradesFixture } from "../src/memecoinFixtures.ts";
@@ -183,6 +183,24 @@ test("display helpers", () => {
   assert.equal(reasonLabel(REJECT_REASONS, null), "—");
   assert.equal(reasonLabel(EXIT_REASONS, "leader_exit"), "Copied wallet sold");
   assert.equal(reasonLabel(EXIT_REASONS, "rug_exit"), "Rug warning");
+});
+
+test("Core 0026 reason, status and source codes have labels; unknown codes fall back to the code", () => {
+  const cases = [
+    [REJECT_REASONS, { creator_holds_too_much: "Creator holds over 5%", bundled_launch: "Bundled launch", creator_selling: "Creator selling" }],
+    [EXIT_REASONS, { leader_exit: "Copied wallet sold", rug_exit: "Rug warning" }],
+    [COPY_SKIP_REASONS, { price_ran: "Price ran before our fill", stale: "Signal too old", leader_already_out: "Leader already sold", small_leader: "Leader's trade too small", queue_full: "Signal queue full", filter: "Failed the token filters", caps: "Risk limit reached", paused: "Trading paused", disabled: "Copying disabled" }],
+    [COPY_DROP_REASONS, { drawdown: "Drawdown too deep", losing_streak: "Losing streak", rug_exposure: "Traded rugged tokens", front_runs_copiers: "Front-runs copiers", too_fast: "Too fast (holds < 30 s)", inactive: "Inactive", clustered: "Linked to other wallets", claude_review: "Dropped after Claude review" }],
+    [COPY_WALLET_STATUSES, { candidate: "Candidate", probation: "On probation", followed: "Followed", dropped: "Dropped" }],
+    [COPY_WALLET_SOURCES, { owner: "Added by you", discovered: "Discovered" }],
+  ];
+  for (const [labels, want] of cases) {
+    for (const [code, label] of Object.entries(want)) assert.equal(reasonLabel(labels, code), label, code);
+    assert.equal(reasonLabel(labels, "future_code"), "Other (future_code)");
+    assert.equal(reasonLabel(labels, null), "—");
+  }
+  // The copy maps hold exactly these codes: no extras, no misspellings.
+  for (const [labels, want] of cases.slice(2)) assert.deepEqual(labels, want);
 });
 
 // ---- candidate paging and auto-refresh -----------------------------------

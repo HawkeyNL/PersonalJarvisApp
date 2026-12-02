@@ -496,6 +496,9 @@ export const REJECT_REASONS: Record<string, string> = {
   holder_concentration_too_high: "Top holders own too much",
   no_sell_route: "No route to sell",
   sell_impact_too_high: "Selling moves the price too much",
+  creator_holds_too_much: "Creator holds over 5%",
+  bundled_launch: "Bundled launch",
+  creator_selling: "Creator selling",
 };
 
 export const EXIT_REASONS: Record<string, string> = {
@@ -507,6 +510,43 @@ export const EXIT_REASONS: Record<string, string> = {
   agent_exit: "Exited by Claude",
   leader_exit: "Copied wallet sold",
   rug_exit: "Rug warning",
+};
+
+/** Why a copy wallet's swap was not copied. */
+export const COPY_SKIP_REASONS: Record<string, string> = {
+  price_ran: "Price ran before our fill",
+  stale: "Signal too old",
+  leader_already_out: "Leader already sold",
+  small_leader: "Leader's trade too small",
+  queue_full: "Signal queue full",
+  filter: "Failed the token filters",
+  caps: "Risk limit reached",
+  paused: "Trading paused",
+  disabled: "Copying disabled",
+};
+
+/** Why a copy wallet was dropped. */
+export const COPY_DROP_REASONS: Record<string, string> = {
+  drawdown: "Drawdown too deep",
+  losing_streak: "Losing streak",
+  rug_exposure: "Traded rugged tokens",
+  front_runs_copiers: "Front-runs copiers",
+  too_fast: "Too fast (holds < 30 s)",
+  inactive: "Inactive",
+  clustered: "Linked to other wallets",
+  claude_review: "Dropped after Claude review",
+};
+
+export const COPY_WALLET_STATUSES: Record<string, string> = {
+  candidate: "Candidate",
+  probation: "On probation",
+  followed: "Followed",
+  dropped: "Dropped",
+};
+
+export const COPY_WALLET_SOURCES: Record<string, string> = {
+  owner: "Added by you",
+  discovered: "Discovered",
 };
 
 /** A known code's label; an unknown one is shown as its code, marked as such. */

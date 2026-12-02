@@ -464,6 +464,9 @@ val REJECT_REASONS = mapOf(
     "holder_concentration_too_high" to "Top holders own too much",
     "no_sell_route" to "No route to sell",
     "sell_impact_too_high" to "Selling moves the price too much",
+    "creator_holds_too_much" to "Creator holds over 5%",
+    "bundled_launch" to "Bundled launch",
+    "creator_selling" to "Creator selling",
 )
 
 val EXIT_REASONS = mapOf(
@@ -475,6 +478,43 @@ val EXIT_REASONS = mapOf(
     "agent_exit" to "Exited by Claude",
     "leader_exit" to "Copied wallet sold",
     "rug_exit" to "Rug warning",
+)
+
+/** Why a copy wallet's swap was not copied. */
+val COPY_SKIP_REASONS = mapOf(
+    "price_ran" to "Price ran before our fill",
+    "stale" to "Signal too old",
+    "leader_already_out" to "Leader already sold",
+    "small_leader" to "Leader's trade too small",
+    "queue_full" to "Signal queue full",
+    "filter" to "Failed the token filters",
+    "caps" to "Risk limit reached",
+    "paused" to "Trading paused",
+    "disabled" to "Copying disabled",
+)
+
+/** Why a copy wallet was dropped. */
+val COPY_DROP_REASONS = mapOf(
+    "drawdown" to "Drawdown too deep",
+    "losing_streak" to "Losing streak",
+    "rug_exposure" to "Traded rugged tokens",
+    "front_runs_copiers" to "Front-runs copiers",
+    "too_fast" to "Too fast (holds < 30 s)",
+    "inactive" to "Inactive",
+    "clustered" to "Linked to other wallets",
+    "claude_review" to "Dropped after Claude review",
+)
+
+val COPY_WALLET_STATUSES = mapOf(
+    "candidate" to "Candidate",
+    "probation" to "On probation",
+    "followed" to "Followed",
+    "dropped" to "Dropped",
+)
+
+val COPY_WALLET_SOURCES = mapOf(
+    "owner" to "Added by you",
+    "discovered" to "Discovered",
 )
 
 /** A known code's label; an unknown one is shown as its code, marked as such. */

@@ -778,13 +778,34 @@ enum Memecoin {
         "lp_not_secured": "Liquidity not locked or burned", "lp_unlocks_too_soon": "Liquidity unlocks too soon",
         "liquidity_too_low": "Liquidity too low", "pool_too_young": "Pool too young",
         "holder_concentration_too_high": "Top holders own too much", "no_sell_route": "No route to sell",
-        "sell_impact_too_high": "Selling moves the price too much",
+        "sell_impact_too_high": "Selling moves the price too much", "creator_holds_too_much": "Creator holds over 5%",
+        "bundled_launch": "Bundled launch", "creator_selling": "Creator selling",
     ]
 
     static let exitReasons: [String: String] = [
         "liquidity_drop": "Liquidity dropped", "stop_loss": "Stop loss", "take_profit": "Take profit", "time_stop": "Time stop",
         "trailing_stop": "Trailing stop", "agent_exit": "Exited by Claude", "leader_exit": "Copied wallet sold", "rug_exit": "Rug warning",
     ]
+
+    /// Why a copy wallet's swap was not copied.
+    static let copySkipReasons: [String: String] = [
+        "price_ran": "Price ran before our fill", "stale": "Signal too old", "leader_already_out": "Leader already sold",
+        "small_leader": "Leader's trade too small", "queue_full": "Signal queue full", "filter": "Failed the token filters",
+        "caps": "Risk limit reached", "paused": "Trading paused", "disabled": "Copying disabled",
+    ]
+
+    /// Why a copy wallet was dropped.
+    static let copyDropReasons: [String: String] = [
+        "drawdown": "Drawdown too deep", "losing_streak": "Losing streak", "rug_exposure": "Traded rugged tokens",
+        "front_runs_copiers": "Front-runs copiers", "too_fast": "Too fast (holds < 30 s)", "inactive": "Inactive",
+        "clustered": "Linked to other wallets", "claude_review": "Dropped after Claude review",
+    ]
+
+    static let copyWalletStatuses: [String: String] = [
+        "candidate": "Candidate", "probation": "On probation", "followed": "Followed", "dropped": "Dropped",
+    ]
+
+    static let copyWalletSources: [String: String] = ["owner": "Added by you", "discovered": "Discovered"]
 
     /// A known code's label; an unknown one is shown as its code, marked as such.
     static func reasonLabel(_ labels: [String: String], _ code: String?) -> String {
