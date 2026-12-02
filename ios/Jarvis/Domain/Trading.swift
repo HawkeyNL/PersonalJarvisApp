@@ -454,18 +454,32 @@ enum Trading {
         return Unrealised(sum: values.isEmpty ? nil : "\(values.reduce(0, +))", counted: values.count, missing: positions.count - values.count)
     }
 
-    /// "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no value".
-    static func unrealisedText(_ u: Unrealised) -> String {
-        if u.counted == 0 { return u.missing > 0 ? "Calculation: no position has a value" : "Calculation: no positions" }
-        if u.missing == 0 { return "Calculation: sum of \(u.counted == 1 ? "1 position" : "\(u.counted) positions")" }
-        return "Calculation: \(u.counted) of \(u.counted + u.missing) positions; \(u.missing == 1 ? "1 has" : "\(u.missing) have") no value"
+    /// "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no value; 2 not in
+    /// EUR left out". `skipped`: positions Core left out of the portfolio (skipped_count), which
+    /// are in no sum.
+    static func unrealisedText(_ u: Unrealised, skipped: Int = 0, base: String = "EUR") -> String {
+        let text: String = if u.counted == 0 {
+            u.missing > 0 ? "Calculation: no position has a value" : "Calculation: no positions"
+        } else if u.missing == 0 {
+            "Calculation: sum of \(u.counted == 1 ? "1 position" : "\(u.counted) positions")"
+        } else {
+            "Calculation: \(u.counted) of \(u.counted + u.missing) positions; \(u.missing == 1 ? "1 has" : "\(u.missing) have") no value"
+        }
+        return skipped > 0 ? "\(text); \(skipped) not in \(base) left out" : text
+    }
+
+    /// The range-change card's detail. The change is in net liquidation, so it includes deposits
+    /// and withdrawals: not a result, shown in a neutral tone.
+    static func rangeChangeText(_ ratio: String?) -> String {
+        ratio.map { "\(formatPercent($0)) · net liquidation, incl. deposits" } ?? "Net liquidation, incl. deposits"
     }
 
     /// "3M", or "all time" for ALL.
     static func rangeName(_ range: String) -> String { range == "ALL" ? "all time" : range }
 
     /// Change from the first to the last history point: the exact amount and the percent
-    /// (`ratio` nil when the first value is 0). Nil with fewer than 2 points.
+    /// (`ratio` nil when the first value is 0). Nil with fewer than 2 points, or when the first
+    /// or last point is unreadable (the raw points go in, as on desktop and Android).
     static func rangeChange(_ points: [PortfolioHistory.Point]) -> (amount: String, ratio: String?)? {
         guard points.count >= 2, let first = points.first, let last = points.last,
               let a = exact(first.value), let b = exact(last.value) else { return nil }
@@ -487,14 +501,20 @@ enum Trading {
         let pct: Double
     }
 
+    /// What "Other" holds: weight_pct is a share of the whole net liquidation, which includes
+    /// the positions Core leaves out.
+    static let otherSliceText = "Smaller positions, cash and positions not shown"
+
     /// Allocation bar: the 5 largest positions by weight_pct, then crypto (when known), then
-    /// "Other" for the rest (smaller positions and cash). With crypto the IBKR weights are
-    /// scaled to shares of the total. Empty when no position has a weight.
+    /// "Other" for the rest. Weights that add up to more than 100 (negative cash) are scaled
+    /// down to 100 first; with crypto the IBKR weights are then scaled to shares of the total.
+    /// Empty when no position has a weight.
     static func allocationSlices(_ positions: [TradingPosition], crypto: Double? = nil) -> [AllocationSlice] {
         let weighted = positions.map { AllocationSlice(kind: .position, label: $0.symbol, pct: chartNumber($0.weight_pct?.value) ?? 0) }
             .filter { $0.pct > 0 }
         guard !weighted.isEmpty else { return [] }
-        let scale = crypto.map { (100 - $0) / 100 } ?? 1
+        let sum = weighted.reduce(0) { $0 + $1.pct }
+        let scale = (sum > 100 ? 100 / sum : 1) * (crypto.map { (100 - $0) / 100 } ?? 1)
         // Stable: equal weights keep Core's order, as on desktop.
         var slices = weighted.enumerated().sorted { $0.element.pct != $1.element.pct ? $0.element.pct > $1.element.pct : $0.offset < $1.offset }
             .prefix(5).map { AllocationSlice(kind: .position, label: $0.element.label, pct: $0.element.pct * scale) }

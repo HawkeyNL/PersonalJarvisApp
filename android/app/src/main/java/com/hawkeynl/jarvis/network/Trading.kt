@@ -319,12 +319,22 @@ fun unrealisedPnl(positions: List<Position>): Unrealised {
     return Unrealised(values.takeIf { it.isNotEmpty() }?.reduce { a, b -> a.add(b) }?.toPlainString(), values.size, positions.size - values.size)
 }
 
-/** "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no value". */
-fun unrealisedText(u: Unrealised): String = when {
-    u.counted == 0 -> if (u.missing > 0) "Calculation: no position has a value" else "Calculation: no positions"
-    u.missing == 0 -> "Calculation: sum of ${if (u.counted == 1) "1 position" else "${u.counted} positions"}"
-    else -> "Calculation: ${u.counted} of ${u.counted + u.missing} positions; ${if (u.missing == 1) "1 has" else "${u.missing} have"} no value"
+/** "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no value; 2 not in
+ *  EUR left out". [skipped]: positions Core left out of the portfolio (skippedCount), which are
+ *  in no sum. */
+fun unrealisedText(u: Unrealised, skipped: Long = 0, base: String = "EUR"): String {
+    val text = when {
+        u.counted == 0 -> if (u.missing > 0) "Calculation: no position has a value" else "Calculation: no positions"
+        u.missing == 0 -> "Calculation: sum of ${if (u.counted == 1) "1 position" else "${u.counted} positions"}"
+        else -> "Calculation: ${u.counted} of ${u.counted + u.missing} positions; ${if (u.missing == 1) "1 has" else "${u.missing} have"} no value"
+    }
+    return if (skipped > 0) "$text; $skipped not in $base left out" else text
 }
+
+/** The range-change card's detail. The change is in net liquidation, so it includes deposits
+ *  and withdrawals: not a result, shown in a neutral tone. */
+fun rangeChangeText(ratio: String?): String =
+    if (ratio == null) "Net liquidation, incl. deposits" else "${formatPercent(ratio)} · net liquidation, incl. deposits"
 
 /** "3M", or "all time" for ALL. */
 fun rangeName(range: String): String = if (range == "ALL") "all time" else range
@@ -352,13 +362,19 @@ fun cryptoShare(total: PortfolioTotal?): Double? {
 enum class SliceKind { POSITION, CRYPTO, OTHER }
 data class AllocationSlice(val kind: SliceKind, val label: String, val pct: Double)
 
+/** What "Other" holds: weightPct is a share of the whole net liquidation, which includes the
+ *  positions Core leaves out. */
+const val OTHER_SLICE_TEXT = "Smaller positions, cash and positions not shown"
+
 /** Allocation bar: the 5 largest positions by weightPct, then crypto (when known), then
- *  "Other" for the rest (smaller positions and cash). With crypto the IBKR weights are
- *  scaled to shares of the total. Empty when no position has a weight. */
+ *  "Other" for the rest. Weights that add up to more than 100 (negative cash) are scaled down
+ *  to 100 first; with crypto the IBKR weights are then scaled to shares of the total. Empty
+ *  when no position has a weight. */
 fun allocationSlices(positions: List<Position>, crypto: Double? = null): List<AllocationSlice> {
     val weighted = positions.map { AllocationSlice(SliceKind.POSITION, it.symbol, chartNumber(it.weightPct) ?: 0.0) }.filter { it.pct > 0 }
     if (weighted.isEmpty()) return emptyList()
-    val scale = if (crypto == null) 1.0 else (100 - crypto) / 100
+    val sum = weighted.sumOf { it.pct }
+    val scale = (if (sum > 100) 100 / sum else 1.0) * (if (crypto == null) 1.0 else (100 - crypto) / 100)
     val slices = weighted.sortedByDescending { it.pct }.take(5).map { it.copy(pct = it.pct * scale) }.toMutableList()
     if (crypto != null && crypto > 0) slices += AllocationSlice(SliceKind.CRYPTO, "Crypto", crypto)
     val other = 100 - slices.sumOf { it.pct }

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   STALE_AFTER_MS, ageText, changePercent, chartNumber, dataState, decimalSign, errorText, failureState, formatDecimal, formatMoney, ibkrLinkState,
-  LIMITS, allocationSlices, changeRatio, cryptoShare, formatPercent, formatPrice, movingAverage, notConnectedText, parseConid, rangeChange, rangeName,
+  LIMITS, allocationSlices, changeRatio, cryptoShare, formatPercent, formatPrice, movingAverage, notConnectedText, parseConid, rangeChange, rangeChangeText, rangeName,
   readBars, readHistory, showToday, unrealisedPnl, unrealisedText,
   readPortfolio, signTone, skippedText, sourceLabel,
   SEVERITY_LABEL, SEVERITY_TONE, STATUS_LIMITS, clockTime, ibkrStatusFacts, ibkrStatusState, loadIbkrStatusWith, readIbkrStatus,
@@ -149,6 +149,10 @@ test("unrealised P&L sums exactly and counts positions without a value", () => {
   assert.deepEqual(unrealisedPnl([{}]), { sum: null, counted: 0, missing: 1 });
   assert.equal(unrealisedText(unrealisedPnl([{}])), "Calculation: no position has a value");
   assert.equal(unrealisedText(unrealisedPnl([])), "Calculation: no positions");
+  // Positions Core left out (not in the base currency) are in no sum: say so.
+  assert.equal(unrealisedText(u, 2, "EUR"), "Calculation: 3 of 5 positions; 2 have no value; 2 not in EUR left out");
+  assert.equal(unrealisedText(unrealisedPnl([{ unrealized_pnl: "1" }]), 1, "EUR"), "Calculation: sum of 1 position; 1 not in EUR left out");
+  assert.equal(unrealisedText(unrealisedPnl([{ unrealized_pnl: "1" }]), undefined, "EUR"), "Calculation: sum of 1 position");
 });
 
 test("range change: exact amount and percent, none without two points", () => {
@@ -157,6 +161,12 @@ test("range change: exact amount and percent, none without two points", () => {
   assert.deepEqual(rangeChange([{ value: "0" }, { value: "5" }]), { amount: "5", ratio: null });
   assert.equal(rangeChange([]), null);
   assert.equal(rangeChange([{ value: "1" }]), null);
+  // The raw points go in: an unreadable first or last point gives no change.
+  assert.equal(rangeChange([{ value: "x" }, { value: "5" }]), null);
+  assert.equal(rangeChange([{ value: "5" }, { value: "1e3" }]), null);
+  // Net liquidation includes deposits: the detail says so, and a zero start has no percent.
+  assert.equal(rangeChangeText("4.80"), "+4.80% · net liquidation, incl. deposits");
+  assert.equal(rangeChangeText(null), "Net liquidation, incl. deposits");
   assert.equal(rangeName("ALL"), "all time");
   assert.equal(rangeName("3M"), "3M");
 });
@@ -180,6 +190,10 @@ test("allocation: top 5 weights plus Other, crypto scaled in from the total", ()
   const withCrypto = allocationSlices(positions, 20);
   assert.deepEqual(withCrypto.map((s) => [s.label, Math.round(s.pct * 100) / 100]), [["A", 32], ["C", 16], ["D", 8], ["E", 6.4], ["F", 4.8], ["Crypto", 20], ["Other", 12.8]]);
   assert.deepEqual(allocationSlices([{ symbol: "A", weight_pct: "100" }]), [{ kind: "position", label: "A", pct: 100 }]);
+  // Weights over 100 (negative cash) are scaled to 100 before crypto.
+  const over = [{ symbol: "A", weight_pct: "80" }, { symbol: "B", weight_pct: "40" }];
+  assert.deepEqual(allocationSlices(over).map((s) => [s.label, Math.round(s.pct * 100) / 100]), [["A", 66.67], ["B", 33.33]]);
+  assert.deepEqual(allocationSlices(over, 20).map((s) => [s.label, Math.round(s.pct * 100) / 100]), [["A", 53.33], ["B", 26.67], ["Crypto", 20]]);
   assert.deepEqual(allocationSlices([{ symbol: "A" }]), []);
   assert.deepEqual(allocationSlices([]), []);
 });

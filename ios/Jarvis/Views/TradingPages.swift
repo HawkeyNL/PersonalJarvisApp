@@ -89,14 +89,19 @@ struct KpiGrid: View {
     }
 }
 
+/// The result figures Core's portfolio supports: "Today" only when Core sends a day result, and
+/// the unrealised P&L summed from the positions (desk and Stocks).
 private func valueKpis(_ data: Portfolio) -> [Kpi] {
-    [
-        Kpi(label: "Today", value: Trading.formatMoney(data.day_pnl?.value, data.base_currency, sign: true),
-            color: signColor(data.day_pnl?.value), detail: Trading.formatPercent(data.day_change_pct?.value)),
-        Kpi(label: "Total return", value: Trading.formatMoney(data.total_pnl?.value, data.base_currency, sign: true),
-            color: signColor(data.total_pnl?.value),
-            detail: data.total_return_pct?.value.map { "\(Trading.formatPercent($0)) since start" } ?? "Since start"),
-    ]
+    var kpis: [Kpi] = []
+    if Trading.showToday(data) {
+        kpis.append(Kpi(label: "Today", value: Trading.formatMoney(data.day_pnl?.value, data.base_currency, sign: true),
+                        color: signColor(data.day_pnl?.value), detail: Trading.formatPercent(data.day_change_pct?.value)))
+    }
+    let unrealised = Trading.unrealisedPnl(data.positions)
+    kpis.append(Kpi(label: "Unrealised P&L", value: Trading.formatMoney(unrealised.sum, data.base_currency, sign: true),
+                    color: signColor(unrealised.sum),
+                    detail: Trading.unrealisedText(unrealised, skipped: data.skipped_count ?? 0, base: data.base_currency)))
+    return kpis
 }
 
 /// A filled bar of 0..100 with an optional target mark.
@@ -165,7 +170,10 @@ private struct AllocationBar: View {
             ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
                 HStack(spacing: JV.Space.xs) {
                     RoundedRectangle(cornerRadius: 2).fill(color(slice, index)).frame(width: 8, height: 8).accessibilityHidden(true)
-                    Text(verbatim: slice.label).font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: slice.label).font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                        if slice.kind == .other { tradingNote(Trading.otherSliceText) }
+                    }
                     Spacer(minLength: 4)
                     Text(verbatim: String(format: "%.1f%%", slice.pct)).font(JV.mono(13)).foregroundStyle(JV.textSecondary)
                 }
@@ -390,6 +398,7 @@ struct TradingPage: View {
                                      detail: "Core is connected, but the account holds no positions and no cash.", symbol: "chart.line.uptrend.xyaxis")
                 } else {
                     KpiGrid(kpis: deskKpis(data))
+                    if let skipped = Trading.skippedText(data) { tradingNote(skipped) }
                     if case .error = total { tradingNote(Crypto.totalFailedText) }
                 }
             }
@@ -426,18 +435,12 @@ struct TradingPage: View {
     /// The desk's key figures. "Today" only when Core sends a day result; the unrealised P&L
     /// and the change over the chart's range are calculations.
     private func deskKpis(_ data: Portfolio) -> [Kpi] {
-        var kpis = [totalKpi(data)]
-        if Trading.showToday(data) {
-            kpis.append(Kpi(label: "Today", value: Trading.formatMoney(data.day_pnl?.value, data.base_currency, sign: true),
-                            color: signColor(data.day_pnl?.value), detail: Trading.formatPercent(data.day_change_pct?.value)))
-        }
-        let unrealised = Trading.unrealisedPnl(data.positions)
-        kpis.append(Kpi(label: "Unrealised P&L", value: Trading.formatMoney(unrealised.sum, data.base_currency, sign: true),
-                        color: signColor(unrealised.sum), detail: Trading.unrealisedText(unrealised)))
+        var kpis = [totalKpi(data)] + valueKpis(data)
         let label = "Change over \(Trading.rangeName(range))"
-        if let change = Trading.rangeChange(history.value?.readable ?? []) {
+        // Net liquidation includes deposits: neutral, the sign stays in the text.
+        if let change = Trading.rangeChange(history.value?.points.compactMap(\.value) ?? []) {
             kpis.append(Kpi(label: label, value: Trading.formatMoney(change.amount, history.value?.base_currency, sign: true),
-                            color: signColor(change.amount), detail: "\(Trading.formatPercent(change.ratio)) · from the value chart"))
+                            detail: Trading.rangeChangeText(change.ratio)))
         } else {
             var missing = history.value != nil ? "Not enough history yet" : "No history right now"
             if case .loading = history { missing = "Loading…" }
@@ -563,8 +566,9 @@ struct TradingPage: View {
 
 // MARK: - Stocks
 
-/// Stocks pot: allocation against the owner's targets, the monthly deposit, the stocks and
-/// ETFs held, and coming dividends. Everything comes from GET /v1/trading/portfolio.
+/// Stocks pot: allocation (against the owner's targets once Core sends them), the monthly
+/// deposit, the stocks and ETFs held, and coming dividends. Everything comes from
+/// GET /v1/trading/portfolio; a part Core does not send stays hidden.
 private struct StocksPage: View {
     @ObservedObject var model: JarvisAppModel
     @State private var state: TradingState<Portfolio> = .loading
@@ -590,26 +594,25 @@ private struct StocksPage: View {
     }
 
     @ViewBuilder private func content(_ data: Portfolio) -> some View {
+        // A part Core does not send stays hidden rather than showing "—".
         KpiGrid(kpis: [
             Kpi(label: "Value", value: Trading.formatMoney(data.net_liquidation, data.base_currency),
                 detail: "incl. \(Trading.formatMoney(data.cash, data.base_currency)) cash"),
-        ] + valueKpis(data) + [
-            Kpi(label: "Dividends, 12 months", value: Trading.formatMoney(data.dividends_12m?.value, data.base_currency),
-                detail: data.dividends_12m?.value == nil ? "Not reported by Core" : "Received"),
-        ])
+        ] + valueKpis(data) + (Trading.sign(data.dividends_12m?.value) == nil ? [] : [
+            Kpi(label: "Dividends, 12 months", value: Trading.formatMoney(data.dividends_12m?.value, data.base_currency), detail: "Received"),
+        ]))
+        if let skipped = Trading.skippedText(data) { tradingNote(skipped) }
         allocation(data)
-        ListSection(title: "Monthly deposit") {
-            VStack(alignment: .leading, spacing: JV.Space.xxs) {
-                if let deposit = data.monthly_deposit {
+        if let deposit = data.monthly_deposit {
+            ListSection(title: "Monthly deposit") {
+                VStack(alignment: .leading, spacing: JV.Space.xxs) {
                     Text(verbatim: Trading.formatMoney(deposit.amount, data.base_currency))
                         .font(JV.number(20, .semibold, relativeTo: .title3)).foregroundStyle(JV.textPrimary)
                     tradingNote("Every month on day \(deposit.day_of_month). Next deposit: \(Trading.dayText(deposit.next_date)).")
-                } else {
-                    tradingNote("No monthly deposit set.")
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .jvCard(padding: JV.Space.md)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .jvCard(padding: JV.Space.md)
         }
         let stocks = data.stocks
         ListSection(title: "Holdings · \(plural(stocks.count, "holding", "holdings"))") {
@@ -618,29 +621,32 @@ private struct StocksPage: View {
                                  detail: "This account holds no stocks or ETFs. Other positions are under Positions.", symbol: "chart.bar")
             } else {
                 PositionList(positions: stocks, base: data.base_currency, detail: { p in
-                    ["Quantity \(Trading.formatDecimal(p.quantity, maxPlaces: 8))", "Today \(Trading.formatPercent(p.day_change_pct?.value))",
-                     "Share \(p.weight_pct?.value.map { "\(Trading.formatDecimal($0, places: 1))%" } ?? "—")"].joined(separator: " · ")
+                    // "Today" only when Core sends a day change.
+                    ["Quantity \(Trading.formatDecimal(p.quantity, maxPlaces: 8))",
+                     Trading.sign(p.day_change_pct?.value) == nil ? nil : "Today \(Trading.formatPercent(p.day_change_pct?.value))",
+                     "Share \(p.weight_pct?.value.map { "\(Trading.formatDecimal($0, places: 1))%" } ?? "—")"].compactMap { $0 }.joined(separator: " · ")
                 }, open: { open = $0.conid })
             }
         }
-        ListSection(title: "Coming dividends") {
-            VStack(alignment: .leading, spacing: JV.Space.xs) {
-                let dividends = data.upcoming_dividends ?? []
-                if dividends.isEmpty { tradingNote("No dividends announced for your holdings.") }
-                ForEach(Array(dividends.enumerated()), id: \.offset) { _, dividend in
-                    HStack(alignment: .firstTextBaseline, spacing: JV.Space.sm) {
-                        Text(verbatim: Trading.dayText(dividend.ex_date)).font(JV.mono(13)).foregroundStyle(JV.textSecondary)
-                            .frame(minWidth: 56, alignment: .leading)
-                        Text(verbatim: dividendText(dividend))
-                            .font(JV.font(13)).foregroundStyle(JV.textPrimary).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Badge(text: dividend.amount?.value == nil ? "Fact" : "Calculation", style: dividend.amount?.value == nil ? .neutral : .accent, dot: false)
+        if let dividends = data.upcoming_dividends {
+            ListSection(title: "Coming dividends") {
+                VStack(alignment: .leading, spacing: JV.Space.xs) {
+                    if dividends.isEmpty { tradingNote("No dividends announced for your holdings.") }
+                    ForEach(Array(dividends.enumerated()), id: \.offset) { _, dividend in
+                        HStack(alignment: .firstTextBaseline, spacing: JV.Space.sm) {
+                            Text(verbatim: Trading.dayText(dividend.ex_date)).font(JV.mono(13)).foregroundStyle(JV.textSecondary)
+                                .frame(minWidth: 56, alignment: .leading)
+                            Text(verbatim: dividendText(dividend))
+                                .font(JV.font(13)).foregroundStyle(JV.textPrimary).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            Badge(text: dividend.amount?.value == nil ? "Fact" : "Calculation", style: dividend.amount?.value == nil ? .neutral : .accent, dot: false)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
-                    .accessibilityElement(children: .combine)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .jvCard(padding: JV.Space.md)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .jvCard(padding: JV.Space.md)
         }
     }
 
@@ -651,10 +657,12 @@ private struct StocksPage: View {
         return text
     }
 
+    /// Against the owner's targets once Core sends them; until then the bar of position weights.
     private func allocation(_ data: Portfolio) -> some View {
-        VStack(alignment: .leading, spacing: JV.Space.sm) {
-            TitleBadgeRow(title: "Allocation and your target", badge: Badge(text: "Calculation", style: .accent, dot: false))
+        let slices = Trading.allocationSlices(data.positions)
+        return VStack(alignment: .leading, spacing: JV.Space.sm) {
             if let allocation = data.allocation, !allocation.isEmpty {
+                TitleBadgeRow(title: "Allocation and your target", badge: Badge(text: "Calculation", style: .accent, dot: false))
                 ForEach(Array(allocation.enumerated()), id: \.offset) { _, bucket in
                     let off = Trading.offTarget(bucket)
                     VStack(alignment: .leading, spacing: 6) {
@@ -670,8 +678,10 @@ private struct StocksPage: View {
                     .accessibilityElement(children: .combine)
                 }
                 tradingNote("The mark is your target. Computed by code from your IBKR positions; Jarvis never sells just to rebalance.")
+            } else if !slices.isEmpty {
+                AllocationBar(slices: slices)
             } else {
-                tradingNote("No targets set yet. Core reports targets once you set them for the stocks pot.")
+                tradingNote("No position weights from Core yet.")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

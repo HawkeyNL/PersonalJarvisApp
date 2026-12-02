@@ -145,6 +145,9 @@ class TradingTest {
         assertEquals(Unrealised(null, 0, 1), unrealisedPnl(listOf(held())))
         assertEquals("Calculation: no position has a value", unrealisedText(unrealisedPnl(listOf(held()))))
         assertEquals("Calculation: no positions", unrealisedText(unrealisedPnl(emptyList())))
+        // Positions Core left out (not in the base currency) are in no sum: say so.
+        assertEquals("Calculation: 3 of 5 positions; 2 have no value; 2 not in EUR left out", unrealisedText(u, 2, "EUR"))
+        assertEquals("Calculation: sum of 1 position; 1 not in EUR left out", unrealisedText(unrealisedPnl(listOf(held(unrealizedPnl = "1"))), 1, "EUR"))
     }
 
     @Test fun `range change - exact amount and percent, none without two points`() {
@@ -154,6 +157,12 @@ class TradingTest {
         assertEquals(RangeChange("5", null), rangeChange(points("0", "5")))
         assertNull(rangeChange(emptyList()))
         assertNull(rangeChange(points("1")))
+        // The raw points go in: an unreadable first or last point gives no change.
+        assertNull(rangeChange(points("x", "5")))
+        assertNull(rangeChange(points("5", "1e3")))
+        // Net liquidation includes deposits: the detail says so, and a zero start has no percent.
+        assertEquals("+4.80% · net liquidation, incl. deposits", rangeChangeText("4.80"))
+        assertEquals("Net liquidation, incl. deposits", rangeChangeText(null))
         assertEquals("all time", rangeName("ALL"))
         assertEquals("3M", rangeName("3M"))
     }
@@ -177,6 +186,12 @@ class TradingTest {
         assertEquals(listOf("A", "C", "D", "E", "F", "Crypto", "Other"), withCrypto.map { it.label })
         listOf(32.0, 16.0, 8.0, 6.4, 4.8, 20.0, 12.8).zip(withCrypto).forEach { (want, s) -> assertEquals(s.label, want, s.pct, 1e-9) }
         assertEquals(listOf(AllocationSlice(SliceKind.POSITION, "A", 100.0)), allocationSlices(listOf(held("A", weightPct = "100"))))
+        // Weights over 100 (negative cash) are scaled to 100 before crypto.
+        val over = listOf(held("A", weightPct = "80"), held("B", weightPct = "40"))
+        listOf(200.0 / 3, 100.0 / 3).zip(allocationSlices(over)).forEach { (want, s) -> assertEquals(s.label, want, s.pct, 1e-9) }
+        assertEquals(listOf("A", "B"), allocationSlices(over).map { it.label })
+        assertEquals(listOf("A", "B", "Crypto"), allocationSlices(over, 20.0).map { it.label })
+        listOf(160.0 / 3, 80.0 / 3, 20.0).zip(allocationSlices(over, 20.0)).forEach { (want, s) -> assertEquals(s.label, want, s.pct, 1e-9) }
         assertEquals(emptyList<AllocationSlice>(), allocationSlices(listOf(held("A"))))
         assertEquals(emptyList<AllocationSlice>(), allocationSlices(emptyList()))
     }

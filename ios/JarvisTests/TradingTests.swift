@@ -164,6 +164,10 @@ final class TradingTests: XCTestCase {
         XCTAssertEqual(Trading.unrealisedPnl(try positions([[:]])), Trading.Unrealised(sum: nil, counted: 0, missing: 1))
         XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl(try positions([[:]]))), "Calculation: no position has a value")
         XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl([])), "Calculation: no positions")
+        // Positions Core left out (not in the base currency) are in no sum: say so.
+        XCTAssertEqual(Trading.unrealisedText(u, skipped: 2, base: "EUR"), "Calculation: 3 of 5 positions; 2 have no value; 2 not in EUR left out")
+        XCTAssertEqual(Trading.unrealisedText(Trading.unrealisedPnl(try positions([["unrealized_pnl": "1"]])), skipped: 1, base: "EUR"),
+                       "Calculation: sum of 1 position; 1 not in EUR left out")
     }
 
     func testRangeChangeHasExactAmountAndPercentAndNoneWithoutTwoPoints() throws {
@@ -177,6 +181,12 @@ final class TradingTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(Trading.rangeChange(points("0", "5"))).ratio)
         XCTAssertNil(Trading.rangeChange([]))
         XCTAssertNil(Trading.rangeChange(points("1")))
+        // The raw points go in: an unreadable first or last point gives no change.
+        XCTAssertNil(Trading.rangeChange(points("x", "5")))
+        XCTAssertNil(Trading.rangeChange(points("5", "1e3")))
+        // Net liquidation includes deposits: the detail says so, and a zero start has no percent.
+        XCTAssertEqual(Trading.rangeChangeText("4.80"), "+4.80% · net liquidation, incl. deposits")
+        XCTAssertEqual(Trading.rangeChangeText(nil), "Net liquidation, incl. deposits")
         XCTAssertEqual(Trading.rangeName("ALL"), "all time")
         XCTAssertEqual(Trading.rangeName("3M"), "3M")
     }
@@ -201,6 +211,14 @@ final class TradingTests: XCTestCase {
         XCTAssertEqual(withCrypto.map(\.label), ["A", "C", "D", "E", "F", "Crypto", "Other"])
         for (want, slice) in zip([32, 16, 8, 6.4, 4.8, 20, 12.8], withCrypto) { XCTAssertEqual(slice.pct, want, accuracy: 1e-9, slice.label) }
         XCTAssertEqual(Trading.allocationSlices(try positions([["weight_pct": "100"]])), [Trading.AllocationSlice(kind: .position, label: "A", pct: 100)])
+        // Weights over 100 (negative cash) are scaled to 100 before crypto.
+        let over = try positions([["symbol": "A", "weight_pct": "80"], ["symbol": "B", "weight_pct": "40"]])
+        XCTAssertEqual(Trading.allocationSlices(over).map(\.label), ["A", "B"])
+        for (want, slice) in zip([200.0 / 3, 100.0 / 3], Trading.allocationSlices(over)) { XCTAssertEqual(slice.pct, want, accuracy: 1e-9, slice.label) }
+        XCTAssertEqual(Trading.allocationSlices(over, crypto: 20).map(\.label), ["A", "B", "Crypto"])
+        for (want, slice) in zip([160.0 / 3, 80.0 / 3, 20], Trading.allocationSlices(over, crypto: 20)) {
+            XCTAssertEqual(slice.pct, want, accuracy: 1e-9, slice.label)
+        }
         XCTAssertEqual(Trading.allocationSlices(try positions([[:]])), [])
         XCTAssertEqual(Trading.allocationSlices([]), [])
     }

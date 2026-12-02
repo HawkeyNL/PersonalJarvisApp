@@ -404,15 +404,26 @@ export function unrealisedPnl(positions: Pick<Position, "unrealized_pnl">[]): { 
   return { sum: values.length ? sumDecimals(values) : null, counted: values.length, missing: positions.length - values.length };
 }
 
-/** "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no value". */
-export function unrealisedText({ counted, missing }: { counted: number; missing: number }): string {
-  if (counted === 0) return missing ? "Calculation: no position has a value" : "Calculation: no positions";
-  if (missing === 0) return `Calculation: sum of ${counted === 1 ? "1 position" : `${counted} positions`}`;
-  return `Calculation: ${counted} of ${counted + missing} positions; ${missing === 1 ? "1 has" : `${missing} have`} no value`;
+/** "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no
+ *  value; 2 not in EUR left out". `skipped`: positions Core left out of the
+ *  portfolio (skipped_count), which are in no sum. */
+export function unrealisedText({ counted, missing }: { counted: number; missing: number }, skipped = 0, base = "EUR"): string {
+  const text = counted === 0
+    ? missing ? "Calculation: no position has a value" : "Calculation: no positions"
+    : missing === 0
+      ? `Calculation: sum of ${counted === 1 ? "1 position" : `${counted} positions`}`
+      : `Calculation: ${counted} of ${counted + missing} positions; ${missing === 1 ? "1 has" : `${missing} have`} no value`;
+  return skipped > 0 ? `${text}; ${skipped} not in ${base} left out` : text;
 }
 
 /** "3M", or "all time" for ALL. */
 export const rangeName = (range: HistoryRange): string => (range === "ALL" ? "all time" : range);
+
+/** The range-change card's detail. The change is in net liquidation, so it
+ *  includes deposits and withdrawals: not a result, shown in a neutral tone. */
+export function rangeChangeText(ratio: string | null): string {
+  return ratio === null ? "Net liquidation, incl. deposits" : `${formatPercent(ratio)} · net liquidation, incl. deposits`;
+}
 
 /** Change from the first to the last history point: the exact amount and the
  *  percent (null when the first value is 0). Null with fewer than 2 points. */
@@ -435,16 +446,22 @@ export function cryptoShare(total: { total: Decimal; parts: { source: string; va
 
 export type AllocationSlice = { kind: "position" | "crypto" | "other"; label: string; pct: number };
 
+/** What "Other" holds: weight_pct is a share of the whole net liquidation,
+ *  which includes the positions Core leaves out. */
+export const OTHER_SLICE_TEXT = "Smaller positions, cash and positions not shown";
+
 /** Allocation bar: the 5 largest positions by weight_pct, then crypto (when
- *  known), then "Other" for the rest (smaller positions and cash). With crypto
- *  the IBKR weights are scaled to shares of the total. Empty when no position
- *  has a weight. */
+ *  known), then "Other" for the rest. Weights that add up to more than 100
+ *  (negative cash) are scaled down to 100 first; with crypto the IBKR weights
+ *  are then scaled to shares of the total. Empty when no position has a
+ *  weight. */
 export function allocationSlices(positions: Pick<Position, "symbol" | "weight_pct">[], crypto: number | null = null): AllocationSlice[] {
   const weighted = positions
     .map((p) => ({ kind: "position" as const, label: p.symbol, pct: chartNumber(p.weight_pct) ?? 0 }))
     .filter((s) => s.pct > 0);
   if (!weighted.length) return [];
-  const scale = crypto === null ? 1 : (100 - crypto) / 100;
+  const sum = weighted.reduce((total, s) => total + s.pct, 0);
+  const scale = (sum > 100 ? 100 / sum : 1) * (crypto === null ? 1 : (100 - crypto) / 100);
   const slices: AllocationSlice[] = weighted.sort((a, b) => b.pct - a.pct).slice(0, 5).map((s) => ({ ...s, pct: s.pct * scale }));
   if (crypto !== null && crypto > 0) slices.push({ kind: "crypto", label: "Crypto", pct: crypto });
   const other = 100 - slices.reduce((sum, s) => sum + s.pct, 0);

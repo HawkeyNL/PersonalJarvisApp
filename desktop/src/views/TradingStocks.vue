@@ -1,17 +1,21 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import NavIcon from "../components/NavIcon.vue";
 import PageShell from "../components/PageShell.vue";
+import AllocationBar from "../components/trading/AllocationBar.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import TradingStatus from "../components/trading/TradingStatus.vue";
 import "../components/trading/trading.css";
 import {
-  asOfText, chartNumber, readPortfolio, decimalSign, formatDecimal, formatMoney, formatPercent, signTone, sourceLabel,
+  allocationSlices, asOfText, chartNumber, readPortfolio, decimalSign, formatDecimal, formatMoney, formatPercent, showToday, signTone, skippedText,
+  sourceLabel, unrealisedPnl, unrealisedText,
   type AllocationTarget, type Portfolio, type Position,
 } from "../trading";
 import { tradingApi, useTradingRead } from "../tradingApi";
 
-// Stocks pot: holdings, allocation against the owner's targets, the monthly
-// deposit and dividends. Everything comes from GET /v1/trading/portfolio.
+// Stocks pot: holdings, allocation (against the owner's targets once Core
+// sends them), the monthly deposit and dividends. Everything comes from
+// GET /v1/trading/portfolio; a part Core does not send stays hidden.
 const { state, reload } = useTradingRead<Portfolio>({
   live: tradingApi.portfolio,
   fixture: (f, set) => f.portfolioFixture(set),
@@ -22,6 +26,9 @@ const { state, reload } = useTradingRead<Portfolio>({
 const STOCK_CLASSES = new Set(["STK", "ETF"]);
 const KIND: Record<string, string> = { STK: "Stock", ETF: "ETF" };
 const stocks = (p: Portfolio): Position[] => p.positions.filter((x) => STOCK_CLASSES.has(x.asset_class));
+const unrealised = computed(() => (state.value.kind === "data" || state.value.kind === "stale" ? unrealisedPnl(state.value.data.positions) : null));
+/** The holdings' "Today" column, only when Core sends a day change. */
+const hasDayChange = (p: Portfolio) => stocks(p).some((x) => decimalSign(x.day_change_pct) !== null);
 
 /** Bar width and goal mark, clamped to the track. */
 const pct = (v: string) => `${Math.min(100, Math.max(0, chartNumber(v) ?? 0))}%`;
@@ -61,27 +68,28 @@ const day = (iso: string) => {
               <span class="big">{{ formatMoney(data.net_liquidation, data.base_currency) }}</span>
               <span class="t-xs t-2">incl. {{ formatMoney(data.cash, data.base_currency) }} cash</span>
             </div>
-            <div class="card td-kpi">
+            <div v-if="showToday(data)" class="card td-kpi">
               <span class="t-sm t-2">Today</span>
               <span class="big" :class="`td-${signTone(data.day_pnl)}`">{{ formatMoney(data.day_pnl, data.base_currency, { sign: true }) }}</span>
               <span class="t-xs t-2">{{ formatPercent(data.day_change_pct) }}</span>
             </div>
-            <div class="card td-kpi">
-              <span class="t-sm t-2">Total return</span>
-              <span class="big" :class="`td-${signTone(data.total_pnl)}`">{{ formatMoney(data.total_pnl, data.base_currency, { sign: true }) }}</span>
-              <span class="t-xs t-2">{{ data.total_return_pct ? `${formatPercent(data.total_return_pct)} since start` : "Since start" }}</span>
+            <div v-if="unrealised" class="card td-kpi">
+              <span class="t-sm t-2">Unrealised P&amp;L</span>
+              <span class="big" :class="`td-${signTone(unrealised.sum)}`">{{ formatMoney(unrealised.sum, data.base_currency, { sign: true }) }}</span>
+              <span class="t-xs t-2">{{ unrealisedText(unrealised, data.skipped_count, data.base_currency) }}</span>
             </div>
-            <div class="card td-kpi">
+            <div v-if="decimalSign(data.dividends_12m) !== null" class="card td-kpi">
               <span class="t-sm t-2">Dividends, 12 months</span>
               <span class="big">{{ formatMoney(data.dividends_12m, data.base_currency) }}</span>
-              <span class="t-xs t-2">{{ data.dividends_12m ? "Received" : "Not reported by Core" }}</span>
+              <span class="t-xs t-2">Received</span>
             </div>
           </div>
+          <p v-if="skippedText(data)" class="td-note" role="note">{{ skippedText(data) }}</p>
 
           <div class="td-grid">
             <section class="card td-col td-wide alloc" aria-labelledby="stocks-alloc">
-              <div class="td-card-head"><h2 id="stocks-alloc">Allocation and your target</h2><span class="badge acc">Calculation</span></div>
               <template v-if="data.allocation?.length">
+                <div class="td-card-head"><h2 id="stocks-alloc">Allocation and your target</h2><span class="badge acc">Calculation</span></div>
                 <div v-for="a in data.allocation" :key="a.label" class="alloc-row">
                   <div class="td-card-head t-sm">
                     <span class="alloc-label">{{ a.label }}</span>
@@ -98,19 +106,17 @@ const day = (iso: string) => {
                 </div>
                 <p class="td-note">The mark is your target. Computed by code from your IBKR positions; Jarvis never sells just to rebalance.</p>
               </template>
-              <p v-else class="t-sm t-2">No targets set yet. Core reports targets once you set them for the stocks pot.</p>
+              <AllocationBar v-else-if="allocationSlices(data.positions).length" id="stocks-alloc" :slices="allocationSlices(data.positions)" />
+              <p v-else id="stocks-alloc" class="t-sm t-2">No position weights from Core yet.</p>
             </section>
 
-            <section class="card td-col" aria-labelledby="stocks-deposit">
+            <section v-if="data.monthly_deposit" class="card td-col" aria-labelledby="stocks-deposit">
               <div class="td-card-head"><h2 id="stocks-deposit">Monthly deposit</h2></div>
-              <template v-if="data.monthly_deposit">
-                <div class="deposit">
-                  <span class="big">{{ formatMoney(data.monthly_deposit.amount, data.base_currency) }}</span>
-                  <span class="t-sm t-2">every month on day {{ data.monthly_deposit.day_of_month }}</span>
-                </div>
-                <p class="td-note">Next deposit: {{ day(data.monthly_deposit.next_date) }}.</p>
-              </template>
-              <p v-else class="t-sm t-2">No monthly deposit set.</p>
+              <div class="deposit">
+                <span class="big">{{ formatMoney(data.monthly_deposit.amount, data.base_currency) }}</span>
+                <span class="t-sm t-2">every month on day {{ data.monthly_deposit.day_of_month }}</span>
+              </div>
+              <p class="td-note">Next deposit: {{ day(data.monthly_deposit.next_date) }}.</p>
             </section>
           </div>
 
@@ -119,7 +125,7 @@ const day = (iso: string) => {
             <div v-if="stocks(data).length" class="td-scroll" tabindex="0" role="region" aria-label="Holdings table">
               <table class="tbl" style="min-width: 760px">
                 <thead>
-                  <tr><th scope="col">Instrument</th><th scope="col">Type</th><th scope="col" class="r">Quantity</th><th scope="col" class="r">Value</th><th scope="col" class="r">Today</th><th scope="col" class="r">Total</th><th scope="col" class="r">Share</th></tr>
+                  <tr><th scope="col">Instrument</th><th scope="col">Type</th><th scope="col" class="r">Quantity</th><th scope="col" class="r">Value</th><th v-if="hasDayChange(data)" scope="col" class="r">Today</th><th scope="col" class="r">Total</th><th scope="col" class="r">Share</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="p in stocks(data)" :key="p.conid">
@@ -131,7 +137,7 @@ const day = (iso: string) => {
                     <td><span class="badge">{{ KIND[p.asset_class] ?? p.asset_class }}</span></td>
                     <td class="r">{{ formatDecimal(p.quantity, { maxPlaces: 8 }) }}</td>
                     <td class="r">{{ formatMoney(p.market_value, data.base_currency) }}</td>
-                    <td class="r" :class="`td-${signTone(p.day_change_pct)}`">{{ formatPercent(p.day_change_pct) }}</td>
+                    <td v-if="hasDayChange(data)" class="r" :class="`td-${signTone(p.day_change_pct)}`">{{ formatPercent(p.day_change_pct) }}</td>
                     <td class="r" :class="`td-${signTone(p.unrealized_pnl)}`">{{ formatMoney(p.unrealized_pnl, data.base_currency, { sign: true }) }}</td>
                     <td class="r">{{ p.weight_pct ? `${formatDecimal(p.weight_pct, { places: 1 })}%` : "—" }}</td>
                   </tr>
@@ -144,9 +150,9 @@ const day = (iso: string) => {
             </div>
           </section>
 
-          <section class="card td-col" aria-labelledby="stocks-dividends">
+          <section v-if="data.upcoming_dividends" class="card td-col" aria-labelledby="stocks-dividends">
             <h2 id="stocks-dividends">Coming dividends</h2>
-            <ul v-if="data.upcoming_dividends?.length" class="dividends">
+            <ul v-if="data.upcoming_dividends.length" class="dividends">
               <li v-for="d in data.upcoming_dividends" :key="`${d.conid}-${d.ex_date}`">
                 <span class="date mono t-sm t-2">{{ day(d.ex_date) }}</span>
                 <span class="text t-sm"><strong class="mono">{{ d.symbol }}</strong> ex-dividend<template v-if="d.pay_date">, paid {{ day(d.pay_date) }}</template><template v-if="d.amount">, about {{ formatMoney(d.amount, d.currency) }}</template></span>

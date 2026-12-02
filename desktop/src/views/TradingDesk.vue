@@ -3,14 +3,15 @@ import { computed, ref, watch } from "vue";
 import NavIcon from "../components/NavIcon.vue";
 import PageShell from "../components/PageShell.vue";
 import JvSegmented from "../components/jv/JvSegmented.vue";
+import AllocationBar from "../components/trading/AllocationBar.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import TradingChart from "../components/trading/TradingChart.vue";
 import TradingStatus from "../components/trading/TradingStatus.vue";
 import "../components/trading/trading.css";
 import {
   HISTORY_RANGES, allocationSlices, asOfText, cryptoShare, decimalSign, readHistory, readPortfolio, formatMoney, formatPercent, rangeChange, rangeName,
-  showToday, signTone, sourceLabel, unrealisedPnl, unrealisedText,
-  type AllocationSlice, type HistoryRange, type Portfolio, type PortfolioHistory,
+  rangeChangeText, showToday, signTone, skippedText, sourceLabel, unrealisedPnl, unrealisedText,
+  type HistoryRange, type Portfolio, type PortfolioHistory,
 } from "../trading";
 import { devDataSet, tradingApi, useTradingRead } from "../tradingApi";
 import { PARTIAL_TEXT, TOTAL_FAILED_TEXT, partLabel, readTotal, totalFailed, type PortfolioTotal } from "../crypto";
@@ -78,8 +79,6 @@ const allocation = computed(() => {
   const p = portfolio.value.kind === "data" || portfolio.value.kind === "stale" ? portfolio.value.data : null;
   return p ? allocationSlices(p.positions, cryptoShare(total.value.kind === "ok" ? total.value.total : null)) : [];
 });
-/** Positions get the accent at falling strength; crypto and the rest stay neutral. */
-const sliceClass = (s: AllocationSlice, i: number) => (s.kind === "position" ? `s${i}` : s.kind);
 const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.value.kind === "stale" ? unrealisedPnl(portfolio.value.data.positions) : null));
 </script>
 
@@ -125,13 +124,13 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
           <div v-if="unrealised" class="card td-kpi">
             <span class="t-sm t-2">Unrealised P&amp;L</span>
             <span class="big" :class="`td-${signTone(unrealised.sum)}`">{{ formatMoney(unrealised.sum, data.base_currency, { sign: true }) }}</span>
-            <span class="t-xs t-2">{{ unrealisedText(unrealised) }}</span>
+            <span class="t-xs t-2">{{ unrealisedText(unrealised, data.skipped_count, data.base_currency) }}</span>
           </div>
           <div class="card td-kpi">
             <span class="t-sm t-2">Change over {{ rangeName(range) }}</span>
             <template v-if="change">
-              <span class="big" :class="`td-${signTone(change.amount)}`">{{ formatMoney(change.amount, historyData?.base_currency, { sign: true }) }}</span>
-              <span class="t-xs t-2">{{ formatPercent(change.ratio) }} · from the value chart</span>
+              <span class="big">{{ formatMoney(change.amount, historyData?.base_currency, { sign: true }) }}</span>
+              <span class="t-xs t-2">{{ rangeChangeText(change.ratio) }}</span>
             </template>
             <template v-else>
               <span class="big td-flat">—</span>
@@ -144,6 +143,7 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
             <span class="t-xs t-2">{{ data.positions.length === 1 ? "1 instrument" : `${data.positions.length} instruments` }} at IBKR</span>
           </div>
         </div>
+        <p v-if="!empty && skippedText(data)" class="td-note" role="note">{{ skippedText(data) }}</p>
       </template>
     </TradingStatus>
 
@@ -180,18 +180,7 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
               <span class="big">{{ formatMoney(portfolio.data.net_liquidation, portfolio.data.base_currency) }}</span>
               <span v-if="showToday(portfolio.data)" class="num today" :class="`td-${signTone(portfolio.data.day_pnl)}`">{{ formatMoney(portfolio.data.day_pnl, portfolio.data.base_currency, { sign: true }) }} today</span>
             </div>
-            <div v-if="allocation.length" class="pot-meter">
-              <div class="td-card-head t-sm"><span id="desk-alloc">Allocation</span><span class="t-xs t-2">Calculation from position weights</span></div>
-              <div class="alloc-bar" aria-hidden="true">
-                <i v-for="(s, i) in allocation" :key="s.label + i" class="sw" :class="sliceClass(s, i)" :style="{ flexGrow: s.pct }"></i>
-              </div>
-              <ul class="alloc-list t-xs" aria-labelledby="desk-alloc">
-                <li v-for="(s, i) in allocation" :key="s.label + i">
-                  <span class="alloc-key sw" :class="sliceClass(s, i)" aria-hidden="true"></span>
-                  <span class="alloc-name">{{ s.label }}</span><span class="mono t-2">{{ s.pct.toFixed(1) }}%</span>
-                </li>
-              </ul>
-            </div>
+            <AllocationBar v-if="allocation.length" id="desk-alloc" :slices="allocation" />
           </template>
           <p v-else-if="portfolio.kind === 'empty'" class="t-sm t-2">Connected; nothing held yet.</p>
           <span v-else-if="portfolio.kind === 'loading'" class="skel" style="width: 60%; height: 28px" aria-hidden="true"></span>
@@ -230,20 +219,5 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
 .pot-value { align-items: flex-end; }
 .pot-value .big { overflow-wrap: anywhere; min-width: 0; }
 .today { font-weight: 500; }
-.pot-meter { display: flex; flex-direction: column; gap: 6px; }
-/* Allocation bar: one segment per slice, sized by its share; the list below
-   names every value, so colour is never the only key. */
-.alloc-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--bg-sunken); }
-.alloc-bar > i { flex: 0 1 0; min-width: 2px; }
-.alloc-list { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.alloc-list li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.alloc-name { overflow-wrap: anywhere; }
-.alloc-key { flex: none; width: 8px; height: 8px; border-radius: 2px; }
-.sw { background: var(--accent-solid); }
-.sw.s1 { opacity: 0.8; }
-.sw.s2 { opacity: 0.64; }
-.sw.s3 { opacity: 0.5; }
-.sw.s4 { opacity: 0.38; }
-.sw.crypto { background: var(--chart-ma); }
-.sw.other { background: var(--border-strong); }
+.pot-open { margin-top: auto; }
 </style>
