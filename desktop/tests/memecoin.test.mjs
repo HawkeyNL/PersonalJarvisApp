@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   AUTO_REFRESH_MS, CANDIDATE_CAP, MEME_LIMITS, appendCandidates, appendOlder, autoRefresher, candidateKey, candidatesCapped, isCursor,
   prependCandidates, readCandidatePage, settleRead, updatedText, failureText, goalPct, memeFailure, memeStatus, progressPct, readCandidates, readOverview, readTrades,
-  reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
+  EXIT_REASONS, reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
 } from "../src/memecoin.ts";
 import { STALE_AFTER_MS } from "../src/trading.ts";
 import { candidatesFixture, overviewFixture, tradesFixture } from "../src/memecoinFixtures.ts";
@@ -73,6 +73,7 @@ test("candidate and trade guards are deep and capped", () => {
   assert.equal(readTrades({ trades: [{ ...t, net_pnl_usd: -4.92 }] }), null);
   assert.equal(readTrades({ trades: [{ ...t, closed_at: "" }] }), null);
   assert.equal(readTrades({ trades: "none" }), null);
+  assert.deepEqual(readTrades({ trades: [{ ...t, exit_reason: "rug_exit" }] })[0].exit_reason, "rug_exit");
 });
 
 test("status picks the most restrictive state", () => {
@@ -180,6 +181,8 @@ test("display helpers", () => {
   assert.equal(reasonLabel(REJECT_REASONS, "lp_not_secured"), "Liquidity not locked or burned");
   assert.equal(reasonLabel(REJECT_REASONS, "toString"), "Other (toString)");
   assert.equal(reasonLabel(REJECT_REASONS, null), "—");
+  assert.equal(reasonLabel(EXIT_REASONS, "leader_exit"), "Copied wallet sold");
+  assert.equal(reasonLabel(EXIT_REASONS, "rug_exit"), "Rug warning");
 });
 
 // ---- candidate paging and auto-refresh -----------------------------------

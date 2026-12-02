@@ -37,7 +37,6 @@ import com.hawkeynl.jarvis.network.Candidate
 import com.hawkeynl.jarvis.network.AutoRefresher
 import com.hawkeynl.jarvis.network.ENABLE_ELSEWHERE
 import com.hawkeynl.jarvis.network.EXIT_REASONS
-import com.hawkeynl.jarvis.network.FAMILY_LABEL
 import com.hawkeynl.jarvis.network.HomeNodeEndpoint
 import com.hawkeynl.jarvis.network.JarvisApi
 import com.hawkeynl.jarvis.network.MemeFailure
@@ -60,6 +59,7 @@ import com.hawkeynl.jarvis.network.candidatesCapped
 import com.hawkeynl.jarvis.network.clock
 import com.hawkeynl.jarvis.network.decisionView
 import com.hawkeynl.jarvis.network.disableOutcome
+import com.hawkeynl.jarvis.network.familyLabel
 import com.hawkeynl.jarvis.network.formatDecimal
 import com.hawkeynl.jarvis.network.formatPrice
 import com.hawkeynl.jarvis.network.goalPct
@@ -644,7 +644,7 @@ private fun StrategiesPage(actions: JarvisViewModel, left: Unconfirmed, back: ()
                             Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Mono(s.id)
-                                    MutedText("version ${s.activeVersion} · ${s.family?.let { FAMILY_LABEL[it] } ?: "Unknown"}")
+                                    MutedText("version ${s.activeVersion} · ${s.family?.let(::familyLabel) ?: "Unknown"}")
                                 }
                                 StatusBadge(label, tone = tone(stateTone))
                             }
@@ -736,7 +736,7 @@ private fun StrategyPage(id: String, actions: JarvisViewModel, left: Unconfirmed
     }
 
     PushedPage(
-        id, s?.family?.let { "Family ${FAMILY_LABEL[it]} · paper simulation" } ?: "Paper simulation", back,
+        id, s?.family?.let { "Family ${familyLabel(it)} · paper simulation" } ?: "Paper simulation", back,
         trailing = { GhostButton("Refresh", { left.set(null); scope.launch { loader.load() } }) },
     ) {
         left.note?.let { Banner(it, warn = true) }

@@ -89,6 +89,7 @@ final class MemecoinTests: XCTestCase {
         XCTAssertTrue(trades([t]))
         XCTAssertFalse(trades([merged(t, ["net_pnl_usd": -4.92])]))
         XCTAssertFalse(trades([merged(t, ["closed_at": ""])]))
+        XCTAssertTrue(trades([merged(t, ["exit_reason": "rug_exit"])]))
         XCTAssertNil(decode(MemeTrades.self, ["trades": "none"]))
     }
 
@@ -193,6 +194,8 @@ final class MemecoinTests: XCTestCase {
         XCTAssertEqual(Memecoin.reasonLabel(Memecoin.rejectReasons, "lp_not_secured"), "Liquidity not locked or burned")
         XCTAssertEqual(Memecoin.reasonLabel(Memecoin.rejectReasons, "toString"), "Other (toString)")
         XCTAssertEqual(Memecoin.reasonLabel(Memecoin.rejectReasons, nil), "—")
+        XCTAssertEqual(Memecoin.reasonLabel(Memecoin.exitReasons, "leader_exit"), "Copied wallet sold")
+        XCTAssertEqual(Memecoin.reasonLabel(Memecoin.exitReasons, "rug_exit"), "Rug warning")
         XCTAssertEqual(Memecoin.bpsPct(4125), "41.25%")
         XCTAssertEqual(Memecoin.bpsPct(6000), "60%")
         XCTAssertEqual(Memecoin.bpsPct(4250), "42.5%")
@@ -217,7 +220,8 @@ final class MemecoinTests: XCTestCase {
         XCTAssertNotNil(list([strategy]))
         let performance = try XCTUnwrap(strategy["performance"] as? [String: Any])
         let broken: [[String: Any]] = [
-            merged(strategy, ["id": "Bad"]), merged(strategy, ["family": "d"]), merged(strategy, ["active_version": 0]),
+            merged(strategy, ["id": "Bad"]), merged(strategy, ["family": "Copy"]), merged(strategy, ["family": "<b>x</b>"]),
+            merged(strategy, ["family": String(repeating: "x", count: 33)]), merged(strategy, ["family": 7]), merged(strategy, ["active_version": 0]),
             merged(strategy, ["enabled": "true"]), merged(strategy, ["changed_by": String(repeating: "x", count: 65)]),
             merged(strategy, ["performance": merged(performance, ["net_usd": 14.82])]),
             merged(strategy, ["performance": merged(performance, ["win_rate_bps": 10001])]), strategy.filter { $0.key != "performance" },
@@ -231,6 +235,9 @@ final class MemecoinTests: XCTestCase {
         XCTAssertEqual(Memecoin.versionOwner(read.strategies, 1_000_004), id)
         XCTAssertNil(Memecoin.versionOwner(read.strategies, 999))
         XCTAssertNil(Memecoin.versionOwner(read.strategies, nil))
+        let newer = try XCTUnwrap(list(["copy", "trend", "future_family"].map { merged(strategy, ["family": $0]) }))
+        XCTAssertEqual(newer.strategies.map { $0.family?.label }, ["Copy wallets", "Trend", "future_family"])
+        XCTAssertEqual(list([strategy])?.strategies[0].family?.label, "A · survivor momentum")
     }
 
     func testStrategyDetailGuardReadsDiffsAndOnlyTheAskedId() throws {
@@ -254,6 +261,7 @@ final class MemecoinTests: XCTestCase {
         XCTAssertEqual(read.versions[0].parameters.first?.value, "\"a/b\"")
         XCTAssertEqual(Memecoin.plain(read.versions[0].rationale), "Wider target")
         XCTAssertNil(detail(good, "b-base-reclaim"))
+        XCTAssertEqual(detail(merged(good, ["family": "copy"]))?.strategy.family?.label, "Copy wallets")
         let broken: [[String: Any]] = [
             merged(good, ["active_config_sha256": "XYZ"]), merged(good, ["versions": [merged(version, ["author": "owner"])]]),
             merged(good, ["versions": [merged(version, ["rationale": String(repeating: "x", count: 601)])]]),

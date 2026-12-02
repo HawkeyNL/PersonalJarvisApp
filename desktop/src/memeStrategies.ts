@@ -12,7 +12,8 @@
 import { REJECT_REASONS, isBool, isCount, isDec, isList, isMint, isObj, isText, isTime, nullable, type Obj } from "./memecoin.ts";
 import type { Decimal } from "./trading.ts";
 
-export type Family = "a" | "b" | "c";
+/** Core's family code; families this app predates read as their code. */
+export type Family = string;
 
 export type Performance = {
   trades: number;
@@ -124,7 +125,7 @@ const isPerformance = (p: unknown) =>
   && [p.net_usd, p.costs_usd, p.expectancy_usd, p.max_drawdown_usd].every(isDec) && nullable(p.profit_factor, isDec);
 
 const isStrategy = (s: unknown) =>
-  isObj(s) && isStrategyId(s.id) && nullable(s.family, (f) => f === "a" || f === "b" || f === "c")
+  isObj(s) && isStrategyId(s.id) && nullable(s.family, isCode)
   && isVersion(s.active_version) && isBool(s.enabled) && isBool(s.disabled_by_owner)
   && isTime(s.changed_at) && isText(s.changed_by, 64) && isPerformance(s.performance);
 
@@ -214,11 +215,16 @@ export function readDecisions(x: unknown): Decision[] | null {
 
 // ---- display ------------------------------------------------------------------
 
-export const FAMILY_LABEL: Record<Family, string> = {
+export const FAMILY_LABEL: Record<string, string> = {
   a: "A · survivor momentum",
   b: "B · base reclaim",
   c: "C · established trend",
+  copy: "Copy wallets",
+  trend: "Trend",
 };
+
+/** A known family's label; a newer one reads as its code (plain text). */
+export const familyLabel = (f: Family) => (Object.prototype.hasOwnProperty.call(FAMILY_LABEL, f) ? FAMILY_LABEL[f] : f);
 
 /** Strategy state, most restrictive first. */
 export function strategyState(s: Strategy): { label: string; tone: "neutral" | "acc" | "neg" } {
