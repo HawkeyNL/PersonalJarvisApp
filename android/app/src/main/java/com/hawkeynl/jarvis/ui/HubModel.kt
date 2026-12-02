@@ -4,6 +4,7 @@ import com.hawkeynl.jarvis.network.AgentsResponse
 import com.hawkeynl.jarvis.network.AgentUsage
 import com.hawkeynl.jarvis.network.Availability
 import com.hawkeynl.jarvis.network.CodingSession
+import com.hawkeynl.jarvis.network.DailyUsage
 import com.hawkeynl.jarvis.network.ConnectionState
 import com.hawkeynl.jarvis.network.DiskStatus
 import com.hawkeynl.jarvis.network.IbkrError
@@ -128,6 +129,14 @@ fun gib(bytes: Long): String = String.format(Locale.ROOT, "%.1f GiB", bytes / 10
 fun eur(amount: Double): String = String.format(Locale.ROOT, "€%.2f", amount)
 
 private fun plural(n: Int, one: String, many: String = "${one}s") = "$n ${if (n == 1) one else many}"
+
+/** Spoken summary of the daily cost chart: the total over the days Core reports (only the
+ *  current calendar month) and the highest day, the first one on a tie. */
+fun dailyCostSummary(days: List<DailyUsage>): String {
+    val top = days.maxByOrNull { it.spent_eur } ?: return "No spend recorded this calendar month."
+    return "${eur(days.sumOf { it.spent_eur })} spent this calendar month over ${plural(days.size, "day")}, " +
+        "highest day ${eur(top.spent_eur)} on ${top.day}."
+}
 
 /** What a home or settings row shows: two short lines and a status tone. */
 data class CardSummary(val line1: String, val line2: String, val tone: Tone)

@@ -67,10 +67,29 @@ fun HealthScreen(
                         "Calls" to tokens(usage.requests),
                     ),
                 )
+                ListSection("Cost per day · current calendar month") {
+                    Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.md)) {
+                        if (usage.daily.isEmpty()) {
+                            MutedText("No daily statistics yet.")
+                        } else {
+                            BarChart(usage.daily.map { BarPoint(it.day, it.spent_eur, eur(it.spent_eur)) }, dailyCostSummary(usage.daily))
+                        }
+                    }
+                }
                 ActivityList(
                     "By backend",
                     usage.by_backend.map {
                         ActivityItem(it.backend, JvIcon.SPARK, it.backend, "${tokens(it.total_tokens)} tokens", eur(it.spent_eur), Tone.OK, "")
+                    },
+                    "No usage this month.",
+                )
+                ActivityList(
+                    "By model",
+                    usage.by_model.mapIndexed { i, m ->
+                        ActivityItem(
+                            "$i-${m.backend}-${m.model}", JvIcon.SPARK, m.model.ifEmpty { "Unknown model" },
+                            "${m.backend} · ${tokens(m.total_tokens)} tokens", eur(m.spent_eur), Tone.OK, "",
+                        )
                     },
                     "No usage this month.",
                 )

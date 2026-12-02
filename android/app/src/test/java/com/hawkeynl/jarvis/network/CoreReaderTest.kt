@@ -74,6 +74,38 @@ class CoreReaderTest {
     }
 
     @Test
+    fun `usage decodes daily and by_model, and an older Core without them reads as empty`() = runTest {
+        val (core, _) = reader(
+            body = """{"period":"current_calendar_month","budget_eur":20.0,"spent_eur":1.5,"by_backend":[],
+                "by_model":[{"backend":"anthropic","model":"claude-x","spent_eur":1.25,"requests":3,"total_tokens":900,"failures":null},
+                            {"backend":"local","model":null,"spent_eur":0.25,"total_tokens":100}],
+                "daily":[{"day":"2026-12-01","spent_eur":0.5,"requests":1,"total_tokens":400,"input_tokens":300},
+                         {"day":"2026-12-02","spent_eur":1.0,"total_tokens":600}]}""",
+        )
+        val usage = (core.read(endpoint, "/v1/system/usage", SystemUsage.serializer()) as Availability.Ok).value
+        assertEquals(listOf(ModelUsage("anthropic", "claude-x", 1.25, 900), ModelUsage("local", "", 0.25, 100)), usage.by_model)
+        assertEquals(listOf(DailyUsage("2026-12-01", 0.5, 400), DailyUsage("2026-12-02", 1.0, 600)), usage.daily)
+
+        val (older, _) = reader(body = """{"budget_eur":20.0,"spent_eur":0.0,"by_backend":[]}""")
+        val old = (older.read(endpoint, "/v1/system/usage", SystemUsage.serializer()) as Availability.Ok).value
+        assertEquals(emptyList<ModelUsage>(), old.by_model)
+        assertEquals(emptyList<DailyUsage>(), old.daily)
+    }
+
+    @Test
+    fun `usage with badly typed daily or by_model is a failure`() = runTest {
+        for (body in listOf(
+            """{"daily":"not a list"}""",
+            """{"daily":[{"day":"2026-12-01","spent_eur":[1]}]}""",
+            """{"by_model":{"model":"x"}}""",
+            """{"by_model":[{"model":"x","total_tokens":"many"}]}""",
+            """{"daily":[{"day":20261201}]}""",
+        )) {
+            assertEquals(Availability.Failed(LoadFailure.FAILED), reader(body = body).first.read(endpoint, "/v1/system/usage", SystemUsage.serializer()))
+        }
+    }
+
+    @Test
     fun `only fixed owner paths are requested`() = runTest {
         val (core, engine) = reader()
         for (path in listOf("/v1/../admin", "/v1/agents?x=1", "https://evil.test/v1/agents", "/readyz", "/v1/")) {

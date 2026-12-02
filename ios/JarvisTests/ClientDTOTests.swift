@@ -949,6 +949,33 @@ private final class BoundedResponseServer {
 }
 
 final class ClientDTOTests: XCTestCase {
+    func testUsageDecodesDailyAndByModelAndToleratesAnOlderCore() throws {
+        let current = Data("""
+        {"period":"current_calendar_month","budget_eur":20,"spent_eur":1.5,"over_budget":false,"by_backend":[],
+         "by_model":[{"backend":"anthropic","model":"claude-x","spent_eur":1.25,"requests":3,"total_tokens":900,"failures":null},
+                     {"backend":"local","model":null,"spent_eur":0.25}],
+         "daily":[{"day":"2026-12-01","spent_eur":0.5,"requests":1,"total_tokens":400,"input_tokens":300},
+                  {"day":"2026-12-02","spent_eur":1.0,"total_tokens":600}]}
+        """.utf8)
+        let usage = try JSONDecoder().decode(UsageSummary.self, from: current)
+        XCTAssertEqual(usage.by_model, [ModelUsage(backend: "anthropic", model: "claude-x", spent_eur: 1.25, total_tokens: 900),
+                                        ModelUsage(backend: "local", model: nil, spent_eur: 0.25, total_tokens: nil)])
+        XCTAssertEqual(usage.daily, [DailyUsage(day: "2026-12-01", spent_eur: 0.5, total_tokens: 400),
+                                     DailyUsage(day: "2026-12-02", spent_eur: 1.0, total_tokens: 600)])
+
+        let older = try JSONDecoder().decode(UsageSummary.self, from: Data(#"{"budget_eur":20,"spent_eur":0,"over_budget":false}"#.utf8))
+        XCTAssertNil(older.daily)
+        XCTAssertNil(older.by_model)
+
+        for bad in [#"{"budget_eur":1,"spent_eur":0,"over_budget":false,"daily":"not a list"}"#,
+                    #"{"budget_eur":1,"spent_eur":0,"over_budget":false,"daily":[{"day":"2026-12-01","spent_eur":"1.0"}]}"#,
+                    #"{"budget_eur":1,"spent_eur":0,"over_budget":false,"daily":[{"day":20261201,"spent_eur":1}]}"#,
+                    #"{"budget_eur":1,"spent_eur":0,"over_budget":false,"by_model":{"backend":"x"}}"#,
+                    #"{"budget_eur":1,"spent_eur":0,"over_budget":false,"by_model":[{"backend":"x","spent_eur":1,"total_tokens":"many"}]}"#] {
+            XCTAssertThrowsError(try JSONDecoder().decode(UsageSummary.self, from: Data(bad.utf8)), bad)
+        }
+    }
+
     func testAccountStatusAndPasswordRequestsMatchCoreContract() throws {
         let status = try JSONDecoder().decode(AccountStatus.self, from: Data(#"{"protocol":1,"password_required":true,"bootstrap_required":false}"#.utf8))
         XCTAssertEqual(status.protocolVersion, 1)

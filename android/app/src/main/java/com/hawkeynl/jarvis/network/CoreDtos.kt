@@ -254,6 +254,14 @@ fun readIbkrStatus(json: JsonElement): IbkrStatus? {
 @Serializable
 data class BackendUsage(val backend: String = "", val spent_eur: Double = 0.0, val total_tokens: Long = 0)
 
+/** One `by_model` row; Core sends `model: null` when the call had no model id. */
+@Serializable
+data class ModelUsage(val backend: String = "", val model: String = "", val spent_eur: Double = 0.0, val total_tokens: Long = 0)
+
+/** One `daily` row; [day] is `YYYY-MM-DD`. Core keeps only the current calendar month. */
+@Serializable
+data class DailyUsage(val day: String = "", val spent_eur: Double = 0.0, val total_tokens: Long = 0)
+
 @Serializable
 data class SystemUsage(
     val budget_eur: Double = 0.0,
@@ -267,6 +275,8 @@ data class SystemUsage(
     val output_tokens: Long = 0,
     val total_tokens: Long = 0,
     val by_backend: List<BackendUsage> = emptyList(),
+    val by_model: List<ModelUsage> = emptyList(),
+    val daily: List<DailyUsage> = emptyList(),
 )
 
 @Serializable

@@ -72,6 +72,15 @@ final class HubModelTests: XCTestCase {
         XCTAssertNil(old.above_soft_budget)
     }
 
+    func testDailyCostSummaryNamesTheMonthTotalAndFirstHighestDay() {
+        XCTAssertEqual(dailyCostSummary([]), "No spend recorded this calendar month.")
+        XCTAssertEqual(dailyCostSummary([DailyUsage(day: "2026-12-01", spent_eur: 0.4, total_tokens: 10)]),
+                       "€0.40 spent this calendar month over 1 day, highest day €0.40 on 2026-12-01.")
+        let days = [DailyUsage(day: "2026-12-01", spent_eur: 0.5, total_tokens: nil), DailyUsage(day: "2026-12-02", spent_eur: 1, total_tokens: nil),
+                    DailyUsage(day: "2026-12-03", spent_eur: 1, total_tokens: nil)]
+        XCTAssertEqual(dailyCostSummary(days), "€2.50 spent this calendar month over 3 days, highest day €1.00 on 2026-12-02.")
+    }
+
     func testTasksCardAndSessions() throws {
         let sessions = try decode(CodingSessionList.self, """
         {"sessions":[{"id":"a","state":"active"},{"id":"b","state":"suspended","repository":"r"},{"id":"c","state":"completed"}]}

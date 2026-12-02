@@ -147,6 +147,14 @@ private func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String {
     "\(n) \(n == 1 ? one : (many ?? one + "s"))"
 }
 
+/// VoiceOver summary of the daily cost chart: the total over the days Core reports (only the
+/// current calendar month) and the highest day, the first one on a tie.
+func dailyCostSummary(_ days: [DailyUsage]) -> String {
+    guard let top = days.max(by: { $0.spent_eur < $1.spent_eur }) else { return "No spend recorded this calendar month." }
+    let total = days.reduce(0.0) { $0 + $1.spent_eur }
+    return "\(formatEuro(total)) spent this calendar month over \(plural(days.count, "day")), highest day \(formatEuro(top.spent_eur)) on \(top.day)."
+}
+
 // MARK: - Hub cards
 
 /// What a hub card shows: two short lines and a status tone.
