@@ -26,7 +26,7 @@ export const tradingApi = {
 
 // ---- dev-only data switch (DevDataToggle) -------------------------------
 
-export const DATA_SETS = ["live", "demo", "worst", "empty", "stale", "offline", "loading"] as const;
+export const DATA_SETS = ["live", "core", "demo", "worst", "empty", "stale", "offline", "loading"] as const;
 /** The memecoin page also previews the trader's off and paused states. */
 export const MEME_DATA_SETS = [...DATA_SETS, "disabled", "paused"] as const;
 export type DataSet = (typeof MEME_DATA_SETS)[number];

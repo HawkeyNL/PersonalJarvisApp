@@ -303,11 +303,67 @@ fun ageText(ms: Long): String {
     return "${(h / 24.0).roundToLong()} days"
 }
 
-/** Allocation buckets within 2 points of target. */
-fun onTarget(allocation: List<AllocationTarget>): Int = allocation.count { a ->
-    val now = chartNumber(a.currentPct)
-    val goal = chartNumber(a.targetPct)
-    now != null && goal != null && abs(now - goal) < 2
+/** Exact decimal of a string [parse] accepts (no exponent, no float). */
+private fun exact(value: String?): java.math.BigDecimal? = if (parse(value) == null) null else java.math.BigDecimal(value!!.trim())
+
+/** "Today" shows only when Core sends a day result. Core does not yet, so the card stays
+ *  hidden rather than showing "—". */
+fun showToday(p: Portfolio): Boolean = decimalSign(p.dayPnl) != null
+
+/** Unrealised P&L: the exact sum of the positions' unrealizedPnl (base currency), or null
+ *  when none has a value. A calculation; [missing] positions without a value are left out. */
+data class Unrealised(val sum: String?, val counted: Int, val missing: Int)
+
+fun unrealisedPnl(positions: List<Position>): Unrealised {
+    val values = positions.mapNotNull { exact(it.unrealizedPnl) }
+    return Unrealised(values.takeIf { it.isNotEmpty() }?.reduce { a, b -> a.add(b) }?.toPlainString(), values.size, positions.size - values.size)
+}
+
+/** "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no value". */
+fun unrealisedText(u: Unrealised): String = when {
+    u.counted == 0 -> if (u.missing > 0) "Calculation: no position has a value" else "Calculation: no positions"
+    u.missing == 0 -> "Calculation: sum of ${if (u.counted == 1) "1 position" else "${u.counted} positions"}"
+    else -> "Calculation: ${u.counted} of ${u.counted + u.missing} positions; ${if (u.missing == 1) "1 has" else "${u.missing} have"} no value"
+}
+
+/** "3M", or "all time" for ALL. */
+fun rangeName(range: String): String = if (range == "ALL") "all time" else range
+
+/** Change from the first to the last history point: the exact amount and the percent
+ *  ([ratio] null when the first value is 0). Null with fewer than 2 points. */
+data class RangeChange(val amount: String, val ratio: String?)
+
+fun rangeChange(points: List<HistoryPoint>): RangeChange? {
+    if (points.size < 2) return null
+    val first = exact(points.first().value) ?: return null
+    val last = exact(points.last().value) ?: return null
+    return RangeChange(last.subtract(first).toPlainString(), changeRatio(points.first().value, points.last().value))
+}
+
+/** Crypto's share of the total, 0..100, when GET /v1/trading/total holds both the IBKR and
+ *  the crypto part (else the shares would not add up). */
+fun cryptoShare(total: PortfolioTotal?): Double? {
+    if (total == null || total.parts.none { it.source == "IBKR" }) return null
+    val sum = chartNumber(total.total) ?: return null
+    val crypto = chartNumber(total.parts.find { it.source == "crypto" }?.value) ?: return null
+    return if (sum > 0 && crypto >= 0) minOf(100.0, crypto / sum * 100) else null
+}
+
+enum class SliceKind { POSITION, CRYPTO, OTHER }
+data class AllocationSlice(val kind: SliceKind, val label: String, val pct: Double)
+
+/** Allocation bar: the 5 largest positions by weightPct, then crypto (when known), then
+ *  "Other" for the rest (smaller positions and cash). With crypto the IBKR weights are
+ *  scaled to shares of the total. Empty when no position has a weight. */
+fun allocationSlices(positions: List<Position>, crypto: Double? = null): List<AllocationSlice> {
+    val weighted = positions.map { AllocationSlice(SliceKind.POSITION, it.symbol, chartNumber(it.weightPct) ?: 0.0) }.filter { it.pct > 0 }
+    if (weighted.isEmpty()) return emptyList()
+    val scale = if (crypto == null) 1.0 else (100 - crypto) / 100
+    val slices = weighted.sortedByDescending { it.pct }.take(5).map { it.copy(pct = it.pct * scale) }.toMutableList()
+    if (crypto != null && crypto > 0) slices += AllocationSlice(SliceKind.CRYPTO, "Crypto", crypto)
+    val other = 100 - slices.sumOf { it.pct }
+    if (other >= 0.05) slices += AllocationSlice(SliceKind.OTHER, "Other", other)
+    return slices
 }
 
 /** "2 positions not shown (not in EUR): AAPL (USD), X (no currency)", or null when Core

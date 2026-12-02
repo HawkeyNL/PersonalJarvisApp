@@ -3,7 +3,8 @@ import test from "node:test";
 
 import {
   STALE_AFTER_MS, ageText, changePercent, chartNumber, dataState, decimalSign, errorText, failureState, formatDecimal, formatMoney, ibkrLinkState,
-  LIMITS, changeRatio, formatPercent, formatPrice, movingAverage, notConnectedText, onTarget, parseConid, readBars, readHistory,
+  LIMITS, allocationSlices, changeRatio, cryptoShare, formatPercent, formatPrice, movingAverage, notConnectedText, parseConid, rangeChange, rangeName,
+  readBars, readHistory, showToday, unrealisedPnl, unrealisedText,
   readPortfolio, signTone, skippedText, sourceLabel,
   SEVERITY_LABEL, SEVERITY_TONE, STATUS_LIMITS, clockTime, ibkrStatusFacts, ibkrStatusState, loadIbkrStatusWith, readIbkrStatus,
 } from "../src/trading.ts";
@@ -136,12 +137,70 @@ test("successful reads: empty, data or stale", () => {
   assert.equal(dataState({ ...at(0), as_of: "garbage" }, isEmpty, now).kind, "stale");
 });
 
-test("allocation counts buckets within 2 points of target", () => {
-  assert.equal(onTarget([
-    { label: "a", current_pct: "57", target_pct: "60" },
-    { label: "b", current_pct: "9", target_pct: "10" },
-    { label: "c", current_pct: "x", target_pct: "10" },
-  ]), 1);
+test("unrealised P&L sums exactly and counts positions without a value", () => {
+  const u = unrealisedPnl([{ unrealized_pnl: "1712.40" }, { unrealized_pnl: "-63.1" }, {}, { unrealized_pnl: "x" }, { unrealized_pnl: "0.005" }]);
+  assert.deepEqual(u, { sum: "1649.305", counted: 3, missing: 2 });
+  assert.equal(unrealisedText(u), "Calculation: 3 of 5 positions; 2 have no value");
+  // Floats would give 0.30000000000000004.
+  assert.equal(unrealisedPnl([{ unrealized_pnl: "0.1" }, { unrealized_pnl: "0.2" }]).sum, "0.3");
+  assert.equal(unrealisedPnl([{ unrealized_pnl: "-0.5" }, { unrealized_pnl: "0.25" }]).sum, "-0.25");
+  assert.equal(unrealisedText(unrealisedPnl([{ unrealized_pnl: "1" }])), "Calculation: sum of 1 position");
+  assert.equal(unrealisedText(unrealisedPnl([{ unrealized_pnl: "1" }, {}])), "Calculation: 1 of 2 positions; 1 has no value");
+  assert.deepEqual(unrealisedPnl([{}]), { sum: null, counted: 0, missing: 1 });
+  assert.equal(unrealisedText(unrealisedPnl([{}])), "Calculation: no position has a value");
+  assert.equal(unrealisedText(unrealisedPnl([])), "Calculation: no positions");
+});
+
+test("range change: exact amount and percent, none without two points", () => {
+  assert.deepEqual(rangeChange([{ value: "21000.00" }, { value: "20500" }, { value: "22008.5" }]), { amount: "1008.50", ratio: "4.80" });
+  assert.deepEqual(rangeChange([{ value: "100" }, { value: "99.9" }]), { amount: "-0.1", ratio: "-0.10" });
+  assert.deepEqual(rangeChange([{ value: "0" }, { value: "5" }]), { amount: "5", ratio: null });
+  assert.equal(rangeChange([]), null);
+  assert.equal(rangeChange([{ value: "1" }]), null);
+  assert.equal(rangeName("ALL"), "all time");
+  assert.equal(rangeName("3M"), "3M");
+});
+
+test("Today shows only when Core sends a day result", () => {
+  assert.equal(showToday({}), false);
+  assert.equal(showToday({ day_pnl: "x" }), false);
+  assert.equal(showToday({ day_pnl: "0.00" }), true);
+  assert.equal(showToday({ day_pnl: "-12.3" }), true);
+  assert.equal(showToday(portfolioFixture("core")), false);
+  assert.equal(showToday(portfolioFixture("demo")), true);
+});
+
+test("allocation: top 5 weights plus Other, crypto scaled in from the total", () => {
+  const positions = [["A", "40"], ["B", "5"], ["C", "20"], ["D", "10"], ["E", "8"], ["F", "6"], ["G", undefined], ["H", "-3"]]
+    .map(([symbol, weight_pct]) => ({ symbol, weight_pct }));
+  const slices = allocationSlices(positions);
+  assert.deepEqual(slices.map((s) => s.label), ["A", "C", "D", "E", "F", "Other"]);
+  assert.equal(slices.at(-1).kind, "other");
+  assert.ok(Math.abs(slices.at(-1).pct - 16) < 1e-9);
+  const withCrypto = allocationSlices(positions, 20);
+  assert.deepEqual(withCrypto.map((s) => [s.label, Math.round(s.pct * 100) / 100]), [["A", 32], ["C", 16], ["D", 8], ["E", 6.4], ["F", 4.8], ["Crypto", 20], ["Other", 12.8]]);
+  assert.deepEqual(allocationSlices([{ symbol: "A", weight_pct: "100" }]), [{ kind: "position", label: "A", pct: 100 }]);
+  assert.deepEqual(allocationSlices([{ symbol: "A" }]), []);
+  assert.deepEqual(allocationSlices([]), []);
+});
+
+test("crypto share needs both the IBKR and the crypto part", () => {
+  const part = (source, value) => ({ source, value, as_of: "2026-11-01T12:00:00Z" });
+  assert.equal(cryptoShare({ total: "1000", parts: [part("IBKR", "750"), part("crypto", "250")] }), 25);
+  assert.equal(cryptoShare({ total: "250", parts: [part("crypto", "250")] }), null);
+  assert.equal(cryptoShare({ total: "750", parts: [part("IBKR", "750")] }), null);
+  assert.equal(cryptoShare({ total: "0", parts: [part("IBKR", "0"), part("crypto", "0")] }), null);
+  assert.equal(cryptoShare(null), null);
+});
+
+test("the Core-shaped fixture has none of the fields Core does not send", () => {
+  const p = readPortfolio(portfolioFixture("core"));
+  assert.ok(p);
+  for (const key of ["day_pnl", "day_change_pct", "total_pnl", "total_return_pct", "allocation", "dividends_12m", "monthly_deposit", "upcoming_dividends"]) {
+    assert.equal(p[key], undefined, key);
+  }
+  for (const x of p.positions) assert.equal(x.day_pnl ?? x.day_change_pct ?? x.exchange, undefined);
+  assert.equal(unrealisedPnl(p.positions).missing, 1);
 });
 
 test("worst-case fixtures format without NaN, undefined or floats leaking", () => {
@@ -174,7 +233,7 @@ const portfolio = { ...meta, base_currency: "EUR", net_liquidation: "1", cash: "
 
 test("portfolio guard checks required fields and element shapes", () => {
   assert.ok(readPortfolio(portfolio));
-  for (const fixture of ["demo", "worst", "empty", "stale"]) assert.ok(readPortfolio(portfolioFixture(fixture)), fixture);
+  for (const fixture of ["demo", "core", "worst", "empty", "stale"]) assert.ok(readPortfolio(portfolioFixture(fixture)), fixture);
   const bad = [
     null, [], "x", { ...portfolio, base_currency: undefined }, { ...portfolio, net_liquidation: 1 }, { ...portfolio, as_of: undefined },
     { ...portfolio, delay_minutes: -5 }, { ...portfolio, delay_minutes: "15" }, { ...portfolio, positions: "none" },

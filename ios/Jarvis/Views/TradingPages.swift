@@ -121,6 +121,60 @@ struct ProgressMeter: View {
     }
 }
 
+/// The desk's allocation bar: one segment per slice, sized by its share. The bar is
+/// decorative; the list below names every value, so colour is never the only key.
+private struct AllocationBar: View {
+    let slices: [Trading.AllocationSlice]
+
+    /// Positions get the accent at falling strength; crypto and the rest stay neutral.
+    private func color(_ slice: Trading.AllocationSlice, _ index: Int) -> Color {
+        switch slice.kind {
+        case .position: JV.accentSolid.opacity([1, 0.8, 0.64, 0.5, 0.38][min(index, 4)])
+        case .crypto: JV.chartMa
+        case .other: JV.borderStrong
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: JV.Space.xs) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text("Allocation").font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                    Spacer()
+                    Text("Calculation from position weights").font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+                }
+                VStack(alignment: .leading, spacing: JV.Space.xxs) {
+                    Text("Allocation").font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                    Text("Calculation from position weights").font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            GeometryReader { geometry in
+                let total = max(100, slices.reduce(0) { $0 + $1.pct })
+                let width = geometry.size.width - CGFloat(slices.count - 1) * 2
+                HStack(spacing: 2) {
+                    ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
+                        Rectangle().fill(color(slice, index)).frame(width: max(2, width * slice.pct / total))
+                    }
+                }
+            }
+            .frame(height: 8)
+            .background(JV.bgSunken)
+            .clipShape(Capsule())
+            .accessibilityHidden(true)
+            ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
+                HStack(spacing: JV.Space.xs) {
+                    RoundedRectangle(cornerRadius: 2).fill(color(slice, index)).frame(width: 8, height: 8).accessibilityHidden(true)
+                    Text(verbatim: slice.label).font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                    Spacer(minLength: 4)
+                    Text(verbatim: String(format: "%.1f%%", slice.pct)).font(JV.mono(13)).foregroundStyle(JV.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
 private struct ChartPoint: Identifiable { let id: Int; let bar: ChartBar }
 
 private struct AveragePoint: Identifiable { let id: Int; let value: Double }
@@ -335,10 +389,7 @@ struct TradingPage: View {
                     UnavailableState(title: "Nothing in your IBKR account yet", kind: .empty,
                                      detail: "Core is connected, but the account holds no positions and no cash.", symbol: "chart.line.uptrend.xyaxis")
                 } else {
-                    KpiGrid(kpis: [totalKpi(data)] + valueKpis(data) + [
-                        Kpi(label: "Positions", value: String(data.positions.count),
-                            detail: "\(plural(data.positions.count, "instrument", "instruments")) at IBKR"),
-                    ])
+                    KpiGrid(kpis: deskKpis(data))
                     if case .error = total { tradingNote(Crypto.totalFailedText) }
                 }
             }
@@ -370,6 +421,31 @@ struct TradingPage: View {
     private func totalKpi(_ data: Portfolio) -> Kpi {
         Kpi(label: total.value == nil ? "Total value" : "IBKR value", value: Trading.formatMoney(data.net_liquidation, data.base_currency),
             detail: "incl. \(Trading.formatMoney(data.cash, data.base_currency)) cash")
+    }
+
+    /// The desk's key figures. "Today" only when Core sends a day result; the unrealised P&L
+    /// and the change over the chart's range are calculations.
+    private func deskKpis(_ data: Portfolio) -> [Kpi] {
+        var kpis = [totalKpi(data)]
+        if Trading.showToday(data) {
+            kpis.append(Kpi(label: "Today", value: Trading.formatMoney(data.day_pnl?.value, data.base_currency, sign: true),
+                            color: signColor(data.day_pnl?.value), detail: Trading.formatPercent(data.day_change_pct?.value)))
+        }
+        let unrealised = Trading.unrealisedPnl(data.positions)
+        kpis.append(Kpi(label: "Unrealised P&L", value: Trading.formatMoney(unrealised.sum, data.base_currency, sign: true),
+                        color: signColor(unrealised.sum), detail: Trading.unrealisedText(unrealised)))
+        let label = "Change over \(Trading.rangeName(range))"
+        if let change = Trading.rangeChange(history.value?.readable ?? []) {
+            kpis.append(Kpi(label: label, value: Trading.formatMoney(change.amount, history.value?.base_currency, sign: true),
+                            color: signColor(change.amount), detail: "\(Trading.formatPercent(change.ratio)) · from the value chart"))
+        } else {
+            var missing = history.value != nil ? "Not enough history yet" : "No history right now"
+            if case .loading = history { missing = "Loading…" }
+            kpis.append(Kpi(label: label, value: Trading.dash, color: JV.textSecondary, detail: missing))
+        }
+        kpis.append(Kpi(label: "Positions", value: String(data.positions.count),
+                        detail: "\(plural(data.positions.count, "instrument", "instruments")) at IBKR"))
+        return kpis
     }
 
     /// IBKR plus the crypto wallets, each part with its own time.
@@ -406,7 +482,7 @@ struct TradingPage: View {
                 if empty {
                     Text("Not enough history for this period yet.").font(JV.font(13)).foregroundStyle(JV.textSecondary)
                 } else if let chart = historyChart {
-                    TradingChart(series: chart.series, label: chart.label("IBKR value over \(range == "ALL" ? "all time" : range)") {
+                    TradingChart(series: chart.series, label: chart.label("IBKR value over \(Trading.rangeName(range))") {
                         Trading.formatMoney($0, data.base_currency)
                     })
                 }
@@ -427,20 +503,13 @@ struct TradingPage: View {
                             Text(verbatim: Trading.formatMoney(data.net_liquidation, data.base_currency))
                                 .font(JV.number(20, .semibold, relativeTo: .title3)).foregroundStyle(JV.textPrimary)
                             Spacer(minLength: 4)
-                            Text(verbatim: "\(Trading.formatMoney(data.day_pnl?.value, data.base_currency, sign: true)) today")
-                                .font(JV.number(13, .medium)).foregroundStyle(signColor(data.day_pnl?.value))
-                        }
-                        if let allocation = data.allocation, !allocation.isEmpty {
-                            HStack {
-                                Text("Allocation on target").font(JV.font(13)).foregroundStyle(JV.textPrimary)
-                                Spacer()
-                                Text(verbatim: "\(Trading.onTarget(allocation)) of \(allocation.count)").font(JV.mono(13)).foregroundStyle(JV.textSecondary)
+                            if Trading.showToday(data) {
+                                Text(verbatim: "\(Trading.formatMoney(data.day_pnl?.value, data.base_currency, sign: true)) today")
+                                    .font(JV.number(13, .medium)).foregroundStyle(signColor(data.day_pnl?.value))
                             }
-                            .accessibilityElement(children: .combine)
-                            ProgressMeter(value: Double(Trading.onTarget(allocation)) / Double(allocation.count) * 100)
-                        } else {
-                            tradingNote("No allocation targets set.")
                         }
+                        let slices = Trading.allocationSlices(data.positions, crypto: Trading.cryptoShare(total.value))
+                        if !slices.isEmpty { AllocationBar(slices: slices) }
                     case .ok:
                         tradingNote("Connected; nothing held yet.")
                     case .loading:

@@ -435,9 +435,73 @@ enum Trading {
         return "\(what) not shown (not in \(p.base_currency)): \(named.joined(separator: ", "))\(more > 0 ? " and \(more) more" : "")"
     }
 
-    /// The owner's allocation buckets that are within 2 points of target.
-    static func onTarget(_ allocation: [Portfolio.Allocation]) -> Int {
-        allocation.filter { offTarget($0) == nil && chartNumber($0.current_pct) != nil && chartNumber($0.target_pct) != nil }.count
+    /// Exact value of a string `parse` accepts (no exponent, no float).
+    private static func exact(_ value: String?) -> Decimal? {
+        guard parse(value) != nil, let text = value?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// "Today" shows only when Core sends a day result. Core does not yet, so the card stays
+    /// hidden rather than showing "—".
+    static func showToday(_ p: Portfolio) -> Bool { sign(p.day_pnl?.value) != nil }
+
+    /// Unrealised P&L: the exact sum of the positions' unrealized_pnl (base currency), nil
+    /// when none has a value. A calculation; `missing` positions without a value are left out.
+    struct Unrealised: Equatable { let sum: String?; let counted: Int; let missing: Int }
+
+    static func unrealisedPnl(_ positions: [TradingPosition]) -> Unrealised {
+        let values = positions.compactMap { exact($0.unrealized_pnl?.value) }
+        return Unrealised(sum: values.isEmpty ? nil : "\(values.reduce(0, +))", counted: values.count, missing: positions.count - values.count)
+    }
+
+    /// "Calculation: sum of 5 positions", "Calculation: 4 of 5 positions; 1 has no value".
+    static func unrealisedText(_ u: Unrealised) -> String {
+        if u.counted == 0 { return u.missing > 0 ? "Calculation: no position has a value" : "Calculation: no positions" }
+        if u.missing == 0 { return "Calculation: sum of \(u.counted == 1 ? "1 position" : "\(u.counted) positions")" }
+        return "Calculation: \(u.counted) of \(u.counted + u.missing) positions; \(u.missing == 1 ? "1 has" : "\(u.missing) have") no value"
+    }
+
+    /// "3M", or "all time" for ALL.
+    static func rangeName(_ range: String) -> String { range == "ALL" ? "all time" : range }
+
+    /// Change from the first to the last history point: the exact amount and the percent
+    /// (`ratio` nil when the first value is 0). Nil with fewer than 2 points.
+    static func rangeChange(_ points: [PortfolioHistory.Point]) -> (amount: String, ratio: String?)? {
+        guard points.count >= 2, let first = points.first, let last = points.last,
+              let a = exact(first.value), let b = exact(last.value) else { return nil }
+        return ("\(b - a)", changeRatio(first.value, last.value))
+    }
+
+    /// Crypto's share of the total, 0...100, when GET /v1/trading/total holds both the IBKR and
+    /// the crypto part (else the shares would not add up).
+    static func cryptoShare(_ total: PortfolioTotal?) -> Double? {
+        guard let total, total.parts.contains(where: { $0.source == "IBKR" }), let sum = chartNumber(total.total), sum > 0,
+              let crypto = chartNumber(total.parts.first(where: { $0.source == "crypto" })?.value), crypto >= 0 else { return nil }
+        return min(100, crypto / sum * 100)
+    }
+
+    struct AllocationSlice: Equatable {
+        enum Kind { case position, crypto, other }
+        let kind: Kind
+        let label: String
+        let pct: Double
+    }
+
+    /// Allocation bar: the 5 largest positions by weight_pct, then crypto (when known), then
+    /// "Other" for the rest (smaller positions and cash). With crypto the IBKR weights are
+    /// scaled to shares of the total. Empty when no position has a weight.
+    static func allocationSlices(_ positions: [TradingPosition], crypto: Double? = nil) -> [AllocationSlice] {
+        let weighted = positions.map { AllocationSlice(kind: .position, label: $0.symbol, pct: chartNumber($0.weight_pct?.value) ?? 0) }
+            .filter { $0.pct > 0 }
+        guard !weighted.isEmpty else { return [] }
+        let scale = crypto.map { (100 - $0) / 100 } ?? 1
+        // Stable: equal weights keep Core's order, as on desktop.
+        var slices = weighted.enumerated().sorted { $0.element.pct != $1.element.pct ? $0.element.pct > $1.element.pct : $0.offset < $1.offset }
+            .prefix(5).map { AllocationSlice(kind: .position, label: $0.element.label, pct: $0.element.pct * scale) }
+        if let crypto, crypto > 0 { slices.append(AllocationSlice(kind: .crypto, label: "Crypto", pct: crypto)) }
+        let other = 100 - slices.reduce(0) { $0 + $1.pct }
+        if other >= 0.05 { slices.append(AllocationSlice(kind: .other, label: "Other", pct: other)) }
+        return slices
     }
 
     /// "3 pt above target" when a bucket is 2 points or more off; nil otherwise.
