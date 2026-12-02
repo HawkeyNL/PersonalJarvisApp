@@ -1,24 +1,36 @@
 package com.hawkeynl.jarvis.ui
 
-import com.hawkeynl.jarvis.network.AgentUsage
 import com.hawkeynl.jarvis.network.AgentsResponse
+import com.hawkeynl.jarvis.network.AgentUsage
 import com.hawkeynl.jarvis.network.Availability
 import com.hawkeynl.jarvis.network.CodingSession
 import com.hawkeynl.jarvis.network.ConnectionState
 import com.hawkeynl.jarvis.network.DailyUsage
 import com.hawkeynl.jarvis.network.DiskStatus
+import com.hawkeynl.jarvis.network.Freshness
+import com.hawkeynl.jarvis.network.HistoryPoint
 import com.hawkeynl.jarvis.network.IbkrError
 import com.hawkeynl.jarvis.network.IbkrLink
 import com.hawkeynl.jarvis.network.IbkrPortfolio
 import com.hawkeynl.jarvis.network.IbkrProblem
 import com.hawkeynl.jarvis.network.IbkrStatus
 import com.hawkeynl.jarvis.network.IbkrToken
+import com.hawkeynl.jarvis.network.JobRun
 import com.hawkeynl.jarvis.network.LinkedDevice
 import com.hawkeynl.jarvis.network.LiveHost
 import com.hawkeynl.jarvis.network.LoadFailure
+import com.hawkeynl.jarvis.network.MemeOverview
+import com.hawkeynl.jarvis.network.PortfolioHistory
+import com.hawkeynl.jarvis.network.PortfolioTotal
+import com.hawkeynl.jarvis.network.readJobList
+import com.hawkeynl.jarvis.network.readOverview
+import com.hawkeynl.jarvis.network.readRuns
 import com.hawkeynl.jarvis.network.Registry
+import com.hawkeynl.jarvis.network.ServicesResponse
 import com.hawkeynl.jarvis.network.ServiceStatus
 import com.hawkeynl.jarvis.network.SoftwareItem
+import com.hawkeynl.jarvis.network.SystemUsage
+import com.hawkeynl.jarvis.network.TotalPart
 import com.hawkeynl.jarvis.network.UnreachableReason
 import java.time.Instant
 import java.time.ZoneId
@@ -321,5 +333,214 @@ class HubModelTest {
         assertEquals("€0.005", dailyEur(0.005))
         assertEquals("€0.00", dailyEur(0.0))
         assertEquals("€0.00", dailyEur(0.00001))
+    }
+
+    // --- Overview tiles ---------------------------------------------------------------------
+
+    private fun json(text: String) = kotlinx.serialization.json.Json.parseToJsonElement(text)
+    private fun at(minutesAgo: Long) = Instant.ofEpochMilli(now - minutesAgo * 60_000).toString()
+
+    @Test
+    fun `every tile shows loading, an older Core and a failed read the same way`() {
+        val tiles = listOf(
+            { s: Availability<Nothing> -> netWorthCard(s, now) },
+            { s: Availability<Nothing> -> memeCard(s, now) },
+            { s: Availability<Nothing> -> jobsCard(s, Availability.Loading, now) },
+            { s: Availability<Nothing> -> spendCard(s) },
+        )
+        for (tile in tiles) {
+            assertEquals(Tone.IDLE to "Loading", tile(Availability.Loading).let { it.tone to it.status })
+            assertEquals("Requires newer Core", tile(Availability.Unsupported).status)
+            val failed = tile(Availability.Failed(LoadFailure.NETWORK))
+            assertEquals(Tone.WARN to "Unavailable", failed.tone to failed.status)
+            assertEquals("—", failed.value)
+            assertEquals("Check the connection to your Home Node.", failed.context)
+        }
+        // Paper stays on the memecoin tile in every state.
+        assertEquals("Paper", memeCard(Availability.Failed(LoadFailure.FAILED), now).badge)
+    }
+
+    private fun total(parts: List<TotalPart>, partial: Boolean = false, total: String = "1234.5") =
+        Availability.Ok(PortfolioTotal(at(1), "EUR", total, parts, partial))
+
+    @Test
+    fun `net worth names the parts, a missing part and a stale part`() {
+        val ibkr = TotalPart("IBKR", "1000", at(2))
+        val crypto = TotalPart("crypto", "234.5", at(20))
+        val ok = netWorthCard(total(listOf(ibkr, crypto)), now)
+        assertEquals("€1,234.50", ok.value)
+        assertEquals("IBKR + Crypto · updated 1m ago", ok.context)
+        assertEquals(Tone.OK to "Up to date", ok.tone to ok.status)
+
+        val partial = netWorthCard(total(listOf(ibkr), partial = true, total = "1000"), now)
+        assertEquals("€1,000.00", partial.value)
+        assertEquals("Without Crypto: no value right now.", partial.context)
+        assertEquals(Tone.WARN to "Partial", partial.tone to partial.status)
+        assertEquals("Without IBKR: no value right now.", netWorthCard(total(listOf(crypto), partial = true), now).context)
+        val nothing = netWorthCard(total(emptyList(), partial = true, total = "0"), now)
+        assertEquals("—" to "No part has a value right now.", nothing.value to nothing.context)
+
+        val empty = netWorthCard(total(emptyList(), total = "0"), now)
+        assertEquals(Tone.IDLE to "Not set up", empty.tone to empty.status)
+        assertEquals("Connect IBKR or add a crypto wallet.", empty.context)
+
+        // IBKR is stale after 10 minutes, the wallets after an hour (Core's own limit).
+        val oldIbkr = netWorthCard(total(listOf(ibkr.copy(asOf = at(11)), crypto)), now)
+        assertEquals(Tone.WARN to "Stale", oldIbkr.tone to oldIbkr.status)
+        assertEquals("IBKR value from 11m ago.", oldIbkr.context)
+        assertEquals("Stale", netWorthCard(total(listOf(ibkr, crypto.copy(asOf = at(61)))), now).status)
+        assertEquals("Stale", netWorthCard(total(listOf(ibkr.copy(asOf = "not a time"))), now).status)
+    }
+
+    @Test
+    fun `the net worth line needs two readable points and says the change`() {
+        fun history(vararg values: String) = Availability.Ok(
+            PortfolioHistory(Freshness("IBKR", null, at(1)), "EUR", values.mapIndexed { i, v -> HistoryPoint("2026-09-0${i + 1}T00:00:00Z", v) }),
+        )
+        val spark = netWorthSpark(history("1000", "x", "1048"))!!
+        assertEquals(listOf(1000.0, 1048.0), spark.values)
+        assertEquals("IBKR, 1M", spark.caption)
+        assertEquals("IBKR value over 1 month: €1,000.00 to €1,048.00, +4.80%", spark.summary)
+        assertNull(netWorthSpark(history("1000")))
+        assertNull(netWorthSpark(Availability.Failed(LoadFailure.UNAVAILABLE)))
+    }
+
+    private val gate = """{"closed_trades":12,"min_closed_trades":30,"duration_days":5,"min_duration_days":28,"trading_days":4,
+        "min_trading_days":7,"net_result_usd":"3.2","net_expectancy_usd":"0.26","enough_trades":false,"enough_time":false,
+        "enough_days":false,"positive_expectancy":true,"passed":false}"""
+
+    private fun meme(enabled: Boolean = true, running: Boolean = true, paused: Boolean = false, report: Boolean = true, stuck: Boolean = false,
+                     asOf: String = at(0), passed: Boolean = false): Availability<MemeOverview> {
+        val position = """{"mint":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","strategy_version":3,"tokens":"10","cost_usd":"20",
+            "value_usd":"21","opened_at":"${at(30)}","exit_failures":${if (stuck) 3 else 0},"stuck":$stuck}"""
+        val fields = if (!report) "" else ""","strategy_version":3,"as_of":"$asOf","stake_usd":"100","equity_usd":"103.2",
+            "pnl":{"realised_usd":"3","unrealised_usd":"1","failed_tx_fees_usd":"0.5","ai_cost_usd":"0.3","net_usd":"3.2"},
+            "open_positions":[$position],"gate":${gate.replace("\"passed\":false", "\"passed\":$passed")},
+            "goal":{"multiple_target":"2","multiple":null,"fraction_to_goal":null,"remaining_usd":null,"reached":null}"""
+        val body = """{"mode":"paper","enabled":$enabled,"running":$running,"paused":$paused,"paused_at":null,"last_error":null,"resume":"x"$fields}"""
+        return Availability.Ok(requireNotNull(readOverview(json(body))))
+    }
+
+    @Test
+    fun `the memecoin tile is paper money with its gate, and one quiet line when off`() {
+        val ok = memeCard(meme(), now)
+        assertEquals("$103.20", ok.value)
+        assertEquals("Net +$3.20 on $100.00 · 12 of 30 trades", ok.context)
+        assertEquals(Tone.OK to "Running", ok.tone to ok.status)
+        assertEquals("Paper", ok.badge)
+        assertFalse(ok.quiet)
+        assertEquals("Net +$3.20 on $100.00 · gate passed", memeCard(meme(passed = true), now).context)
+
+        val off = memeCard(meme(enabled = false, running = false, report = false), now)
+        assertTrue(off.quiet)
+        assertEquals("Paper trading is off.", off.context)
+        assertEquals("Paper", off.badge)
+
+        assertEquals(Tone.WARN to "1 stuck", memeCard(meme(stuck = true), now).let { it.tone to it.status })
+        assertEquals(Tone.WARN to "Paused", memeCard(meme(paused = true, stuck = true), now).let { it.tone to it.status })
+        assertEquals(Tone.ERROR to "Not running", memeCard(meme(running = false), now).let { it.tone to it.status })
+        assertEquals(Tone.WARN to "Stale", memeCard(meme(asOf = at(30)), now).let { it.tone to it.status })
+        val starting = memeCard(meme(report = false), now)
+        assertEquals("—" to "Starting", starting.value to starting.status)
+        assertEquals("No report yet. A tick runs every minute.", starting.context)
+    }
+
+    private val gb = 1024L * 1024 * 1024
+    private fun disk(used: Double?) = DiskStatus("system", if (used == null) "unknown" else "ok", 100 * gb, ((100 - (used ?: 0.0)) * gb).toLong(), used)
+    private fun services(vararg states: String, used: Double? = 61.0) =
+        Availability.Ok(ServicesResponse(states.mapIndexed { i, s -> ServiceStatus("Unit $i", "u$i.service", s) }, listOf(disk(used))))
+    private fun registry(cpu: Double? = 12.0, memUsed: Long = 48) =
+        Availability.Ok(Registry(live_host = LiveHost(0, cpu, 100 * gb, memUsed * gb, 3L * 86_400 + 2 * 3600)))
+
+    @Test
+    fun `the Home Node tile takes the worst finding as its tone and says what it is`() {
+        val ok = nodeCard(true, services("active", "inactive"), registry())
+        assertEquals("3d 2h", ok.value)
+        assertEquals("Uptime · CPU 12% · Memory 48% · Disk 61%", ok.context)
+        assertEquals(Tone.OK to "All OK", ok.tone to ok.status)
+
+        assertEquals(Tone.ERROR to "Core not ready", nodeCard(false, services("active"), registry()).let { it.tone to it.status })
+        assertEquals(Tone.ERROR to "2 services failed", nodeCard(true, services("failed", "failed"), registry()).let { it.tone to it.status })
+        assertEquals(Tone.WARN to "Disk system filling up", nodeCard(true, services("active", used = 85.0), registry()).let { it.tone to it.status })
+        // The worst wins over an earlier, milder finding.
+        assertEquals(Tone.ERROR to "Memory at 95%", nodeCard(true, services("active", used = 85.0), registry(memUsed = 95)).let { it.tone to it.status })
+        assertEquals(Tone.WARN to "CPU at 81%", nodeCard(true, services("active"), registry(cpu = 81.0)).let { it.tone to it.status })
+
+        val loading = nodeCard(null, Availability.Loading, Availability.Loading)
+        assertEquals(Tone.IDLE to "Loading", loading.tone to loading.status)
+        // One failed read keeps what the others say.
+        val partial = nodeCard(true, Availability.Failed(LoadFailure.FAILED), registry(cpu = null))
+        assertEquals(Tone.WARN to "Some readings unavailable", partial.tone to partial.status)
+        assertEquals("Uptime · Memory 48%", partial.context)
+        val none = nodeCard(true, Availability.Unsupported, Availability.Ok(Registry()))
+        assertEquals("—" to "No live readings", none.value to none.context)
+        assertEquals("All OK", none.status)
+    }
+
+    private val morningId = "0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c71"
+    private fun job(id: String, kind: String, enabled: Boolean = true, next: String? = null, failures: Int = 0, reason: String? = null, title: String? = null) =
+        """{"id":"$id","kind":"$kind","cadence":"daily","at_minute":420,"enabled":$enabled,"revision":1,
+            "params":${if (title == null) "{}" else "{\"title\":\"$title\"}"},"next_run_at":${next?.let { "\"$it\"" } ?: "null"},
+            "failure_count":$failures,"paused_reason":${reason?.let { "\"$it\"" } ?: "null"}}"""
+    private fun jobs(vararg list: String, status: String = "ok") =
+        Availability.Ok(requireNotNull(readJobList(json("""{"status":"$status","time_zone":"Europe/Amsterdam","jobs":[${list.joinToString(",")}]}"""))))
+    private fun run(status: String, priorities: Int = 0, summary: String? = null): Availability<JobRun?> {
+        val p = (1..priorities).joinToString(",") { """{"ref":"a$it","rank":$it,"reason":"r"}""" }
+        val body = """{"runs":[{"id":"0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c79","job_id":"$morningId","kind":"health_review","slot_at":"${at(120)}",
+            "trigger":"schedule","status":"$status","error_code":null,"summary":${summary?.let { "\"$it\"" } ?: "null"},"summary_source":"deterministic",
+            "priorities":[$p],"started_at":"${at(120)}","finished_at":"${at(119)}"}]}"""
+        return Availability.Ok(requireNotNull(readRuns(json(body))).firstOrNull())
+    }
+
+    @Test
+    fun `the jobs tile says what runs next, what is paused and how the morning check went`() {
+        val list = jobs(
+            job(morningId, "health_review", next = Instant.ofEpochMilli(now + 9 * 3_600_000).toString()),
+            job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "reminder", next = Instant.ofEpochMilli(now + 30 * 3_600_000).toString(), title = "Bins"),
+            job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c73", "prompt", enabled = false, title = "News"),
+        )
+        val ok = jobsCard(list, run("ok", priorities = 3, summary = "Nothing   urgent."), now)
+        assertEquals("2", ok.value)
+        assertEquals("Next: Morning check in 9h · 1 paused", ok.context)
+        assertEquals(Tone.OK to "On schedule", ok.tone to ok.status)
+        assertEquals("Morning check, 2h ago: OK · 3 priorities. Nothing urgent.", ok.note)
+        assertEquals("Morning check, 2h ago: Failed", jobsCard(list, run("failed"), now).note)
+        assertEquals(Tone.WARN to "Morning check failed", jobsCard(list, run("failed"), now).let { it.tone to it.status })
+        assertNull(jobsCard(list, Availability.Ok(null), now).note)
+        assertEquals("Morning check: latest run unavailable.", jobsCard(list, Availability.Failed(LoadFailure.FAILED), now).note)
+
+        val failing = jobs(job(morningId, "reminder", failures = 1), job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "prompt", enabled = false, reason = "paused_after_failures"))
+        assertEquals(Tone.WARN to "1 paused after failures", jobsCard(failing, Availability.Ok(null), now).let { it.tone to it.status })
+        assertEquals("Nothing scheduled · 1 paused", jobsCard(failing, Availability.Ok(null), now).context)
+
+        assertEquals("0" to "No jobs yet.", jobsCard(jobs(), Availability.Ok(null), now).let { it.value to it.context })
+        assertEquals("Not running", jobsCard(jobs(status = "not_configured"), Availability.Ok(null), now).status)
+        // A long summary is cut at a word.
+        val long = jobsCard(list, run("ok", summary = "word ".repeat(60)), now).note!!
+        assertTrue(long, long.endsWith("word…") && long.length < 200)
+    }
+
+    @Test
+    fun `the AI spend tile compares with the monthly budget`() {
+        val ok = spendCard(Availability.Ok(SystemUsage(budget_eur = 50.0, spent_eur = 12.4, remaining_eur = 37.6)))
+        assertEquals("€12.40", ok.value)
+        assertEquals("€37.60 left of €50.00 this month", ok.context)
+        assertEquals(Tone.OK to "Within budget", ok.tone to ok.status)
+        val soft = spendCard(Availability.Ok(SystemUsage(budget_eur = 50.0, spent_eur = 41.0, remaining_eur = 9.0, above_soft_budget = true)))
+        assertEquals(Tone.WARN to "Above soft budget", soft.tone to soft.status)
+        val over = spendCard(Availability.Ok(SystemUsage(budget_eur = 50.0, spent_eur = 52.0, remaining_eur = -2.0, over_budget = true, above_soft_budget = true)))
+        assertEquals(Tone.ERROR to "Over budget", over.tone to over.status)
+        assertEquals("The €50.00 budget is used up.", over.context)
+        // A negative remainder never shows as money left.
+        assertEquals("€0.00 left of €50.00 this month", spendCard(Availability.Ok(SystemUsage(budget_eur = 50.0, spent_eur = 50.0, remaining_eur = -0.01))).context)
+        assertEquals(Tone.IDLE to "No budget", spendCard(Availability.Ok(SystemUsage(spent_eur = 1.0))).let { it.tone to it.status })
+    }
+
+    @Test
+    fun `tiles stack to one column at large font scales`() {
+        assertEquals(2, tileColumns(1f))
+        assertEquals(2, tileColumns(1.3f))
+        assertEquals(1, tileColumns(1.5f))
+        assertEquals(1, tileColumns(2f))
     }
 }

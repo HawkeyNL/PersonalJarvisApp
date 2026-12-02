@@ -6,19 +6,29 @@ import androidx.lifecycle.viewModelScope
 import com.hawkeynl.jarvis.AppContainer
 import com.hawkeynl.jarvis.network.AgentAuditResponse
 import com.hawkeynl.jarvis.network.AgentsResponse
+import com.hawkeynl.jarvis.network.ApiResult
 import com.hawkeynl.jarvis.network.Availability
 import com.hawkeynl.jarvis.network.CodingSessionsResponse
 import com.hawkeynl.jarvis.network.DevicesResponse
 import com.hawkeynl.jarvis.network.HomeNodeEndpoint
 import com.hawkeynl.jarvis.network.IbkrPortfolio
 import com.hawkeynl.jarvis.network.IbkrStatus
+import com.hawkeynl.jarvis.network.JarvisApi
+import com.hawkeynl.jarvis.network.JobKind
+import com.hawkeynl.jarvis.network.JobList
+import com.hawkeynl.jarvis.network.JobRun
+import com.hawkeynl.jarvis.network.MemeOverview
+import com.hawkeynl.jarvis.network.map
 import com.hawkeynl.jarvis.network.ModelPolicyList
 import com.hawkeynl.jarvis.network.PairingRequestList
 import com.hawkeynl.jarvis.network.PendingResponse
+import com.hawkeynl.jarvis.network.PortfolioHistory
+import com.hawkeynl.jarvis.network.PortfolioTotal
 import com.hawkeynl.jarvis.network.Registry
 import com.hawkeynl.jarvis.network.ServicesResponse
 import com.hawkeynl.jarvis.network.SystemAuditResponse
 import com.hawkeynl.jarvis.network.SystemUsage
+import com.hawkeynl.jarvis.network.valueOrNull
 import com.hawkeynl.jarvis.security.PairingApproval
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +60,15 @@ data class CoreData(
     val services: Availability<ServicesResponse> = Availability.Loading,
     val systemAudit: Availability<SystemAuditResponse> = Availability.Loading,
     val pairing: Availability<PairingRequestList> = Availability.Loading,
+    /** GET /readyz answered OK; null until the first check. */
+    val ready: Boolean? = null,
+    val total: Availability<PortfolioTotal> = Availability.Loading,
+    /** IBKR's value over [NET_WORTH_RANGE], for the net worth sparkline. */
+    val history: Availability<PortfolioHistory> = Availability.Loading,
+    val meme: Availability<MemeOverview> = Availability.Loading,
+    val jobs: Availability<JobList> = Availability.Loading,
+    /** The morning check's newest run; Ok(null) without a morning check or a run. */
+    val morning: Availability<JobRun?> = Availability.Loading,
     val loadedAt: Long = System.currentTimeMillis(),
     /** This phone's device id, so the device list never offers to revoke it. */
     val ownDevice: String? = null,
@@ -101,7 +120,33 @@ class CoreViewModel(private val container: AppContainer) : ViewModel() {
     private val systemAudit = source("/v1/system/audit", SystemAuditResponse.serializer()) { copy(systemAudit = it) }
     private val pairing = source("/v1/auth/pairing/requests", PairingRequestList.serializer()) { copy(pairing = it) }
 
-    fun refreshHome() = refresh("home", pending, ibkr)
+    /** A typed read through [JarvisApi] and its guards (routes with a query or a byte limit). */
+    private fun <T> apiSource(call: suspend JarvisApi.(HomeNodeEndpoint, String) -> ApiResult<T>, set: CoreData.(Availability<T>) -> CoreData): suspend (HomeNodeEndpoint) -> Unit =
+        { endpoint ->
+            val result = container.core.call(endpoint, call)
+            _state.update { it.set(result) }
+        }
+
+    private val ready: suspend (HomeNodeEndpoint) -> Unit = { endpoint ->
+        val ok = container.api.ready(endpoint) is ApiResult.Success
+        _state.update { it.copy(ready = ok) }
+    }
+    private val total = apiSource({ e, t -> portfolioTotal(e, t) }) { copy(total = it) }
+    private val history = apiSource({ e, t -> valueHistory(e, t, NET_WORTH_RANGE) }) { copy(history = it) }
+    private val meme = apiSource({ e, t -> memeOverview(e, t) }) { copy(meme = it) }
+    /** The job list, then only the morning check's newest run (one extra read, when there is one). */
+    private val jobList: suspend (HomeNodeEndpoint) -> Unit = { endpoint ->
+        val list = container.core.call(endpoint) { e, t -> jobs(e, t) }
+        val check = list.valueOrNull?.jobs?.firstOrNull { it.kind == JobKind.HEALTH_REVIEW }
+        _state.update { it.copy(jobs = list, morning = if (check == null) list.map<JobList, JobRun?> { null } else it.morning) }
+        if (check != null) {
+            val runs = container.core.call(endpoint) { e, t -> jobRuns(e, t, check.id, limit = 1) }
+            _state.update { it.copy(morning = runs.map { r -> r.firstOrNull() }) }
+        }
+    }
+
+    /** The Jarvis tab: what waits on you and the overview tiles, all read in parallel. */
+    fun refreshHome() = refresh("home", pending, ibkr, ready, total, history, meme, jobList, usage, services, registry)
     fun refreshActivity() = refresh("activity", pending, sessions, agentAudit, agents)
     fun refreshSettings() = refresh("settings", registry, devices, services)
     fun refreshAgents() = refresh("agents", agents)

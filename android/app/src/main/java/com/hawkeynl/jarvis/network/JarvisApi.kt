@@ -135,8 +135,9 @@ interface JarvisApi {
         ApiResult.InvalidResponse("Not supported")
     /** Queues a run (202); HttpError(429) within an hour of the last owner run. */
     suspend fun runJob(endpoint: HomeNodeEndpoint, token: String, id: String): ApiResult<Unit> = ApiResult.InvalidResponse("Not supported")
-    /** The 20 newest runs of a job. */
-    suspend fun jobRuns(endpoint: HomeNodeEndpoint, token: String, id: String): ApiResult<List<JobRun>> = ApiResult.InvalidResponse("Not supported")
+    /** The [limit] newest runs of a job (Core allows 1..50). */
+    suspend fun jobRuns(endpoint: HomeNodeEndpoint, token: String, id: String, limit: Int = 20): ApiResult<List<JobRun>> =
+        ApiResult.InvalidResponse("Not supported")
     suspend fun jobRun(endpoint: HomeNodeEndpoint, token: String, runId: String): ApiResult<RunDetail> = ApiResult.InvalidResponse("Not supported")
 
     /** Roadmaps (desktop roadmapsApi.ts); answers pass the guards in Roadmaps.kt. A write

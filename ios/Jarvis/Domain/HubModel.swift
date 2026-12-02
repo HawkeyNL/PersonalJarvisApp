@@ -223,6 +223,236 @@ func statusPill(mood: Mood, online: Bool?) -> (label: String, hint: String, tone
     }
 }
 
+// MARK: - Overview tiles
+// The Jarvis tab's tiles, as on Android (HubModel.kt); the desktop Overview mirrors them. Each
+// tile builds from its own reads only: one failing read never blanks another tile.
+
+/// IBKR's value range under the net worth tile.
+let netWorthRange = "1M"
+
+/// One overview tile: `value` is the one big tabular number, `context` the line under it and
+/// `status` the text of `tone`. `note`: an extra line (the morning check). `badge`: "Paper" on
+/// the memecoin tile. `quiet`: shown as one muted line (a feature that is off).
+struct Tile: Equatable {
+    let label: String
+    let value: String
+    let context: String
+    let tone: Tone
+    let status: String
+    var note: String?
+    var badge: String?
+    var quiet = false
+}
+
+/// Loading, an older Core or a failed read as a tile; `ok` builds it from the data.
+private func tileOf<T>(_ label: String, _ source: Availability<T>, badge: String? = nil, ok: (T) -> Tile) -> Tile {
+    switch source {
+    case .loading: Tile(label: label, value: "—", context: "Loading…", tone: .idle, status: "Loading", badge: badge)
+    case .unsupported: Tile(label: label, value: "—", context: "Update Core to see this here.", tone: .idle, status: "Requires newer Core", badge: badge)
+    case let .error(reason): Tile(label: label, value: "—", context: failureText(reason), tone: .warn, status: "Unavailable", badge: badge)
+    case let .ok(value): ok(value)
+    }
+}
+
+private func toneRank(_ tone: Tone) -> Int {
+    switch tone {
+    case .ok: 0
+    case .idle: 1
+    case .warn: 2
+    case .error: 3
+    }
+}
+
+/// The worst of `issues` (the first on a tie); nil when there is none.
+private func worst(_ issues: [(Tone, String)]) -> (Tone, String)? {
+    issues.reduce(nil) { best, issue in
+        guard let best else { return issue }
+        return toneRank(issue.0) > toneRank(best.0) ? issue : best
+    }
+}
+
+/// A part of the total is stale past Core's own rhythm: IBKR syncs within minutes (as the
+/// Trading tab), wallets every 15 minutes and Core calls them stale after an hour.
+private func partStaleAfter(_ source: String) -> TimeInterval { source == "crypto" ? 3600 : Trading.staleAfter }
+
+/// The sources Core adds up today; a partial total misses one of these.
+private let totalSources = ["IBKR", "crypto"]
+
+/// Net worth from GET /v1/trading/total: IBKR plus the crypto wallets. A partial total names
+/// the part that is missing. Memecoin paper money is never part of it.
+func netWorthCard(_ source: Availability<PortfolioTotal>, now: Date) -> Tile {
+    let label = "Net worth"
+    return tileOf(label, source) { t in
+        if t.parts.isEmpty && !t.partial {
+            return Tile(label: label, value: "—", context: "Connect IBKR or add a crypto wallet.", tone: .idle, status: "Not set up")
+        }
+        if t.parts.isEmpty { return Tile(label: label, value: "—", context: "No part has a value right now.", tone: .warn, status: "Partial") }
+        let value = Trading.formatMoney(t.total, t.base_currency)
+        if t.partial {
+            let missing = totalSources.filter { source in !t.parts.contains { $0.source == source } }.map(Crypto.partLabel)
+            let text = missing.isEmpty ? "A part has no value right now and is left out."
+                : "Without \(missing.joined(separator: " and ")): no value right now."
+            return Tile(label: label, value: value, context: text, tone: .warn, status: "Partial")
+        }
+        if let stale = t.parts.first(where: { part in
+            parseCoreDate(part.as_of).map { now.timeIntervalSince($0) > partStaleAfter(part.source) } ?? true
+        }) {
+            let age = relativeTime(stale.as_of, now: now)
+            return Tile(label: label, value: value, context: "\(Crypto.partLabel(stale.source)) value from \(age.isEmpty ? "at an unknown time" : age).",
+                        tone: .warn, status: "Stale")
+        }
+        let updated = relativeTime(t.as_of, now: now)
+        return Tile(label: label, value: value,
+                    context: t.parts.map { Crypto.partLabel($0.source) }.joined(separator: " + ") + (updated.isEmpty ? "" : " · updated \(updated)"),
+                    tone: .ok, status: "Up to date")
+    }
+}
+
+/// A small line chart: its values (oldest first), a visible caption and a spoken summary.
+struct Spark: Equatable {
+    let values: [Double]
+    let caption: String
+    let summary: String
+}
+
+/// IBKR's value over `netWorthRange` for under the net worth; nil below two readable points.
+func netWorthSpark(_ source: Availability<PortfolioHistory>) -> Spark? {
+    guard let history = source.value else { return nil }
+    let points = history.readable
+    guard points.count >= 2, let first = points.first?.value, let last = points.last?.value else { return nil }
+    let currency = history.base_currency
+    return Spark(values: points.compactMap { Trading.chartNumber($0.value) }, caption: "IBKR, \(netWorthRange)",
+                 summary: "IBKR value over 1 month: \(Trading.formatMoney(first, currency)) to \(Trading.formatMoney(last, currency)), "
+                     + Trading.formatPercent(Trading.changeRatio(first, last)))
+}
+
+/// The memecoin PAPER trader from GET /v1/trading/meme/overview: equity, net result and the
+/// go-live gate. Always badged "Paper"; one quiet line while it is off.
+func memeCard(_ source: Availability<MemeOverview>, now: Date) -> Tile {
+    let label = "Memecoin", paper = "Paper"
+    return tileOf(label, source, badge: paper) { o in
+        guard o.enabled else {
+            return Tile(label: label, value: "Off", context: "Paper trading is off.", tone: .idle, status: "Off", badge: paper, quiet: true)
+        }
+        let (tone, status): (Tone, String) = if !o.running { (.error, "Not running") }
+            else if o.paused { (.warn, "Paused") }
+            else if o.last_error != nil { (.warn, "Tick stopped") }
+            else if o.stuck > 0 { (.warn, "\(o.stuck) stuck") }
+            else if o.report == nil { (.idle, "Starting") }
+            else if Memecoin.reportAge(o, now: now) != nil { (.warn, "Stale") }
+            else { (.ok, "Running") }
+        guard let report = o.report else {
+            let text = o.running ? "No report yet. A tick runs every minute." : "The trader is not running."
+            return Tile(label: label, value: "—", context: text, tone: tone, status: status, badge: paper)
+        }
+        let gate = report.gate
+        let gateText = gate.passed ? "gate passed" : "\(gate.closed_trades) of \(gate.min_closed_trades) trades"
+        return Tile(label: label, value: Memecoin.usd(report.equity_usd),
+                    context: "Net \(Memecoin.usd(report.pnl.net_usd, sign: true)) on \(Memecoin.usd(report.stake_usd)) · \(gateText)",
+                    tone: tone, status: status, badge: paper)
+    }
+}
+
+private func tileLoad(_ percent: Double) -> Tone { percent >= 90 ? .error : percent >= 80 ? .warn : .ok }
+
+/// The Home Node from GET /readyz (`ready`, nil until checked), /v1/system/services and the
+/// registry's live host. The tone is the worst finding and the status says what it is. An
+/// inactive unit is not a finding: the owner keeps the updater timer off on purpose.
+func nodeCard(ready: Bool?, services: Availability<ServicesResponse>, registry: Availability<HomeNodeRegistry>) -> Tile {
+    let label = "Home Node"
+    if ready == nil, case .loading = services, case .loading = registry {
+        return Tile(label: label, value: "—", context: "Loading…", tone: .idle, status: "Loading")
+    }
+    let live = registry.value?.liveHost
+    let svc = services.value
+    let memory = live.flatMap { $0.memoryTotalBytes > 0 ? Double($0.memoryUsedBytes) * 100 / Double($0.memoryTotalBytes) : nil }
+    var issues: [(Tone, String)] = []
+    if ready == false { issues.append((.error, "Core not ready")) }
+    let failed = svc?.services.filter { $0.state == "failed" }.count ?? 0
+    if failed > 0 { issues.append((.error, "\(plural(failed, "service")) failed")) }
+    for disk in svc?.disks ?? [] {
+        switch diskState(disk).0 {
+        case .error: issues.append((.error, "Disk \(disk.label) nearly full"))
+        case .warn: issues.append((.warn, "Disk \(disk.label) filling up"))
+        default: break
+        }
+    }
+    if let cpu = live?.cpuPercent, tileLoad(cpu) != .ok { issues.append((tileLoad(cpu), "CPU at \(Int(cpu.rounded()))%")) }
+    if let memory, tileLoad(memory) != .ok { issues.append((tileLoad(memory), "Memory at \(Int(memory.rounded()))%")) }
+    var unreadable = false
+    if case .error = services { unreadable = true }
+    if case .error = registry { unreadable = true }
+    if unreadable { issues.append((.warn, "Some readings unavailable")) }
+    let disk = svc?.disks.compactMap(\.used_percent).max()
+    let readings = [live?.cpuPercent.map { "CPU \(Int($0.rounded()))%" }, memory.map { "Memory \(Int($0.rounded()))%" },
+                    disk.map { "Disk \(Int($0.rounded()))%" }].compactMap { $0 }
+    let context = readings.isEmpty ? "No live readings" : (live != nil ? "Uptime · " : "") + readings.joined(separator: " · ")
+    let (tone, status) = worst(issues) ?? (ready == true ? (.ok, "All OK") : (.idle, "Checking…"))
+    return Tile(label: label, value: live.map { formatUptime($0.uptimeSeconds) } ?? "—", context: context, tone: tone, status: status)
+}
+
+/// Up to 140 characters of Core's text, cut at a word where it can be.
+private func clip(_ text: String, max: Int = 140) -> String {
+    let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    guard flat.count > max else { return flat }
+    let head = String(flat.prefix(max))
+    let cut = head.range(of: " ", options: .backwards).map { String(head[..<$0.lowerBound]) } ?? head
+    return (cut.isEmpty ? head : cut) + "…"
+}
+
+/// Scheduled jobs from GET /v1/jobs: how many are on, what runs next and what is paused, plus
+/// the morning check's newest run (`morning`: ok(nil) when there is none).
+func jobsCard(_ source: Availability<JobList>, morning: Availability<JobRun?>, now: Date) -> Tile {
+    let label = "Active jobs"
+    return tileOf(label, source) { list in
+        guard list.configured else {
+            return Tile(label: label, value: "—", context: "Core's scheduler is off: no job runs.", tone: .warn, status: "Not running")
+        }
+        guard !list.jobs.isEmpty else { return Tile(label: label, value: "0", context: "No jobs yet.", tone: .idle, status: "None") }
+        let active = list.jobs.filter(\.enabled)
+        let paused = list.jobs.filter { !$0.enabled && !Jobs.isFinished($0) }.count
+        let afterFailures = list.jobs.filter(\.pausedAfterFailures).count
+        let failing = active.filter { ($0.failure_count ?? 0) > 0 }.count
+        let next = active.compactMap { job in job.next_run_at.flatMap(parseCoreDate).map { (job, $0) } }.min { $0.1 < $1.1 }
+        let context = [next.map { "Next: \($0.0.title) \(untilTime($0.1, now: now))" } ?? "Nothing scheduled",
+                       paused > 0 ? "\(paused) paused" : nil].compactMap { $0 }.joined(separator: " · ")
+        let run = morning.value ?? nil
+        let runBad = run.map { [JobRunStatus.failed, .partial, .missed, .interrupted].contains($0.status) } ?? false
+        let (tone, status): (Tone, String) = if afterFailures > 0 { (.warn, "\(afterFailures) paused after failures") }
+            else if failing > 0 { (.warn, "\(failing) failing") }
+            else if runBad, let run { (.warn, "Morning check \(run.status.label.lowercased())") }
+            else if active.isEmpty { (.idle, "All paused") }
+            else { (.ok, "On schedule") }
+        var note: String?
+        if case .error = morning {
+            note = "Morning check: latest run unavailable."
+        } else if let run {
+            let age = relativeTime(run.started_at, now: now)
+            let count = run.priorities?.count ?? 0
+            let summary = run.summary.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : ". \(clip($0))" } ?? ""
+            note = "Morning check\(age.isEmpty ? "" : ", \(age)"): \(run.status.label)"
+                + (count > 0 ? " · \(plural(count, "priority", "priorities"))" : "") + summary
+        }
+        return Tile(label: label, value: "\(active.count)", context: context, tone: tone, status: status, note: note)
+    }
+}
+
+/// AI spend this calendar month from GET /v1/system/usage, against the monthly budget.
+func spendCard(_ source: Availability<UsageSummary>) -> Tile {
+    let label = "AI spend"
+    return tileOf(label, source) { u in
+        let value = formatEuro(u.spent_eur)
+        if u.over_budget {
+            return Tile(label: label, value: value, context: "The \(formatEuro(u.budget_eur)) budget is used up.", tone: .error, status: "Over budget")
+        }
+        if u.budget_eur <= 0 { return Tile(label: label, value: value, context: "No monthly budget set.", tone: .idle, status: "No budget") }
+        let remaining = Swift.max(0, u.remaining_eur ?? u.budget_eur - u.spent_eur)
+        let soft = u.above_soft_budget == true
+        return Tile(label: label, value: value, context: "\(formatEuro(remaining)) left of \(formatEuro(u.budget_eur)) this month",
+                    tone: soft ? .warn : .ok, status: soft ? "Above soft budget" : "Within budget")
+    }
+}
+
 // MARK: - Shell
 
 /// The four iPhone tabs (canvas N-Structure), labelled and ordered as on Android.

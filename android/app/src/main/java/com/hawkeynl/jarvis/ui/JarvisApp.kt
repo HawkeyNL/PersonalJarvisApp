@@ -124,7 +124,7 @@ private fun AuthenticatedShell(
         unlockApprovals?.let { UnlockRequests(it) }
         Box(Modifier.weight(1f)) {
             when (screen) {
-                Screen.HUB -> HomeScreen(state, data, navigate) { core.refreshHome(); core.refreshPairingIfStale() }
+                Screen.HUB -> HomeScreen(state, data, navigate, actions::openDeepLink) { core.refreshHome(); core.refreshPairingIfStale() }
                 Screen.TRADING -> TradingScreen(actions, navigate)
                 Screen.STOCKS -> StocksScreen(actions, navigate)
                 Screen.CRYPTO -> CryptoScreen(actions, navigate)

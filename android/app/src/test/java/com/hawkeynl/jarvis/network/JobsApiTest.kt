@@ -67,6 +67,12 @@ class JobsApiTest {
         val read = runsEngine.requestHistory.single()
         assertEquals("/v1/jobs/$id/runs", read.url.encodedPath)
         assertEquals("20", read.url.parameters["limit"])
+
+        // The overview asks for the newest run only; a limit outside Core's 1..50 is clamped.
+        val (one, oneEngine) = api(body = """{"runs":[]}""")
+        one.jobRuns(endpoint, "t", id, limit = 1)
+        one.jobRuns(endpoint, "t", id, limit = 500)
+        assertEquals(listOf("1", "50"), oneEngine.requestHistory.map { it.url.parameters["limit"] })
     }
 
     @Test fun `a delete names its revision and a 409 stays a conflict`() = runTest {
