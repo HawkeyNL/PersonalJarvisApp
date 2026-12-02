@@ -23,6 +23,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlin.math.abs
 
 // Pure presentation helpers for the tab roots and node pages (no Android or Compose
 // imports), ported from desktop/src/hubModel.ts and nodeModels.ts.
@@ -130,12 +131,19 @@ fun eur(amount: Double): String = String.format(Locale.ROOT, "€%.2f", amount)
 
 private fun plural(n: Int, one: String, many: String = "${one}s") = "$n ${if (n == 1) one else many}"
 
-/** Spoken summary of the daily cost chart: the total over the days Core reports (only the
- *  current calendar month) and the highest day, the first one on a tie. */
+/** A daily amount: two decimals, up to four below €0.01 (desktop SystemUsageChart). */
+fun dailyEur(amount: Double): String {
+    if (abs(amount) >= 0.01) return eur(amount)
+    val (whole, fraction) = String.format(Locale.ROOT, "%.4f", amount).split('.')
+    return "€$whole.${fraction.trimEnd('0').padEnd(2, '0')}"
+}
+
+/** Spoken summary of the daily cost chart: the total over the days Core reports (only days
+ *  with usage in the current calendar month) and the highest day, the first one on a tie. */
 fun dailyCostSummary(days: List<DailyUsage>): String {
-    val top = days.maxByOrNull { it.spent_eur } ?: return "No spend recorded this calendar month."
-    return "${eur(days.sumOf { it.spent_eur })} spent this calendar month over ${plural(days.size, "day")}, " +
-        "highest day ${eur(top.spent_eur)} on ${top.day}."
+    val top = days.maxByOrNull { it.spent_eur }?.takeIf { it.spent_eur > 0 } ?: return "No spend recorded this calendar month."
+    return "${dailyEur(days.sumOf { it.spent_eur })} spent this calendar month over ${plural(days.size, "day")} with usage, " +
+        "highest day ${dailyEur(top.spent_eur)} on ${top.day}."
 }
 
 /** What a home or settings row shows: two short lines and a status tone. */

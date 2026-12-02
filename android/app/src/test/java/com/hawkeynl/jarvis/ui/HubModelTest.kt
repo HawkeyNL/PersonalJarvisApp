@@ -298,13 +298,28 @@ class HubModelTest {
     @Test
     fun `daily cost summary names the month total and the first highest day`() {
         assertEquals("No spend recorded this calendar month.", dailyCostSummary(emptyList()))
+        assertEquals("No spend recorded this calendar month.", dailyCostSummary(listOf(DailyUsage("2026-12-01", 0.0, 10))))
         assertEquals(
-            "€0.40 spent this calendar month over 1 day, highest day €0.40 on 2026-12-01.",
+            "€0.40 spent this calendar month over 1 day with usage, highest day €0.40 on 2026-12-01.",
             dailyCostSummary(listOf(DailyUsage("2026-12-01", 0.4, 10))),
         )
         assertEquals(
-            "€2.50 spent this calendar month over 3 days, highest day €1.00 on 2026-12-02.",
+            "€0.0042 spent this calendar month over 1 day with usage, highest day €0.0042 on 2026-12-01.",
+            dailyCostSummary(listOf(DailyUsage("2026-12-01", 0.0042, 10))),
+        )
+        assertEquals(
+            "€2.50 spent this calendar month over 3 days with usage, highest day €1.00 on 2026-12-02.",
             dailyCostSummary(listOf(DailyUsage("2026-12-01", 0.5), DailyUsage("2026-12-02", 1.0), DailyUsage("2026-12-03", 1.0))),
         )
+    }
+
+    @Test
+    fun `daily amounts show up to four decimals below one cent`() {
+        assertEquals("€1.25", dailyEur(1.25))
+        assertEquals("€0.01", dailyEur(0.01))
+        assertEquals("€0.0042", dailyEur(0.0042))
+        assertEquals("€0.005", dailyEur(0.005))
+        assertEquals("€0.00", dailyEur(0.0))
+        assertEquals("€0.00", dailyEur(0.00001))
     }
 }

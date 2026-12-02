@@ -72,7 +72,7 @@ fun HealthScreen(
                         if (usage.daily.isEmpty()) {
                             MutedText("No daily statistics yet.")
                         } else {
-                            BarChart(usage.daily.map { BarPoint(it.day, it.spent_eur, eur(it.spent_eur)) }, dailyCostSummary(usage.daily))
+                            BarChart(usage.daily.map { BarPoint(it.day, it.spent_eur, dailyEur(it.spent_eur)) }, dailyCostSummary(usage.daily))
                         }
                     }
                 }

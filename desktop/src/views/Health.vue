@@ -13,7 +13,9 @@ import RowList, { type Row } from "../components/RowList.vue";
 import ActivityState from "../components/activity/ActivityState.vue";
 import { loadOptional } from "../coreStatus";
 import { formatUptime, relativeTime, type Availability, type Tone } from "../hubModel";
-import { diskState, formatMs, measuredCount, NOT_MEASURED, serviceState, servicesSummary, type Disk } from "../nodeModels";
+import {
+  diskState, eur, formatMs, measuredCount, modelUsageRows, NOT_MEASURED, serviceState, servicesSummary, tokens, type Disk, type ModelUsage,
+} from "../nodeModels";
 
 // System Health: connection, live host, usage, model access,
 // self-improvement and services, on the shared node layout.
@@ -81,6 +83,7 @@ interface Usage {
   latency_p95_ms?: number | null;
   failures_by_category?: { category: string; requests: number }[] | null;
   by_backend: { backend: string; spent_eur: number; total_tokens?: number; failures?: number | null; latency_p95_ms?: number | null }[];
+  by_model?: ModelUsage[];
   daily?: { day: string; spent_eur: number; total_tokens: number; input_tokens?: number; output_tokens?: number; cache_read_tokens?: number; cache_write_tokens?: number }[];
 }
 
@@ -90,10 +93,6 @@ const regError = ref<string | null>(null);
 const regBusy = ref(false);
 const sampledAt = computed(() => reg.value?.live_host ? new Date(reg.value.live_host.sampled_at * 1000).toLocaleTimeString() : null);
 function gib(bytes: number) { return (bytes / 1024 ** 3).toFixed(1) + " GiB"; }
-function eur(n: number): string { return "€" + n.toFixed(2); }
-function tokens(n: number): string {
-  return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
-}
 const budgetPct = computed(() => {
   const u = usage.value;
   if (!u || u.budget_eur <= 0) return 0;
@@ -234,7 +233,7 @@ const items = computed<NodeItem[]>(() => {
       meta: homeNodeConfig.value.origin ?? "No Home Node configured",
     },
     { id: "node", title: "Home Node", icon: "home", tone: node[0], status: node[1], description: "The machine Jarvis runs on: hardware inventory, live load and installed tools." },
-    { id: "usage", title: "Usage", icon: "trend", tone: spend[0], status: spend[1], description: "Monthly spend against the hard budget, with token use per backend." },
+    { id: "usage", title: "Usage", icon: "trend", tone: spend[0], status: spend[1], description: "Monthly spend against the hard budget, with token use per backend and model." },
     { id: "models", title: "Models", icon: "layers", tone: "idle", status: "Owner policy", description: "Owner-controlled model access and routing order. Allowing a model never selects it for a running request." },
     { id: "improve", title: "Self-improvement", icon: "bulb", tone: improve[0], status: improve[1], description: "Jarvis reviews its own ecosystem and proposes improvements. It never runs anything itself." },
     { id: "services", title: "Services & disk", icon: "disk", tone: svc[0], status: svc[1], description: "The Jarvis services on your Home Node and the free space on its disks." },
@@ -264,6 +263,8 @@ const backendItems = computed<Row[]>(() => (usage.value?.by_backend ?? []).map((
   tone: "ok",
   status: "Used this month",
 })));
+
+const modelItems = computed<Row[]>(() => modelUsageRows(usage.value?.by_model));
 
 // --- Lifecycle ------------------------------------------------------------------
 let hardwareTimer: ReturnType<typeof setTimeout> | undefined;
@@ -387,6 +388,7 @@ onUnmounted(() => {
         </div>
         <div class="stack">
           <RowList title="By backend" :rows="backendItems" empty="No usage this month." />
+          <RowList title="By model" :rows="modelItems" empty="No usage this month." />
           <RowList v-if="failureItems.length" title="Failures by category" :rows="failureItems" empty="" />
         </div>
       </div>
