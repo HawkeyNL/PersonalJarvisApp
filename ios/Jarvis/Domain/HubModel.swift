@@ -353,8 +353,6 @@ func memeCard(_ source: Availability<MemeOverview>, now: Date) -> Tile {
     }
 }
 
-private func tileLoad(_ percent: Double) -> Tone { percent >= 90 ? .error : percent >= 80 ? .warn : .ok }
-
 /// The Home Node from GET /readyz (`ready`, nil until checked), /v1/system/services and the
 /// registry's live host. The tone is the worst finding and the status says what it is. An
 /// inactive unit is not a finding: the owner keeps the updater timer off on purpose.
@@ -377,8 +375,8 @@ func nodeCard(ready: Bool?, services: Availability<ServicesResponse>, registry: 
         default: break
         }
     }
-    if let cpu = live?.cpuPercent, tileLoad(cpu) != .ok { issues.append((tileLoad(cpu), "CPU at \(Int(cpu.rounded()))%")) }
-    if let memory, tileLoad(memory) != .ok { issues.append((tileLoad(memory), "Memory at \(Int(memory.rounded()))%")) }
+    if let cpu = live?.cpuPercent, loadTone(cpu) != .ok { issues.append((loadTone(cpu), "CPU at \(Int(cpu.rounded()))%")) }
+    if let memory, loadTone(memory) != .ok { issues.append((loadTone(memory), "Memory at \(Int(memory.rounded()))%")) }
     var unreadable = false
     if case .error = services { unreadable = true }
     if case .error = registry { unreadable = true }

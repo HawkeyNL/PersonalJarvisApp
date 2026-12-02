@@ -667,7 +667,7 @@ fun jobsCard(source: Availability<JobList>, morning: Availability<JobRun?>, now:
     if (list.jobs.isEmpty()) return@tileOf Tile(label, "0", "No jobs yet.", Tone.IDLE, "None")
     val active = list.jobs.filter { it.enabled }
     val paused = list.jobs.count { !it.enabled && !isFinished(it) }
-    val afterFailures = list.jobs.count { it.pausedAfterFailures }
+    val afterFailures = list.jobs.count { !it.enabled && it.pausedAfterFailures }
     val failing = active.count { it.failureCount > 0 }
     val next = active.mapNotNull { job -> parseInstant(job.nextRunAt)?.let { job to it } }.minByOrNull { it.second }?.first
     val context = listOfNotNull(
