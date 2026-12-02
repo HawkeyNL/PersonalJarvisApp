@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   AUTO_REFRESH_MS, CANDIDATE_CAP, MEME_LIMITS, appendCandidates, appendOlder, autoRefresher, candidateKey, candidatesCapped, isCursor,
-  prependCandidates, readCandidatePage, settleRead, updatedText, failureText, goalPct, memeFailure, memeStatus, progressPct, readCandidates, readOverview, readTrades,
+  prependCandidates, readCandidatePage, settleRead, updatedText, failureText, goalPct, memeFailure, memePotSummary, memeStatus, progressPct, readCandidates, readOverview, readTrades,
   COPY_DROP_REASONS, COPY_SKIP_REASONS, COPY_WALLET_SOURCES, COPY_WALLET_STATUSES, EXIT_REASONS, reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
 } from "../src/memecoin.ts";
 import { STALE_AFTER_MS } from "../src/trading.ts";
@@ -343,4 +343,42 @@ test("auto-refresh never overlaps and survives a failing refresh", async () => {
 test("updated label is HH:MM in local time", () => {
   assert.equal(updatedText(new Date(2026, 10, 26, 9, 5)), "Updated 09:05");
   assert.equal(updatedText(new Date(2026, 10, 26, 23, 59)), "Updated 23:59");
+});
+
+test("memecoin pot card: figures with sign and text, quiet line otherwise", () => {
+  const demo = readOverview(overviewFixture("demo"));
+  const running = memePotSummary(demo);
+  assert.equal(running.state, "Running · paper");
+  assert.equal(running.quiet, null);
+  assert.deepEqual(running.figures, {
+    equity: "$270.12", stake: "Stake $250.00", net: "Net +$20.12", netSign: 1,
+    positions: "2 open positions", gate: `Gate: ${demo.report.gate.closed_trades} of ${demo.report.gate.min_closed_trades} closed trades`,
+  });
+
+  const paused = memePotSummary(readOverview(overviewFixture("paused")));
+  assert.equal(paused.state, "Paused");
+  assert.ok(paused.figures);
+
+  const off = memePotSummary(readOverview(overviewFixture("disabled")));
+  assert.deepEqual(off, { state: "Off", quiet: "Paper trading is off.", figures: null });
+  assert.deepEqual(memePotSummary(null), { state: "Unavailable", quiet: "Paper trader status unavailable right now.", figures: null });
+  const starting = memePotSummary({ ...demo, report: null });
+  assert.equal(starting.quiet, "No paper report yet.");
+  assert.equal(starting.figures, null);
+
+  const report = (patch) => ({ ...demo, report: { ...demo.report, ...patch } });
+  const gate = (g) => report({ gate: { ...demo.report.gate, ...g } });
+  const none = memePotSummary(report({ open_positions: [], pnl: { ...demo.report.pnl, net_usd: "-3.5" }, gate: { ...demo.report.gate, closed_trades: 0, min_closed_trades: 30, passed: false } }));
+  assert.equal(none.figures.positions, "No open positions");
+  assert.equal(none.figures.net, "Net −$3.50");
+  assert.equal(none.figures.netSign, -1);
+  assert.equal(none.figures.gate, "Gate: no closed trades yet, needs 30");
+
+  const pos = demo.report.open_positions[0];
+  const stuck = memePotSummary(report({ open_positions: [{ ...pos, stuck: true }, pos, { ...pos, stuck: true }] }));
+  assert.equal(stuck.figures.positions, "3 open positions · 2 stuck");
+  assert.equal(memePotSummary(report({ open_positions: [pos] })).figures.positions, "1 open position");
+
+  assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: true })).figures.gate, "Gate passed · 34 closed trades");
+  assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: false })).figures.gate, "Gate not passed · 34 of 30 closed trades");
 });

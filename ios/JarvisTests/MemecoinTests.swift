@@ -37,6 +37,45 @@ final class MemecoinTests: XCTestCase {
 
     private func merged(_ base: [String: Any], _ overrides: [String: Any]) -> [String: Any] { base.merging(overrides) { $1 } }
 
+    func testPotSummaryShowsFiguresWithSignAndTextOrOneQuietLine() throws {
+        let running = Memecoin.potSummary(try XCTUnwrap(read(overview)))
+        XCTAssertEqual(running.state, "Running · paper")
+        XCTAssertNil(running.quiet)
+        XCTAssertEqual(running.figures, Memecoin.PotSummary.Figures(
+            equity: "$270.12", stake: "Stake $250.00", net: "Net +$20.12", netSign: 1, positions: "1 open position",
+            gate: "Gate: 63 of 100 closed trades"))
+
+        let paused = Memecoin.potSummary(try XCTUnwrap(read(merged(overview, ["paused": true]))))
+        XCTAssertEqual(paused.state, "Paused")
+        XCTAssertNotNil(paused.figures)
+
+        let off = ["mode": "paper", "enabled": false, "running": false, "paused": false, "paused_at": NSNull(), "last_error": NSNull()] as [String: Any]
+        XCTAssertEqual(Memecoin.potSummary(try XCTUnwrap(read(off))), Memecoin.PotSummary(state: "Off", quiet: "Paper trading is off.", figures: nil))
+        XCTAssertEqual(Memecoin.potSummary(nil), Memecoin.PotSummary(state: "Unavailable", quiet: "Paper trader status unavailable right now.", figures: nil))
+        let starting = Memecoin.potSummary(try XCTUnwrap(read(merged(off, ["enabled": true, "running": true]))))
+        XCTAssertEqual(starting.quiet, "No paper report yet.")
+        XCTAssertNil(starting.figures)
+
+        let gate = try XCTUnwrap(overview["gate"] as? [String: Any])
+        let pnl = try XCTUnwrap(overview["pnl"] as? [String: Any])
+        let none = try XCTUnwrap(Memecoin.potSummary(try XCTUnwrap(read(merged(overview, [
+            "open_positions": [Any](), "pnl": merged(pnl, ["net_usd": "-3.5"]),
+            "gate": merged(gate, ["closed_trades": 0, "min_closed_trades": 30]),
+        ])))).figures)
+        XCTAssertEqual(none.positions, "No open positions")
+        XCTAssertEqual(none.net, "Net −$3.50")
+        XCTAssertEqual(none.netSign, -1)
+        XCTAssertEqual(none.gate, "Gate: no closed trades yet, needs 30")
+
+        let stuck = merged(position, ["stuck": true])
+        let stuckPot = Memecoin.potSummary(try XCTUnwrap(read(merged(overview, ["open_positions": [stuck, position, stuck]]))))
+        XCTAssertEqual(stuckPot.figures?.positions, "3 open positions · 2 stuck")
+        let passed = Memecoin.potSummary(try XCTUnwrap(read(merged(overview, ["gate": merged(gate, ["closed_trades": 34, "min_closed_trades": 30, "passed": true])]))))
+        XCTAssertEqual(passed.figures?.gate, "Gate passed · 34 closed trades")
+        let short = Memecoin.potSummary(try XCTUnwrap(read(merged(overview, ["gate": merged(gate, ["closed_trades": 34, "min_closed_trades": 30])]))))
+        XCTAssertEqual(short.figures?.gate, "Gate not passed · 34 of 30 closed trades")
+    }
+
     func testOverviewGuardFailsClosedAndNeverShowsAnythingButPaper() throws {
         XCTAssertNotNil(read(overview))
         let off = try XCTUnwrap(read(["mode": "paper", "enabled": false, "running": false, "paused": false, "resume": "x"]))

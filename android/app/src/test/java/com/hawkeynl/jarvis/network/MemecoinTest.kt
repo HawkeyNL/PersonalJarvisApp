@@ -43,6 +43,37 @@ class MemecoinTest {
         assertEquals(AgentStatusKind.OFF, agentStatus(off, now).kind)
     }
 
+    @Test fun `memecoin pot card - figures with sign and text, quiet line otherwise`() {
+        val demo = read()
+        val running = memePotSummary(demo)
+        assertEquals("Running · paper", running.state)
+        assertNull(running.quiet)
+        assertEquals(MemePotFigures("$270.12", "Stake $250.00", "Net +$20.12", 1, "1 open position", "Gate: 63 of 100 closed trades"), running.figures)
+
+        val paused = memePotSummary(demo.copy(paused = true))
+        assertEquals("Paused", paused.state)
+        assertNotNull(paused.figures)
+
+        assertEquals(MemePotSummary("Off", "Paper trading is off.", null), memePotSummary(demo.copy(enabled = false)))
+        assertEquals(MemePotSummary("Unavailable", "Paper trader status unavailable right now.", null), memePotSummary(null))
+        val starting = memePotSummary(demo.copy(report = null))
+        assertEquals("No paper report yet.", starting.quiet)
+        assertNull(starting.figures)
+
+        val report = demo.report!!
+        fun figures(r: MemeReport) = memePotSummary(demo.copy(report = r)).figures!!
+        val none = figures(report.copy(openPositions = emptyList(), pnl = report.pnl.copy(netUsd = "-3.5"), gate = report.gate.copy(closedTrades = 0, minClosedTrades = 30)))
+        assertEquals("No open positions", none.positions)
+        assertEquals("Net −$3.50", none.net)
+        assertEquals(-1, none.netSign)
+        assertEquals("Gate: no closed trades yet, needs 30", none.gate)
+
+        val p = report.openPositions[0]
+        assertEquals("3 open positions · 2 stuck", figures(report.copy(openPositions = listOf(p.copy(stuck = true), p, p.copy(stuck = true)))).positions)
+        assertEquals("Gate passed · 34 closed trades", figures(report.copy(gate = report.gate.copy(closedTrades = 34, minClosedTrades = 30, passed = true))).gate)
+        assertEquals("Gate not passed · 34 of 30 closed trades", figures(report.copy(gate = report.gate.copy(closedTrades = 34, minClosedTrades = 30))).gate)
+    }
+
     @Test fun `overview guard fails closed`() {
         val broken = listOf(
             "null", "[]", "\"paper\"",
