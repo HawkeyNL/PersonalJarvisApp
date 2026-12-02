@@ -108,7 +108,7 @@ private fun parsePerformance(x: JsonElement?): Performance {
 
 private fun parseStrategy(o: JsonObject): Strategy = Strategy(
     o.str("id", 32).also { require(isStrategyId(it)) },
-    o.optStr("family")?.also { require(it in FAMILY_LABEL) },
+    o.optStr("family", 32)?.also { require(CODE.matches(it)) },
     o.version("active_version"), o.bool("enabled"), o.bool("disabled_by_owner"), o.time("changed_at"), o.str("changed_by", 64),
     parsePerformance(o["performance"]),
 )
@@ -182,7 +182,13 @@ fun readDecisions(x: JsonElement): List<Decision>? = guarded {
 
 // ---- display ------------------------------------------------------------------
 
-val FAMILY_LABEL = mapOf("a" to "A · survivor momentum", "b" to "B · base reclaim", "c" to "C · established trend")
+val FAMILY_LABEL = mapOf(
+    "a" to "A · survivor momentum", "b" to "B · base reclaim", "c" to "C · established trend",
+    "copy" to "Copy wallets", "trend" to "Trend",
+)
+
+/** A known family's label; a newer one reads as its code (plain text). */
+fun familyLabel(family: String): String = FAMILY_LABEL[family] ?: family
 
 /** Strategy state, most restrictive first. */
 fun strategyState(s: Strategy): Pair<String, MemeTone> = when {

@@ -473,6 +473,8 @@ val EXIT_REASONS = mapOf(
     "time_stop" to "Time stop",
     "trailing_stop" to "Trailing stop",
     "agent_exit" to "Exited by Claude",
+    "leader_exit" to "Copied wallet sold",
+    "rug_exit" to "Rug warning",
 )
 
 /** A known code's label; an unknown one is shown as its code, marked as such. */

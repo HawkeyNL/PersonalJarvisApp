@@ -87,6 +87,7 @@ class MemecoinTest {
         assertNull(readTrades(json("""{"trades":[${with(t, "net_pnl_usd", "-4.92")}]}""")))
         assertNull(readTrades(json("""{"trades":[${with(t, "closed_at", "\"\"")}]}""")))
         assertNull(readTrades(json("""{"trades":"none"}""")))
+        assertEquals("rug_exit", readTrades(json("""{"trades":[${with(t, "exit_reason", "\"rug_exit\"")}]}"""))!!.single().exitReason)
     }
 
     @Test fun `status picks the most restrictive state`() {
@@ -179,6 +180,8 @@ class MemecoinTest {
         assertEquals("Liquidity not locked or burned", reasonLabel(REJECT_REASONS, "lp_not_secured"))
         assertEquals("Other (toString)", reasonLabel(REJECT_REASONS, "toString"))
         assertEquals(DASH, reasonLabel(REJECT_REASONS, null))
+        assertEquals("Copied wallet sold", reasonLabel(EXIT_REASONS, "leader_exit"))
+        assertEquals("Rug warning", reasonLabel(EXIT_REASONS, "rug_exit"))
     }
 
     // ---- strategies ----------------------------------------------------------------
@@ -206,7 +209,8 @@ class MemecoinTest {
     @Test fun `strategy list guard fails closed`() {
         assertEquals(id, readStrategies(json("""{"strategies":[$strategy]}"""))!!.single().id)
         for (s in listOf(
-            with(strategy, "id", "\"Bad\""), with(strategy, "family", "\"d\""), with(strategy, "active_version", "0"),
+            with(strategy, "id", "\"Bad\""), with(strategy, "family", "\"Copy\""), with(strategy, "family", "\"<b>x</b>\""), with(strategy, "family", "\"${"x".repeat(33)}\""),
+            with(strategy, "family", "7"), with(strategy, "active_version", "0"),
             with(strategy, "enabled", "\"true\""), with(strategy, "changed_by", "\"${"x".repeat(65)}\""),
             with(strategy, "performance", with(perf, "net_usd", "14.82")), with(strategy, "performance", with(perf, "win_rate_bps", "10001")),
             with(strategy, "performance", null),
@@ -216,6 +220,14 @@ class MemecoinTest {
         val read = readStrategies(json("""{"strategies":[${with(with(strategy, "family", "null"), "performance", with(perf, "profit_factor", null))}]}"""))!!
         assertNull(read[0].family)
         assertNull(read[0].performance.profitFactor)
+    }
+
+    @Test fun `newer strategy families read instead of failing the list`() {
+        val families = listOf("copy", "trend", "future_family")
+        val read = readStrategies(json("""{"strategies":[${families.joinToString(",") { with(strategy, "family", "\"$it\"") }}]}"""))!!
+        assertEquals(listOf("Copy wallets", "Trend", "future_family"), read.map { familyLabel(it.family!!) })
+        assertEquals("A · survivor momentum", familyLabel("a"))
+        assertEquals("copy", readStrategy(json(with(detail, "family", "\"copy\"")), id)!!.strategy.family)
     }
 
     @Test fun `strategy detail guard fails closed and only for the asked id`() {

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
-  STRATEGY_LIMITS, bpsPct, decisionView, enableReview, isStrategyId, memeHint, readDecisions, readStrategies, readStrategy,
+  STRATEGY_LIMITS, bpsPct, decisionView, enableReview, familyLabel, isStrategyId, memeHint, readDecisions, readStrategies, readStrategy,
   sendDisable, strategyState, versionOwner,
 } from "../src/memeStrategies.ts";
 import { agentStatus, readOverview } from "../src/memecoin.ts";
@@ -31,7 +31,10 @@ test("strategy list guard fails closed", () => {
   const good = strategiesFixture("demo").strategies[0];
   const broken = [
     { ...good, id: "Bad" },
-    { ...good, family: "d" },
+    { ...good, family: "Copy" },
+    { ...good, family: "<b>x</b>" },
+    { ...good, family: "x".repeat(33) },
+    { ...good, family: 7 },
     { ...good, active_version: 0 },
     { ...good, enabled: "true" },
     { ...good, changed_by: "x".repeat(65) },
@@ -45,6 +48,15 @@ test("strategy list guard fails closed", () => {
   const read = readStrategies({ strategies: [{ ...good, family: null, performance: { ...good.performance, profit_factor: undefined } }] });
   assert.equal(read[0].family, null);
   assert.equal(read[0].performance.profit_factor, null);
+});
+
+test("newer strategy families read instead of failing the list", () => {
+  const good = strategiesFixture("demo").strategies[0];
+  const read = readStrategies({ strategies: ["copy", "trend", "future_family", "constructor"].map((family) => ({ ...good, family })) });
+  assert.deepEqual(read.map((s) => familyLabel(s.family)), ["Copy wallets", "Trend", "future_family", "constructor"]);
+  assert.equal(familyLabel("a"), "A · survivor momentum");
+  const detail = { ...strategyFixture("demo", ID), family: "copy" };
+  assert.equal(readStrategy(detail, ID).family, "copy");
 });
 
 test("strategy detail guard fails closed and only for the asked id", () => {

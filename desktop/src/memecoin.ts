@@ -505,6 +505,8 @@ export const EXIT_REASONS: Record<string, string> = {
   time_stop: "Time stop",
   trailing_stop: "Trailing stop",
   agent_exit: "Exited by Claude",
+  leader_exit: "Copied wallet sold",
+  rug_exit: "Rug warning",
 };
 
 /** A known code's label; an unknown one is shown as its code, marked as such. */

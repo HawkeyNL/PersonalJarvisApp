@@ -8,7 +8,7 @@ import "../components/trading/trading.css";
 import { asOfText, formatDecimal, signTone } from "../trading";
 import { failureText, progressPct, usd } from "../memecoin";
 import {
-  ENABLE_ELSEWHERE, FAMILY_LABEL, NO_EDGE_TEXT, bpsPct, enableReview, isStrategyId, readStrategy, sendDisable, strategyState,
+  ENABLE_ELSEWHERE, familyLabel, NO_EDGE_TEXT, bpsPct, enableReview, isStrategyId, readStrategy, sendDisable, strategyState,
   type DisableOutcome, type EnableReview,
 } from "../memeStrategies";
 import { memeApi, onMemeHint, useMemeRead } from "../memecoinApi";
@@ -129,7 +129,7 @@ const author = (a: "seed" | "claude") => (a === "seed" ? "Seed" : "Claude");
 </script>
 
 <template>
-  <PageShell class="td-page" :title="id ?? 'Strategy'" :subtitle="s?.family ? `Family ${FAMILY_LABEL[s.family]} · paper simulation` : 'Paper simulation'">
+  <PageShell class="td-page" :title="id ?? 'Strategy'" :subtitle="s?.family ? `Family ${familyLabel(s.family)} · paper simulation` : 'Paper simulation'">
     <template #crumb><p class="td-crumb"><RouterLink to="/trading/memecoin">Memecoin</RouterLink> / <RouterLink to="/trading/memecoin/strategies">Strategies</RouterLink></p></template>
     <template #badges>
       <span v-if="st" class="badge" :class="st.tone"><span class="dot" aria-hidden="true"></span>{{ st.label }}</span>

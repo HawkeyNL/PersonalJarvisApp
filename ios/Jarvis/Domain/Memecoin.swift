@@ -154,13 +154,18 @@ struct MemeTrade: Decodable {
 struct MemeTrades: Decodable { let trades: [MemeTrade] }
 
 struct MemeStrategy: Decodable, Identifiable {
-    enum Family: String, Decodable {
-        case a, b, c
+    /// Core's family code; a family this app predates reads as its code.
+    struct Family: Decodable {
+        let rawValue: String
+        init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
         var label: String {
-            switch self {
-            case .a: "A · survivor momentum"
-            case .b: "B · base reclaim"
-            case .c: "C · established trend"
+            switch rawValue {
+            case "a": "A · survivor momentum"
+            case "b": "B · base reclaim"
+            case "c": "C · established trend"
+            case "copy": "Copy wallets"
+            case "trend": "Trend"
+            default: rawValue
             }
         }
     }
@@ -501,7 +506,8 @@ enum Memecoin {
 
     static func valid(_ s: MemeStrategy) -> Bool {
         let p = s.performance
-        return isStrategyId(s.id) && validVersion(s.active_version) && time(s.changed_at) && text(s.changed_by, 64)
+        return isStrategyId(s.id) && (s.family.map { isCode($0.rawValue) } ?? true) && validVersion(s.active_version)
+            && time(s.changed_at) && text(s.changed_by, 64)
             && p.trades >= 0 && (0...10_000).contains(p.win_rate_bps)
             && [p.net_usd, p.costs_usd, p.expectancy_usd, p.max_drawdown_usd].allSatisfy(dec) && optDec(p.profit_factor)
     }
@@ -777,7 +783,7 @@ enum Memecoin {
 
     static let exitReasons: [String: String] = [
         "liquidity_drop": "Liquidity dropped", "stop_loss": "Stop loss", "take_profit": "Take profit", "time_stop": "Time stop",
-        "trailing_stop": "Trailing stop", "agent_exit": "Exited by Claude",
+        "trailing_stop": "Trailing stop", "agent_exit": "Exited by Claude", "leader_exit": "Copied wallet sold", "rug_exit": "Rug warning",
     ]
 
     /// A known code's label; an unknown one is shown as its code, marked as such.

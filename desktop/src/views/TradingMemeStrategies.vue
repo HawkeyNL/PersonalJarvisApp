@@ -6,7 +6,7 @@ import "../components/trading/trading.css";
 import { asOfText, formatDecimal, signTone } from "../trading";
 import { agentStatus, failureText, readOverview, shortMint, usd } from "../memecoin";
 import {
-  FAMILY_LABEL, NO_EDGE_TEXT, bpsPct, decisionView, readDecisions, readStrategies, strategyState, versionOwner,
+  familyLabel, NO_EDGE_TEXT, bpsPct, decisionView, readDecisions, readStrategies, strategyState, versionOwner,
 } from "../memeStrategies";
 import { coalesce } from "../coalesce";
 import { memeApi, onMemeHint, useMemeRead } from "../memecoinApi";
@@ -87,7 +87,7 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
                 <RouterLink class="mono ms-id" :to="`/trading/memecoin/strategies/${s.id}`">{{ s.id }}</RouterLink>
                 <span class="t-xs t-2 ms-sub">version {{ s.active_version }}</span>
               </td>
-              <td class="t-sm">{{ s.family ? FAMILY_LABEL[s.family] : "Unknown" }}</td>
+              <td class="t-sm">{{ s.family ? familyLabel(s.family) : "Unknown" }}</td>
               <td><span class="badge" :class="strategyState(s).tone"><span class="dot" aria-hidden="true"></span>{{ strategyState(s).label }}</span></td>
               <td class="r">{{ formatDecimal(String(s.performance.trades)) }}</td>
               <td class="r" :class="`td-${signTone(s.performance.net_usd)}`">{{ usd(s.performance.net_usd, { sign: true }) }}</td>
