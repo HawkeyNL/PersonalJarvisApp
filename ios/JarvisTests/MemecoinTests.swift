@@ -203,6 +203,24 @@ final class MemecoinTests: XCTestCase {
         XCTAssertNil(Memecoin.plain("\u{200B}"))
     }
 
+    func testCore0026CodesHaveLabelsAndUnknownCodesFallBack() {
+        let cases: [([String: String], [String: String])] = [
+            (Memecoin.rejectReasons, ["creator_holds_too_much": "Creator holds too much", "bundled_launch": "Bundled launch", "creator_selling": "Creator selling"]),
+            (Memecoin.exitReasons, ["leader_exit": "Copied wallet sold", "rug_exit": "Rug warning"]),
+            (Memecoin.copySkipReasons, ["price_ran": "Price moved up before our fill", "stale": "Signal too old", "leader_already_out": "Leader already sold", "small_leader": "Leader's trade too small", "queue_full": "Signal queue full", "filter": "Failed the token filters", "caps": "Risk limit reached", "paused": "Trading paused", "disabled": "Copying disabled"]),
+            (Memecoin.copyDropReasons, ["drawdown": "Drawdown too deep", "losing_streak": "Losing streak", "rug_exposure": "Copies hit rug exits", "front_runs_copiers": "Front-runs copiers", "too_fast": "Holds too briefly to copy", "inactive": "Inactive", "clustered": "Trades in step with a better wallet", "claude_review": "Dropped after Claude review"]),
+            (Memecoin.copyWalletStatuses, ["candidate": "Candidate", "probation": "On probation", "followed": "Followed", "dropped": "Dropped"]),
+            (Memecoin.copyWalletSources, ["owner": "Added by you", "discovered": "Discovered"]),
+        ]
+        for (labels, want) in cases {
+            for (code, label) in want { XCTAssertEqual(Memecoin.reasonLabel(labels, code), label, code) }
+            XCTAssertEqual(Memecoin.reasonLabel(labels, "future_code"), "Other (future_code)")
+            XCTAssertEqual(Memecoin.reasonLabel(labels, nil), "—")
+        }
+        // The copy maps hold exactly these codes: no extras, no misspellings.
+        for (labels, want) in cases.dropFirst(2) { XCTAssertEqual(labels, want) }
+    }
+
     private var strategy: [String: Any] {
         ["id": id, "family": "a", "active_version": 1_000_004, "enabled": true, "disabled_by_owner": false,
          "changed_at": "2026-11-01T09:00:00Z", "changed_by": "claude",
