@@ -390,4 +390,51 @@ class JobsTest {
         assertTrue(isJobId(j1))
         for (bad in listOf("", "../x", "$j1/run", "$j1?x=1", "j1")) assertEquals(bad, false, isJobId(bad))
     }
+
+    /** Newest first, as Core lists runs: run i started i minutes before 07:30. */
+    private fun marks(vararg statuses: String) = statuses.mapIndexed { i, s -> RunMark(s, "2026-12-01T07:%02d:00Z".format(30 - i)) }
+
+    @Test fun `run stats count all ok, mixed, running only, unknown and empty`() {
+        val ok = runStats(marks("ok", "ok", "ok"))
+        assertEquals(listOf(3, 3), listOf(ok.ok, ok.finished))
+        assertNull(ok.lastFailedAt)
+        assertEquals("3 of 3 ok", runStatsText(ok))
+
+        val mixed = runStats(marks("running", "ok", "failed", "missed", "ok", "partial", "interrupted", "failed"))
+        assertEquals(listOf(2, 7, 1, 2), listOf(mixed.ok, mixed.finished, mixed.count(RunStatus.RUNNING), mixed.count(RunStatus.FAILED)))
+        assertEquals("the newest failed run", "2026-12-01T07:28:00Z", mixed.lastFailedAt)
+        assertEquals("2 of 7 ok, 1 partial, 2 failed, 1 missed, 1 interrupted, 1 running", runStatsText(mixed))
+
+        // Running counts towards neither ok nor failed.
+        val running = runStats(marks("running"))
+        assertEquals(listOf(0, 0), listOf(running.ok, running.finished))
+        assertNull(running.lastFailedAt)
+        assertEquals("No finished runs, 1 running", runStatsText(running))
+
+        val unknown = runStats(marks("ok", "skipped", "ok"))
+        assertEquals(listOf(2, 2, 1), listOf(unknown.ok, unknown.finished, unknown.other))
+        assertEquals("2 of 2 ok, 1 unknown", runStatsText(unknown))
+
+        val empty = runStats(emptyList())
+        assertEquals(listOf(0, 0, 0, 0), listOf(empty.shown.size, empty.ok, empty.finished, empty.other))
+        assertNull(empty.lastFailedAt)
+        assertEquals("No runs yet", runStatsText(empty))
+    }
+
+    @Test fun `run stats keep the newest 20 runs only`() {
+        val runs = marks(*Array(20) { "ok" }, "failed", "failed")
+        val stats = runStats(runs)
+        assertEquals(STRIP_RUNS, stats.shown.size)
+        assertEquals("newest first, as Core lists them", runs.first(), stats.shown.first())
+        assertEquals(listOf(20, 20), listOf(stats.ok, stats.finished))
+        assertNull("the two older failures are left out", stats.lastFailedAt)
+        assertEquals("20 of 20 ok", runStatsText(stats))
+    }
+
+    @Test fun `the morning check's last result names its status and priorities`() {
+        val parsed = readRuns(json("""{"runs":[$run]}"""))!!.single()
+        assertEquals("OK · 2 priorities", lastResultText(parsed))
+        assertEquals("OK", lastResultText(parsed.copy(priorities = emptyList())))
+        assertEquals("Partial · 1 priority", lastResultText(parsed.copy(status = RunStatus.PARTIAL, priorities = parsed.priorities.take(1))))
+    }
 }

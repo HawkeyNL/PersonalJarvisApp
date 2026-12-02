@@ -52,6 +52,39 @@ private func jobSymbol(_ kind: JobKind) -> String {
     }
 }
 
+/// A job's newest runs as a strip, oldest to newest, each cell a glyph with its status in
+/// words, and one summary line (desktop Job.vue). Cells grow with the text size.
+private struct RunHealth: View {
+    let stats: RunStats
+    @ScaledMetric(relativeTo: .caption) private var cell: CGFloat = 24
+
+    var body: some View {
+        let summary = Jobs.runStatsText(stats)
+        VStack(alignment: .leading, spacing: JV.Space.sm) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: cell, maximum: cell), spacing: JV.Space.xxs)], alignment: .leading, spacing: JV.Space.xxs) {
+                ForEach(Array(stats.shown.reversed().enumerated()), id: \.offset) { _, mark in
+                    let style = mark.known?.badge ?? .neutral
+                    Text(verbatim: mark.known?.glyph ?? "?")
+                        .font(JV.font(12, .semibold, relativeTo: .caption))
+                        .foregroundStyle(style.foreground)
+                        .frame(width: cell, height: cell)
+                        .background(style.background, in: RoundedRectangle(cornerRadius: JV.Radius.sm, style: .continuous))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(verbatim: "\(mark.known?.label ?? "Unknown"), \(Jobs.zonedText(mark.startedAt))"))
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(verbatim: "Newest \(stats.shown.count) runs: \(summary)"))
+            Text(verbatim: "\(summary).").font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: stats.lastFailedAt.map { "Last failed \(Jobs.zonedText($0))." } ?? "No failed runs.")
+                .font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jvCard(padding: JV.Space.md)
+    }
+}
+
 // MARK: - Jobs
 
 /// The owner's scheduled jobs: one row each with its schedule, next run and newest
@@ -138,7 +171,12 @@ struct JobsPage: View {
         default: newest = "Last run could not be loaded"
         }
         let kind = job.title == job.kind.label ? nil : job.kind.label
-        let parts = [kind, Jobs.scheduleText(job), Jobs.runsDoneText(job), Jobs.stateText(job), newest, Jobs.originText(job)]
+        // The morning check's last result: its newest run is already read above, no extra call.
+        var result: String?
+        if job.kind == .healthReview, case .ok(let run?)? = last[job.id] {
+            result = (["Last result: \(Jobs.lastResultText(run))"] + [run.summary].compactMap { $0 }).joined(separator: ". ")
+        }
+        let parts = [kind, Jobs.scheduleText(job), Jobs.runsDoneText(job), Jobs.stateText(job), newest, result, Jobs.originText(job)]
         return ActivityRow(id: job.id.uuidString, symbol: jobSymbol(job.kind), title: job.title,
                            detail: parts.compactMap { $0 }.joined(separator: " · "),
                            tone: job.enabled ? .ok : job.pausedAfterFailures ? .error : .idle,
@@ -356,6 +394,7 @@ struct JobPage: View {
     private func runList(_ kind: JobKind) -> some View {
         ListSection(title: "Runs") {
             Loaded(source: runs, title: "Runs", symbol: "clock", rows: 2, retry: load) { list in
+                if !list.isEmpty { RunHealth(stats: Jobs.runStats(list.map { RunMark(status: $0.status.rawValue, startedAt: $0.started_at) })) }
                 ActivityList(rows: list.map { run in
                     let detail = run.error_code.map { Jobs.errorText($0, kind: kind) } ?? (run.ranked.isEmpty ? "" : "\(run.ranked.count) priorities")
                     return ActivityRow(id: run.id.uuidString, symbol: "clock", title: Jobs.zonedText(run.started_at),
