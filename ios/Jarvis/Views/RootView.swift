@@ -171,7 +171,11 @@ struct MainTabs: View {
 
     @ViewBuilder private func root(_ item: AppTab) -> some View {
         switch item {
-        case .jarvis: HomeView(model: model, unlocks: unlocks) { tab = .activity }
+        case .jarvis:
+            HomeView(model: model, unlocks: unlocks, openActivity: { tab = .activity }) { target, pushed in
+                tab = target
+                paths[target] = pushed
+            }
         case .trading: TradingPage(model: model)
         case .activity:
             ActivityView(model: model, unlocks: unlocks) { item in

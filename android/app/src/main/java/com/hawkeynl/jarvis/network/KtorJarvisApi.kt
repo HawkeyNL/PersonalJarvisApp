@@ -502,10 +502,10 @@ class KtorJarvisApi(
         return jobCall({ }) { client.preparePost(endpoint.url("/v1/jobs/$id/run")) { bearerAuth(token); setBody(TextContent("{}", ContentType.Application.Json)) } }
     }
 
-    override suspend fun jobRuns(endpoint: HomeNodeEndpoint, token: String, id: String): ApiResult<List<JobRun>> {
+    override suspend fun jobRuns(endpoint: HomeNodeEndpoint, token: String, id: String, limit: Int): ApiResult<List<JobRun>> {
         if (!isJobId(id)) return ApiResult.InvalidResponse(INVALID_JOB_ID)
         return jobCall({ requireNotNull(readRuns(it)) }) {
-            client.prepareGet(endpoint.url("/v1/jobs/$id/runs")) { bearerAuth(token); parameter("limit", 20) }
+            client.prepareGet(endpoint.url("/v1/jobs/$id/runs")) { bearerAuth(token); parameter("limit", limit.coerceIn(1, 50)) }
         }
     }
 
