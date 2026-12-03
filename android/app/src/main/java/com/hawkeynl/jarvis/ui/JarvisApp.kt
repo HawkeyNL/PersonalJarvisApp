@@ -115,6 +115,7 @@ private fun AuthenticatedShell(
     pickPhotos: () -> Unit,
 ) {
     val data by core.state.collectAsStateWithLifecycle()
+    val homeRefreshing by core.homeRefreshing.collectAsStateWithLifecycle()
     val screen = state.screen
     BackHandler(enabled = screen != Screen.HUB) { actions.navigate(backOf(screen)) }
     val navigate = actions::navigate
@@ -124,7 +125,10 @@ private fun AuthenticatedShell(
         unlockApprovals?.let { UnlockRequests(it) }
         Box(Modifier.weight(1f)) {
             when (screen) {
-                Screen.HUB -> HomeScreen(state, data, navigate, actions::openDeepLink) { core.refreshHome(); core.refreshPairingIfStale() }
+                Screen.HUB -> HomeScreen(state, data, homeRefreshing, navigate, actions::openDeepLink, core::refreshHome) {
+                    core.refreshHome()
+                    core.refreshPairingIfStale()
+                }
                 Screen.TRADING -> TradingScreen(actions, navigate)
                 Screen.STOCKS -> StocksScreen(actions, navigate)
                 Screen.CRYPTO -> CryptoScreen(actions, navigate)

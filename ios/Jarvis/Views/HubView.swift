@@ -100,9 +100,9 @@ struct HomeView: View {
     @State private var services: Availability<ServicesResponse> = .loading
     @State private var registry: Availability<HomeNodeRegistry> = .loading
     @State private var showMemecoin = false
-    /// When the tiles were read: their ages (stale, next run) count from here, not from the
-    /// 30 s vitals refresh, so data that is not read again never turns stale on screen.
-    @State private var tilesAt = Date()
+    /// GET /readyz for the Home Node tile: false when Core answered not ready, nil until checked
+    /// or without an answer (offline).
+    @State private var nodeReady: Bool?
 
     private var online: Bool? {
         switch model.connectionState {
@@ -158,12 +158,12 @@ struct HomeView: View {
     /// jobs and AI spend two per row (one at accessibility sizes). A memecoin trader that is
     /// off is one quiet line at the end.
     @ViewBuilder private var overview: some View {
-        let memeTile = memeCard(meme, now: tilesAt)
+        let memeTile = memeCard(meme, now: now)
         let cells: [Cell] = (memeTile.quiet ? [] : [.meme]) + [.node, .jobs, .spend]
         let columns = typeSize.isAccessibilitySize ? 1 : 2
         VStack(alignment: .leading, spacing: JV.Space.xs) {
             Eyebrow(text: "Overview")
-            TileCard(tile: netWorthCard(total, now: tilesAt), action: { openTab(.trading, []) }) {
+            TileCard(tile: netWorthCard(total, now: now), action: { openTab(.trading, []) }) {
                 if let spark = netWorthSpark(history) {
                     Chart(Array(spark.values.enumerated()), id: \.offset) { point in
                         LineMark(x: .value("Day", point.offset), y: .value("Value", point.element)).foregroundStyle(JV.chartAccent)
@@ -207,9 +207,9 @@ struct HomeView: View {
         case .meme:
             TileCard(tile: memeTile, action: { showMemecoin = true }) { EmptyView() }
         case .node:
-            TileCard(tile: nodeCard(ready: ready, services: services, registry: registry), action: { openTab(.settings, [.health]) }) { EmptyView() }
+            TileCard(tile: nodeCard(ready: nodeReady, services: services, registry: registry), action: { openTab(.settings, [.health]) }) { EmptyView() }
         case .jobs:
-            TileCard(tile: jobsCard(jobs, morning: morning, now: tilesAt), action: {
+            TileCard(tile: jobsCard(jobs, morning: morning, now: now), action: {
                 let destination = tabDestination(.jobs)
                 openTab(destination.tab, destination.path)
             }) { EmptyView() }
@@ -317,7 +317,7 @@ struct HomeView: View {
     /// Approvals and the Home Node vitals; with `tiles` also the other tiles' reads, all in parallel.
     private func load(tiles: Bool) async {
         async let pending = model.coreRead("/v1/agent/pending", as: PendingActionList.self)
-        async let probe = model.probe("/readyz")
+        async let probe = model.readiness()
         async let services = model.coreRead("/v1/system/services", as: ServicesResponse.self)
         async let registry = model.coreRead("/v1/system/registry", as: HomeNodeRegistry.self)
         async let tilesRead: Void = loadTiles(tiles)
@@ -327,7 +327,8 @@ struct HomeView: View {
         // A cancelled load (page pushed, tab left, app inactive) keeps the last values.
         if !Task.isCancelled {
             self.pending = result.map(\.pending)
-            ready = readiness != nil
+            ready = readiness == true
+            nodeReady = readiness
             self.services = vitals.0
             self.registry = vitals.1
             now = Date()
@@ -351,17 +352,12 @@ struct HomeView: View {
         self.usage = results.3
         self.jobs = results.4.0
         morning = results.4.1
-        tilesAt = Date()
     }
 
-    /// The job list, then only the morning check's newest run (one extra read, when there is one).
     private func loadJobs() async -> (Availability<JobList>, Availability<JobRun?>) {
-        let list = await model.coreRead("/v1/jobs", as: JobList.self).checked(Jobs.valid)
-        guard let check = list.value?.jobs.first(where: { $0.kind == .healthReview }) else {
-            return (list, list.map { _ -> JobRun? in nil })
+        await jobsWithMorning(list: { await model.coreRead("/v1/jobs", as: JobList.self).checked(Jobs.valid) }) { id in
+            await model.coreRead(Jobs.runsPath(id, limit: 1), as: JobRunList.self).checked(Jobs.valid)
         }
-        let runs = await model.coreRead(Jobs.runsPath(check.id, limit: 1), as: JobRunList.self).checked(Jobs.valid)
-        return (list, runs.map { $0.runs.first })
     }
 }
 

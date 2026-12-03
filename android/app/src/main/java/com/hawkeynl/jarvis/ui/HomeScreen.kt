@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,25 +49,28 @@ import kotlinx.coroutines.delay
 private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
 
 /** The Jarvis tab (I-Home): today, what waits for you, the overview tiles, the trading link
- *  and the Jarvis pages, with the "Ask Jarvis" bar into chat at the bottom. Pull down to read
- *  everything again. */
+ *  and the Jarvis pages, with the "Ask Jarvis" bar into chat at the bottom. [onRefresh] runs
+ *  when the tab opens; pulling down runs [onPull], and [refreshing] says its reads still run. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(state: JarvisUiState, data: CoreData, onNavigate: (Screen) -> Unit, onOpen: (DeepLink) -> Unit, onRefresh: () -> Unit) {
+fun HomeScreen(
+    state: JarvisUiState, data: CoreData, refreshing: Boolean, onNavigate: (Screen) -> Unit, onOpen: (DeepLink) -> Unit,
+    onPull: () -> Unit, onRefresh: () -> Unit,
+) {
     LaunchedEffect(Unit) { onRefresh() }
     val now = remember(state.conversations, data.loadedAt) { LocalDateTime.now() }
-    val millis = remember(now) { System.currentTimeMillis() }
-    var refreshing by remember { mutableStateOf(false) }
-    // A finished read moves loadedAt; a read that never starts (no Home Node) ends the spinner here.
-    LaunchedEffect(data.loadedAt) { refreshing = false }
-    LaunchedEffect(refreshing) {
-        if (refreshing) {
-            delay(15_000)
-            refreshing = false
+    // Ages (stale data, next runs) keep moving while the tab is shown; this reads nothing.
+    val millis by produceState(System.currentTimeMillis(), data.loadedAt) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(60_000)
         }
     }
+    // The indicator shows for a pull only, not for the reads when the tab opens.
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshing) { if (!refreshing) pulled = false }
     Column(Modifier.fillMaxSize()) {
-        PullToRefreshBox(refreshing, { refreshing = true; onRefresh() }, Modifier.weight(1f).fillMaxWidth()) {
+        PullToRefreshBox(pulled && refreshing, { pulled = true; onPull() }, Modifier.weight(1f).fillMaxWidth()) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(JvSpace.lg),
                 verticalArrangement = Arrangement.spacedBy(JvSpace.xl),

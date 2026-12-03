@@ -27,14 +27,17 @@ import com.hawkeynl.jarvis.network.readOverview
 import com.hawkeynl.jarvis.network.readRuns
 import com.hawkeynl.jarvis.network.Registry
 import com.hawkeynl.jarvis.network.ServicesResponse
+import com.hawkeynl.jarvis.network.RunStatus
 import com.hawkeynl.jarvis.network.ServiceStatus
 import com.hawkeynl.jarvis.network.SoftwareItem
 import com.hawkeynl.jarvis.network.SystemUsage
 import com.hawkeynl.jarvis.network.TotalPart
 import com.hawkeynl.jarvis.network.UnreachableReason
+import com.hawkeynl.jarvis.network.valueOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -389,7 +392,8 @@ class HubModelTest {
         assertEquals(Tone.WARN to "Stale", oldIbkr.tone to oldIbkr.status)
         assertEquals("IBKR value from 11m ago.", oldIbkr.context)
         assertEquals("Stale", netWorthCard(total(listOf(ibkr, crypto.copy(asOf = at(61)))), now).status)
-        assertEquals("Stale", netWorthCard(total(listOf(ibkr.copy(asOf = "not a time"))), now).status)
+        val noTime = netWorthCard(total(listOf(ibkr.copy(asOf = "not a time"))), now)
+        assertEquals("Stale" to "IBKR value has no time.", noTime.status to noTime.context)
     }
 
     @Test
@@ -472,6 +476,15 @@ class HubModelTest {
         val partial = nodeCard(true, Availability.Failed(LoadFailure.FAILED), registry(cpu = null))
         assertEquals(Tone.WARN to "Some readings unavailable", partial.tone to partial.status)
         assertEquals("Uptime · Memory 48%", partial.context)
+        // No answer at all is the connection, not Core: an offline phone never reads "Core not ready".
+        val offline = Availability.Failed(LoadFailure.NETWORK)
+        for (ready in listOf(null, false)) {
+            val unreachable = nodeCard(ready, offline, offline)
+            assertEquals(Tone.WARN to "Home Node unreachable", unreachable.tone to unreachable.status)
+            assertEquals("Check the connection to your Home Node.", unreachable.context)
+        }
+        assertEquals("Some readings unavailable", nodeCard(true, offline, offline).status)
+        assertEquals("Core not ready", nodeCard(false, offline, registry()).status)
         val none = nodeCard(true, Availability.Unsupported, Availability.Ok(Registry()))
         assertEquals("—" to "No live readings", none.value to none.context)
         assertEquals("All OK", none.status)
@@ -484,7 +497,7 @@ class HubModelTest {
             "failure_count":$failures,"paused_reason":${reason?.let { "\"$it\"" } ?: "null"}}"""
     private fun jobs(vararg list: String, status: String = "ok") =
         Availability.Ok(requireNotNull(readJobList(json("""{"status":"$status","time_zone":"Europe/Amsterdam","jobs":[${list.joinToString(",")}]}"""))))
-    private fun run(status: String, priorities: Int = 0, summary: String? = null): Availability<JobRun?> {
+    private fun morningRun(status: String, priorities: Int = 0, summary: String? = null): Availability<JobRun?> {
         val p = (1..priorities).joinToString(",") { """{"ref":"a$it","rank":$it,"reason":"r"}""" }
         val body = """{"runs":[{"id":"0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c79","job_id":"$morningId","kind":"health_review","slot_at":"${at(120)}",
             "trigger":"schedule","status":"$status","error_code":null,"summary":${summary?.let { "\"$it\"" } ?: "null"},"summary_source":"deterministic",
@@ -499,13 +512,13 @@ class HubModelTest {
             job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "reminder", next = Instant.ofEpochMilli(now + 30 * 3_600_000).toString(), title = "Bins"),
             job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c73", "prompt", enabled = false, title = "News"),
         )
-        val ok = jobsCard(list, run("ok", priorities = 3, summary = "Nothing   urgent."), now)
+        val ok = jobsCard(list, morningRun("ok", priorities = 3, summary = "Nothing   urgent."), now)
         assertEquals("2", ok.value)
         assertEquals("Next: Morning check in 9h · 1 paused", ok.context)
         assertEquals(Tone.OK to "On schedule", ok.tone to ok.status)
         assertEquals("Morning check, 2h ago: OK · 3 priorities. Nothing urgent.", ok.note)
-        assertEquals("Morning check, 2h ago: Failed", jobsCard(list, run("failed"), now).note)
-        assertEquals(Tone.WARN to "Morning check failed", jobsCard(list, run("failed"), now).let { it.tone to it.status })
+        assertEquals("Morning check, 2h ago: Failed", jobsCard(list, morningRun("failed"), now).note)
+        assertEquals(Tone.WARN to "Morning check failed", jobsCard(list, morningRun("failed"), now).let { it.tone to it.status })
         assertNull(jobsCard(list, Availability.Ok(null), now).note)
         assertEquals("Morning check: latest run unavailable.", jobsCard(list, Availability.Failed(LoadFailure.FAILED), now).note)
 
@@ -516,8 +529,32 @@ class HubModelTest {
         assertEquals("0" to "No jobs yet.", jobsCard(jobs(), Availability.Ok(null), now).let { it.value to it.context })
         assertEquals("Not running", jobsCard(jobs(status = "not_configured"), Availability.Ok(null), now).status)
         // A long summary is cut at a word.
-        val long = jobsCard(list, run("ok", summary = "word ".repeat(60)), now).note!!
+        val long = jobsCard(list, morningRun("ok", summary = "word ".repeat(60)), now).note!!
         assertTrue(long, long.endsWith("word…") && long.length < 200)
+    }
+
+    @Test
+    fun `the morning check run is read only when there is a morning check`() = runTest {
+        val asked = mutableListOf<String>()
+        val newest: suspend (String) -> Availability<List<JobRun>> = { id ->
+            asked += id
+            Availability.Ok(listOfNotNull((morningRun("ok") as Availability.Ok).value))
+        }
+        val withCheck = jobs(job(morningId, "health_review"), job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "reminder"))
+        val (list, morning) = jobsWithMorning({ withCheck }, newest)
+        assertEquals(withCheck, list)
+        assertEquals(RunStatus.OK, morning.valueOrNull?.status)
+        assertEquals(listOf(morningId), asked)
+
+        asked.clear()
+        assertEquals(Availability.Ok(null), jobsWithMorning({ jobs(job(morningId, "reminder")) }, newest).second)
+        val failed = Availability.Failed(LoadFailure.NETWORK)
+        assertEquals(failed to failed, jobsWithMorning({ failed }, newest))
+        assertEquals(Availability.Unsupported, jobsWithMorning({ Availability.Unsupported }, newest).second)
+        assertTrue(asked.isEmpty())
+        // A failed run read stays its own failure; no run yet is Ok(null).
+        assertEquals(failed, jobsWithMorning({ withCheck }, { failed }).second)
+        assertEquals(Availability.Ok(null), jobsWithMorning({ withCheck }, { Availability.Ok(emptyList()) }).second)
     }
 
     @Test

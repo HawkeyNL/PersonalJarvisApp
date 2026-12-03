@@ -613,6 +613,10 @@ final class HubModelTests: XCTestCase {
         XCTAssertEqual(status(oldIbkr), "warn Stale")
         XCTAssertEqual(oldIbkr.context, "IBKR value from 11m ago.")
         XCTAssertEqual(netWorthCard(try total([ibkr, ("crypto", "234.5", 3660)]), now: now).status, "Stale")
+        let noTime = netWorthCard(.ok(try decode(PortfolioTotal.self, """
+        {"source":"Jarvis","as_of":"\(iso(60))","base_currency":"EUR","total":"1000","parts":[{"source":"IBKR","value":"1000","as_of":"soon"}],"partial":false}
+        """)), now: now)
+        XCTAssertEqual([noTime.status, noTime.context], ["Stale", "IBKR value has no time."])
     }
 
     func testTheNetWorthLineNeedsTwoReadablePointsAndSaysTheChange() throws {
@@ -707,6 +711,20 @@ final class HubModelTests: XCTestCase {
         let partial = nodeCard(ready: true, services: .error(.failed), registry: try registry(cpu: nil))
         XCTAssertEqual(status(partial), "warn Some readings unavailable")
         XCTAssertEqual(partial.context, "Uptime · Memory 48%")
+        // No answer at all is the connection, not Core: an offline phone never reads "Core not ready".
+        for ready in [nil, false] as [Bool?] {
+            let unreachable = nodeCard(ready: ready, services: .error(.network), registry: .error(.network))
+            XCTAssertEqual(status(unreachable), "warn Home Node unreachable")
+            XCTAssertEqual(unreachable.context, "Check the connection to your Home Node.")
+        }
+        XCTAssertEqual(nodeCard(ready: true, services: .error(.network), registry: .error(.network)).status, "Some readings unavailable")
+        XCTAssertEqual(nodeCard(ready: false, services: .error(.network), registry: try registry()).status, "Core not ready")
+        // Only an HTTP answer says Core is not ready.
+        XCTAssertEqual(readyState(after: JarvisAPIError.rejected(status: 503, message: nil)), false)
+        XCTAssertEqual(readyState(after: JarvisAPIError.unauthorized), false)
+        XCTAssertNil(readyState(after: JarvisAPIError.unreachable))
+        XCTAssertNil(readyState(after: JarvisAPIError.timedOut))
+        XCTAssertNil(readyState(after: JarvisAPIError.invalidResponse))
         let none = nodeCard(ready: true, services: .unsupported, registry: try registry(live: false))
         XCTAssertEqual([none.value, none.context, none.status], ["—", "No live readings", "All OK"])
     }
@@ -765,6 +783,42 @@ final class HubModelTests: XCTestCase {
         // A long summary is cut at a word.
         let long = try XCTUnwrap(jobsCard(list, morning: try morningRun("ok", summary: String(repeating: "word ", count: 60)), now: now).note)
         XCTAssertTrue(long.hasSuffix("word…") && long.count < 200, long)
+    }
+
+    func testTheMorningCheckRunIsReadOnlyWhenThereIsAMorningCheck() async throws {
+        var asked: [UUID] = []
+        let runs = try decode(JobRunList.self, """
+        {"runs":[{"id":"0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c79","job_id":"\(morningId)","kind":"health_review","slot_at":"\(iso(7200))",
+         "trigger":"schedule","status":"ok","error_code":null,"summary":null,"priorities":[],"started_at":"\(iso(7200))","finished_at":null}]}
+        """)
+        let newest: (UUID) async -> Availability<JobRunList> = { id in
+            asked.append(id)
+            return .ok(runs)
+        }
+        let withCheck = try jobs([job(morningId, "health_review"), job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "reminder")])
+        let found = await jobsWithMorning(list: { withCheck }, newestRuns: newest)
+        XCTAssertEqual(found.0.value?.jobs.count, 2)
+        XCTAssertEqual(found.1.value??.status, .ok)
+        XCTAssertEqual(asked, [try XCTUnwrap(UUID(uuidString: morningId))])
+
+        asked = []
+        let without = try jobs([job(morningId, "reminder")])
+        guard case .ok(nil) = await jobsWithMorning(list: { without }, newestRuns: newest).1 else { return XCTFail("expected ok(nil)") }
+        guard case .error(.network) = await jobsWithMorning(list: { .error(.network) }, newestRuns: newest).1 else {
+            return XCTFail("a failed list fails the run")
+        }
+        XCTAssertTrue(asked.isEmpty)
+        guard case .error(.failed) = await jobsWithMorning(list: { withCheck }, newestRuns: { _ in .error(.failed) }).1 else {
+            return XCTFail("a failed run read stays a failure")
+        }
+    }
+
+    func testRunsPathClampsTheLimitToCoresRange() throws {
+        let id = try XCTUnwrap(UUID(uuidString: morningId))
+        XCTAssertEqual(Jobs.runsPath(id), "/v1/jobs/\(morningId)/runs?limit=20")
+        XCTAssertEqual(Jobs.runsPath(id, limit: 1), "/v1/jobs/\(morningId)/runs?limit=1")
+        XCTAssertEqual(Jobs.runsPath(id, limit: 0), "/v1/jobs/\(morningId)/runs?limit=1")
+        XCTAssertEqual(Jobs.runsPath(id, limit: 500), "/v1/jobs/\(morningId)/runs?limit=50")
     }
 
     func testTheSpendTileComparesWithTheMonthlyBudget() throws {

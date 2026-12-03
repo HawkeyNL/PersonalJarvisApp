@@ -231,6 +231,17 @@ final class JarvisAppModel: ObservableObject {
         iosUpdate = nil
     }
 
+    /// GET /readyz told apart: true when ready, false when Core answered not ready, nil without
+    /// an answer (see `readyState(after:)`).
+    func readiness() async -> Bool? {
+        do {
+            _ = try await api.get("/readyz", response: HealthProbe.self)
+            return true
+        } catch {
+            return readyState(after: error)
+        }
+    }
+
     /// Public liveness/readiness probe; `nil` when the Home Node did not answer OK.
     func probe(_ path: String) async -> HealthProbe? {
         try? await api.get(path, response: HealthProbe.self)

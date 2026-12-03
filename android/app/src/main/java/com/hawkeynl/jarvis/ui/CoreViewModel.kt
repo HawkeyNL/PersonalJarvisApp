@@ -14,11 +14,9 @@ import com.hawkeynl.jarvis.network.HomeNodeEndpoint
 import com.hawkeynl.jarvis.network.IbkrPortfolio
 import com.hawkeynl.jarvis.network.IbkrStatus
 import com.hawkeynl.jarvis.network.JarvisApi
-import com.hawkeynl.jarvis.network.JobKind
 import com.hawkeynl.jarvis.network.JobList
 import com.hawkeynl.jarvis.network.JobRun
 import com.hawkeynl.jarvis.network.MemeOverview
-import com.hawkeynl.jarvis.network.map
 import com.hawkeynl.jarvis.network.ModelPolicyList
 import com.hawkeynl.jarvis.network.PairingRequestList
 import com.hawkeynl.jarvis.network.PendingResponse
@@ -28,7 +26,6 @@ import com.hawkeynl.jarvis.network.Registry
 import com.hawkeynl.jarvis.network.ServicesResponse
 import com.hawkeynl.jarvis.network.SystemAuditResponse
 import com.hawkeynl.jarvis.network.SystemUsage
-import com.hawkeynl.jarvis.network.valueOrNull
 import com.hawkeynl.jarvis.security.PairingApproval
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +57,8 @@ data class CoreData(
     val services: Availability<ServicesResponse> = Availability.Loading,
     val systemAudit: Availability<SystemAuditResponse> = Availability.Loading,
     val pairing: Availability<PairingRequestList> = Availability.Loading,
-    /** GET /readyz answered OK; null until the first check. */
+    /** GET /readyz: true when ready, false when Core answered with an error status, null until
+     *  checked or when no answer came (the phone or the Home Node is offline). */
     val ready: Boolean? = null,
     val total: Availability<PortfolioTotal> = Availability.Loading,
     /** IBKR's value over [NET_WORTH_RANGE], for the net worth sparkline. */
@@ -128,22 +126,27 @@ class CoreViewModel(private val container: AppContainer) : ViewModel() {
         }
 
     private val ready: suspend (HomeNodeEndpoint) -> Unit = { endpoint ->
-        val ok = container.api.ready(endpoint) is ApiResult.Success
-        _state.update { it.copy(ready = ok) }
+        // Only an HTTP answer says Core is not ready; no answer is the connection.
+        val answer = when (container.api.ready(endpoint)) {
+            is ApiResult.Success -> true
+            is ApiResult.HttpError -> false
+            else -> null
+        }
+        _state.update { it.copy(ready = answer) }
     }
     private val total = apiSource({ e, t -> portfolioTotal(e, t) }) { copy(total = it) }
     private val history = apiSource({ e, t -> valueHistory(e, t, NET_WORTH_RANGE) }) { copy(history = it) }
     private val meme = apiSource({ e, t -> memeOverview(e, t) }) { copy(meme = it) }
-    /** The job list, then only the morning check's newest run (one extra read, when there is one). */
     private val jobList: suspend (HomeNodeEndpoint) -> Unit = { endpoint ->
-        val list = container.core.call(endpoint) { e, t -> jobs(e, t) }
-        val check = list.valueOrNull?.jobs?.firstOrNull { it.kind == JobKind.HEALTH_REVIEW }
-        _state.update { it.copy(jobs = list, morning = if (check == null) list.map<JobList, JobRun?> { null } else it.morning) }
-        if (check != null) {
-            val runs = container.core.call(endpoint) { e, t -> jobRuns(e, t, check.id, limit = 1) }
-            _state.update { it.copy(morning = runs.map { r -> r.firstOrNull() }) }
+        val (list, morning) = jobsWithMorning({ container.core.call(endpoint) { e, t -> jobs(e, t) } }) { id ->
+            container.core.call(endpoint) { e, t -> jobRuns(e, t, id, limit = 1) }
         }
+        _state.update { it.copy(jobs = list, morning = morning) }
     }
+
+    private val _homeRefreshing = MutableStateFlow(false)
+    /** True while the Jarvis tab's reads run, for its pull-to-refresh indicator. */
+    val homeRefreshing: StateFlow<Boolean> = _homeRefreshing.asStateFlow()
 
     /** The Jarvis tab: what waits on you and the overview tiles, all read in parallel. */
     fun refreshHome() = refresh("home", pending, ibkr, ready, total, history, meme, jobList, usage, services, registry)
@@ -181,6 +184,7 @@ class CoreViewModel(private val container: AppContainer) : ViewModel() {
         // A run cancelled by clear() releases its key in the old set only.
         val flight = inFlight
         if (!flight.add(page)) return
+        if (page == "home") _homeRefreshing.value = true
         scope.launch {
             try {
                 val endpoint = container.settings.endpoint.first() ?: return@launch
@@ -188,6 +192,8 @@ class CoreViewModel(private val container: AppContainer) : ViewModel() {
                 _state.update { it.copy(loadedAt = System.currentTimeMillis()) }
             } finally {
                 flight.remove(page)
+                // A run cancelled by clear() leaves the new set's indicator alone.
+                if (page == "home" && flight === inFlight) _homeRefreshing.value = false
             }
         }
     }
@@ -215,6 +221,7 @@ class CoreViewModel(private val container: AppContainer) : ViewModel() {
         scope.cancel()
         scope = childScope()
         inFlight = mutableSetOf()
+        _homeRefreshing.value = false
         pairingReadAt = null
         _state.value = CoreData()
     }

@@ -297,8 +297,8 @@ func netWorthCard(_ source: Availability<PortfolioTotal>, now: Date) -> Tile {
         if let stale = t.parts.first(where: { part in
             parseCoreDate(part.as_of).map { now.timeIntervalSince($0) > partStaleAfter(part.source) } ?? true
         }) {
-            let age = relativeTime(stale.as_of, now: now)
-            return Tile(label: label, value: value, context: "\(Crypto.partLabel(stale.source)) value from \(age.isEmpty ? "at an unknown time" : age).",
+            let age = relativeTime(stale.as_of, now: now), part = Crypto.partLabel(stale.source)
+            return Tile(label: label, value: value, context: age.isEmpty ? "\(part) value has no time." : "\(part) value from \(age).",
                         tone: .warn, status: "Stale")
         }
         let updated = relativeTime(t.as_of, now: now)
@@ -353,13 +353,37 @@ func memeCard(_ source: Availability<MemeOverview>, now: Date) -> Tile {
     }
 }
 
-/// The Home Node from GET /readyz (`ready`, nil until checked), /v1/system/services and the
+/// GET /readyz after it threw: false when Core answered (not ready), nil when no answer came
+/// (the phone or the Home Node is offline), so an offline phone is not told Core is down.
+func readyState(after error: Error) -> Bool? {
+    switch error as? JarvisAPIError {
+    case .rejected?, .unauthorized?: false
+    default: nil
+    }
+}
+
+/// The job list, then the morning check's newest run, read only when there is a morning check:
+/// ok(nil) without one, and a failed list fails the run too.
+func jobsWithMorning(list: () async -> Availability<JobList>,
+                     newestRuns: (UUID) async -> Availability<JobRunList>) async -> (Availability<JobList>, Availability<JobRun?>) {
+    let jobs = await list()
+    guard let check = jobs.value?.jobs.first(where: { $0.kind == .healthReview }) else {
+        return (jobs, jobs.map { _ -> JobRun? in nil })
+    }
+    return (jobs, await newestRuns(check.id).map { $0.runs.first })
+}
+
+/// The Home Node from GET /readyz (`ready`: nil until checked or without an answer, false when
+/// Core answered not ready), /v1/system/services and the
 /// registry's live host. The tone is the worst finding and the status says what it is. An
 /// inactive unit is not a finding: the owner keeps the updater timer off on purpose.
 func nodeCard(ready: Bool?, services: Availability<ServicesResponse>, registry: Availability<HomeNodeRegistry>) -> Tile {
     let label = "Home Node"
     if ready == nil, case .loading = services, case .loading = registry {
         return Tile(label: label, value: "—", context: "Loading…", tone: .idle, status: "Loading")
+    }
+    if ready != true, case .error(.network) = services, case .error(.network) = registry {
+        return Tile(label: label, value: "—", context: failureText(.network), tone: .warn, status: "Home Node unreachable")
     }
     let live = registry.value?.liveHost
     let svc = services.value

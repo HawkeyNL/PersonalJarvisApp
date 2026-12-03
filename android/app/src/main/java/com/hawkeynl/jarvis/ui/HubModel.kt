@@ -17,12 +17,14 @@ import com.hawkeynl.jarvis.network.IbkrStatus
 import com.hawkeynl.jarvis.network.IbkrToken
 import com.hawkeynl.jarvis.network.isFinished
 import com.hawkeynl.jarvis.network.isoMillis
+import com.hawkeynl.jarvis.network.JobKind
 import com.hawkeynl.jarvis.network.JobList
 import com.hawkeynl.jarvis.network.JobRun
 import com.hawkeynl.jarvis.network.jobTitle
 import com.hawkeynl.jarvis.network.LinkedDevice
 import com.hawkeynl.jarvis.network.LiveHost
 import com.hawkeynl.jarvis.network.LoadFailure
+import com.hawkeynl.jarvis.network.map
 import com.hawkeynl.jarvis.network.MemeOverview
 import com.hawkeynl.jarvis.network.partLabel
 import com.hawkeynl.jarvis.network.PortfolioHistory
@@ -565,8 +567,9 @@ fun netWorthCard(source: Availability<PortfolioTotal>, now: Long): Tile = tileOf
     }
     val stale = t.parts.firstOrNull { p -> now - (isoMillis(p.asOf) ?: Long.MIN_VALUE / 2) > partStaleAfter(p.source) }
     if (stale != null) {
-        val age = relativeTime(stale.asOf, now).ifEmpty { "at an unknown time" }
-        return@tileOf Tile(label, value, "${partLabel(stale.source)} value from $age.", Tone.WARN, "Stale")
+        val age = relativeTime(stale.asOf, now)
+        val text = if (age.isEmpty()) "${partLabel(stale.source)} value has no time." else "${partLabel(stale.source)} value from $age."
+        return@tileOf Tile(label, value, text, Tone.WARN, "Stale")
     }
     val updated = relativeTime(t.asOf, now).let { if (it.isEmpty()) "" else " · updated $it" }
     Tile(label, value, t.parts.joinToString(" + ") { partLabel(it.source) } + updated, Tone.OK, "Up to date")
@@ -614,13 +617,18 @@ fun memeCard(source: Availability<MemeOverview>, now: Long): Tile = tileOf("Meme
     Tile(label, usd(report.equityUsd), "Net ${usd(report.pnl.netUsd, sign = true)} on ${usd(report.stakeUsd)} · $gateText", tone, status, badge = "Paper")
 }
 
-/** The Home Node from GET /readyz ([ready], null until checked), /v1/system/services and the
+/** The Home Node from GET /readyz ([ready]: null until checked or without an answer, false when
+ *  Core answered not ready), /v1/system/services and the
  *  registry's live host. The tone is the worst finding and the status says what it is. An
  *  inactive unit is not a finding: the owner keeps the updater timer off on purpose. */
 fun nodeCard(ready: Boolean?, services: Availability<ServicesResponse>, registry: Availability<Registry>): Tile {
     val label = "Home Node"
     if (ready == null && services == Availability.Loading && registry == Availability.Loading) {
         return Tile(label, DASH, "Loading…", Tone.IDLE, "Loading")
+    }
+    val offline = Availability.Failed(LoadFailure.NETWORK)
+    if (ready != true && services == offline && registry == offline) {
+        return Tile(label, DASH, failureText(LoadFailure.NETWORK), Tone.WARN, "Home Node unreachable")
     }
     val live = registry.valueOrNull?.live_host
     val svc = services.valueOrNull
@@ -649,6 +657,17 @@ fun nodeCard(ready: Boolean?, services: Availability<ServicesResponse>, registry
     val context = if (readings.isEmpty()) "No live readings" else (if (live != null) "Uptime · " else "") + readings.joinToString(" · ")
     val (tone, status) = worst(issues) ?: (if (ready == true) Tone.OK to "All OK" else Tone.IDLE to "Checking…")
     return Tile(label, live?.let { formatUptime(it.uptime_seconds) } ?: DASH, context, tone, status)
+}
+
+/** The job list, then the morning check's newest run, read only when there is a morning check:
+ *  Ok(null) without one, and a failed list fails the run too. */
+suspend fun jobsWithMorning(
+    list: suspend () -> Availability<JobList>,
+    newestRuns: suspend (String) -> Availability<List<JobRun>>,
+): Pair<Availability<JobList>, Availability<JobRun?>> {
+    val jobs = list()
+    val check = jobs.valueOrNull?.jobs?.firstOrNull { it.kind == JobKind.HEALTH_REVIEW } ?: return jobs to jobs.map<JobList, JobRun?> { null }
+    return jobs to newestRuns(check.id).map { it.firstOrNull() }
 }
 
 /** Up to 140 characters of Core's text, cut at a word where it can be. */
