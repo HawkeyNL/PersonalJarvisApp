@@ -385,6 +385,7 @@ struct TradingPage: View {
     /// The memecoin paper trader for its pot card; nil while loading. Paper money, never added
     /// to a total.
     @State private var meme: Memecoin.PotSummary?
+    @State private var memeLoads = 0
     /// Worked out once per history read.
     @State private var historyChart: ChartData?
     @State private var range = "3M"
@@ -551,7 +552,8 @@ struct TradingPage: View {
                     Text(verbatim: figures.equity).font(JV.number(20, .semibold, relativeTo: .title3)).foregroundStyle(JV.textPrimary)
                     Text(verbatim: figures.net).font(JV.number(13, .medium))
                         .foregroundStyle(figures.netSign > 0 ? JV.positiveText : figures.netSign < 0 ? JV.negativeText : JV.textSecondary)
-                    tradingNote("\(figures.stake) · \(pot.state)")
+                    Badge(text: pot.state, style: pot.style)
+                    tradingNote(figures.stake + (figures.asOf.map { " · \($0)" } ?? ""))
                     tradingNote(figures.positions)
                     tradingNote(figures.gate)
                 }
@@ -568,8 +570,10 @@ struct TradingPage: View {
     }
 
     private func loadMeme() async {
+        memeLoads += 1
+        let mine = memeLoads
         let result = await model.coreRead(Memecoin.overviewPath, as: MemeOverview.self).checked(Memecoin.valid)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, mine == memeLoads else { return }
         meme = Memecoin.potSummary(result.value)
     }
 

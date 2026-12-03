@@ -452,7 +452,7 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
         ListSection(null) {
             Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Memecoin", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Text("Memecoin", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                     StatusBadge("Paper")
                 }
                 MutedText("Solana · paper")
@@ -471,7 +471,8 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
                                 else -> JvTheme.colors.textSecondary
                             },
                         )
-                        MutedText("${figures.stake} · ${pot.state}")
+                        StatusBadge(pot.state, tone = tone(pot.tone))
+                        MutedText(figures.stake + (figures.asOf?.let { " · $it" } ?: ""))
                         MutedText(figures.positions)
                         MutedText(figures.gate)
                     }

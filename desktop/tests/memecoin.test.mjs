@@ -347,38 +347,46 @@ test("updated label is HH:MM in local time", () => {
 
 test("memecoin pot card: figures with sign and text, quiet line otherwise", () => {
   const demo = readOverview(overviewFixture("demo"));
-  const running = memePotSummary(demo);
-  assert.equal(running.state, "Running · paper");
+  const now = Date.parse(demo.report.as_of) + 60_000;
+  const running = memePotSummary(demo, now);
+  assert.equal(running.state, "Running"); // the badge already says paper
+  assert.equal(running.tone, "acc");
   assert.equal(running.quiet, null);
   assert.deepEqual(running.figures, {
-    equity: "$270.12", stake: "Stake $250.00", net: "Net +$20.12", netSign: 1,
-    positions: "2 open positions", gate: `Gate: ${demo.report.gate.closed_trades} of ${demo.report.gate.min_closed_trades} closed trades`,
+    equity: "$270.12", stake: "Stake $250.00", net: "Net +$20.12", netUsd: "20.1158",
+    positions: "2 open positions", gate: `Gate: ${demo.report.gate.closed_trades} of ${demo.report.gate.min_closed_trades} closed trades`, asOf: null,
   });
+  // An old report says how old.
+  assert.match(memePotSummary(demo, Date.parse(demo.report.as_of) + STALE_AFTER_MS + 1).figures.asOf, /^as of \S/);
 
-  const paused = memePotSummary(readOverview(overviewFixture("paused")));
+  const paused = memePotSummary(readOverview(overviewFixture("paused")), now);
   assert.equal(paused.state, "Paused");
+  assert.equal(paused.tone, "neg");
   assert.ok(paused.figures);
 
   const off = memePotSummary(readOverview(overviewFixture("disabled")));
-  assert.deepEqual(off, { state: "Off", quiet: "Paper trading is off.", figures: null });
-  assert.deepEqual(memePotSummary(null), { state: "Unavailable", quiet: "Paper trader status unavailable right now.", figures: null });
+  assert.deepEqual(off, { state: "Off", tone: "neutral", quiet: "Paper trading is off.", figures: null });
+  assert.deepEqual(memePotSummary(null), { state: "Unavailable", tone: "neutral", quiet: "Paper trader status unavailable right now.", figures: null });
+  // Without a report the state stays in the line: not running or stopped never reads as starting.
   const starting = memePotSummary({ ...demo, report: null });
-  assert.equal(starting.quiet, "No paper report yet.");
+  assert.equal(starting.quiet, "Starting · no paper report yet.");
   assert.equal(starting.figures, null);
+  assert.equal(memePotSummary({ ...demo, running: false, report: null }).quiet, "Not running · no paper report yet.");
+  assert.equal(memePotSummary({ ...demo, last_error: "x", report: null }).quiet, "Tick stopped · no paper report yet.");
 
   const report = (patch) => ({ ...demo, report: { ...demo.report, ...patch } });
   const gate = (g) => report({ gate: { ...demo.report.gate, ...g } });
-  const none = memePotSummary(report({ open_positions: [], pnl: { ...demo.report.pnl, net_usd: "-3.5" }, gate: { ...demo.report.gate, closed_trades: 0, min_closed_trades: 30, passed: false } }));
+  const none = memePotSummary(report({ open_positions: [], pnl: { ...demo.report.pnl, net_usd: "-3.5" }, gate: { ...demo.report.gate, closed_trades: 0, min_closed_trades: 30, passed: false } }), now);
   assert.equal(none.figures.positions, "No open positions");
   assert.equal(none.figures.net, "Net −$3.50");
-  assert.equal(none.figures.netSign, -1);
+  assert.equal(none.figures.netUsd, "-3.5");
   assert.equal(none.figures.gate, "Gate: no closed trades yet, needs 30");
 
   const pos = demo.report.open_positions[0];
-  const stuck = memePotSummary(report({ open_positions: [{ ...pos, stuck: true }, pos, { ...pos, stuck: true }] }));
+  const stuck = memePotSummary(report({ open_positions: [{ ...pos, stuck: true }, pos, { ...pos, stuck: true }] }), now);
   assert.equal(stuck.figures.positions, "3 open positions · 2 stuck");
-  assert.equal(memePotSummary(report({ open_positions: [pos] })).figures.positions, "1 open position");
+  assert.equal(memePotSummary(report({ open_positions: [pos] }), now).figures.positions, "1 open position");
 
-  assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: true })).figures.gate, "Gate passed · 34 closed trades");
-  assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: false })).figures.gate, "Gate not passed · 34 of 30 closed trades");
+  assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: true }), now).figures.gate, "Gate passed · 34 closed trades");
+  assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: false }), now).figures.gate, "Gate not passed · 34 of 30 closed trades");
 });

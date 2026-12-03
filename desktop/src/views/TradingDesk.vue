@@ -48,14 +48,14 @@ async function loadTotal(): Promise<void> {
 }
 watch(devDataSet, () => void loadTotal(), { immediate: true });
 useCryptoRefetch(() => void loadTotal());
-/** Try again on the portfolio reads the total again too. */
+// The memecoin paper trader's overview, for its pot card.
+const { state: meme, reload: reloadMeme } = useMemeRead({ live: memeApi.overview, fixture: (f, set) => f.overviewFixture(set), read: readOverview });
+/** Try again on the portfolio reads the total and the memecoin pot again too. */
 function retryPortfolio(): void {
   void reloadPortfolio();
   void loadTotal();
+  void reloadMeme();
 }
-// The memecoin paper trader's overview, for its pot card.
-const { state: meme } = useMemeRead({ live: memeApi.overview, fixture: (f, set) => f.overviewFixture(set), read: readOverview });
-const netTone = (sign: number) => (sign > 0 ? "pos" : sign < 0 ? "neg" : "flat");
 const memePot = computed(() => (meme.value.kind === "loading" ? null : memePotSummary(meme.value.kind === "ok" ? meme.value.data : null)));
 
 /** The total card: shown once a part is set up (else IBKR's own state says why). */
@@ -205,10 +205,11 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
           <template v-if="memePot?.figures">
             <div class="td-card-head pot-value">
               <span class="big">{{ memePot.figures.equity }}</span>
-              <span class="num today" :class="`td-${netTone(memePot.figures.netSign)}`">{{ memePot.figures.net }}</span>
+              <span class="num today" :class="`td-${signTone(memePot.figures.netUsd)}`">{{ memePot.figures.net }}</span>
             </div>
+            <span class="badge pot-state" :class="memePot.tone"><span class="dot" aria-hidden="true"></span>{{ memePot.state }}</span>
             <ul class="pot-facts t-sm t-2">
-              <li>{{ memePot.figures.stake }} · {{ memePot.state }}</li>
+              <li>{{ memePot.figures.stake }}<template v-if="memePot.figures.asOf"> · {{ memePot.figures.asOf }}</template></li>
               <li>{{ memePot.figures.positions }}</li>
               <li>{{ memePot.figures.gate }}</li>
             </ul>
@@ -239,5 +240,6 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
 .pot-value .big { overflow-wrap: anywhere; min-width: 0; }
 .today { font-weight: 500; }
 .pot-open { margin-top: auto; }
+.pot-state { align-self: flex-start; }
 .pot-facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 </style>

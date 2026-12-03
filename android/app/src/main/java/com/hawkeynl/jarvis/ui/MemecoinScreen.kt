@@ -240,7 +240,7 @@ private fun Seen(at: String, clock: State<Long>) = MutedText(asOfText(at, clock.
 
 private enum class Step { IDLE, CONFIRM, SENDING }
 
-private fun tone(t: MemeTone): Tone = when (t) {
+internal fun tone(t: MemeTone): Tone = when (t) {
     MemeTone.NEUTRAL -> Tone.IDLE
     MemeTone.ACCENT -> Tone.OK
     MemeTone.NEGATIVE -> Tone.WARN

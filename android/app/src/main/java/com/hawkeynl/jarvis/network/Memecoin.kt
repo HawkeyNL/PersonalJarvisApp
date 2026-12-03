@@ -360,19 +360,25 @@ fun reportAge(o: MemeOverview, now: Long): Long? {
 fun stuckCount(o: MemeOverview): Int = o.report?.openPositions?.count { it.stuck } ?: 0
 
 /** The trading desk's memecoin pot card (desktop memePotSummary). Paper money: shown on its own
- *  and never added to net worth. [figures] is null when there is nothing to show (off, no report
- *  yet, or no answer); [quiet] then says why in one line. */
-data class MemePotSummary(val state: String, val quiet: String?, val figures: MemePotFigures?)
+ *  and never added to net worth. [state] is the trader's state as text ("Running", "Paused",
+ *  "Off"; the card's badge already says paper) with its [tone]. [figures] is null when there is
+ *  nothing to show (off, no report yet, or no answer); [quiet] then says why in one line. */
+data class MemePotSummary(val state: String, val tone: MemeTone, val quiet: String?, val figures: MemePotFigures?)
 
-/** [net] carries its sign as text ("Net +$20.12"); [netSign] only picks a colour. */
-data class MemePotFigures(val equity: String, val stake: String, val net: String, val netSign: Int, val positions: String, val gate: String)
+/** [net] carries its sign as text ("Net +$20.12"); [netSign] only picks a colour. [asOf] is
+ *  "as of 10:42" when the report is older than STALE_AFTER_MS, else null. */
+data class MemePotFigures(
+    val equity: String, val stake: String, val net: String, val netSign: Int, val positions: String, val gate: String, val asOf: String?,
+)
 
 /** Summary for the pot card; [o] null when the overview could not be read. */
-fun memePotSummary(o: MemeOverview?): MemePotSummary {
-    if (o == null) return MemePotSummary("Unavailable", "Paper trader status unavailable right now.", null)
-    val state = memeStatus(o).label
-    if (!o.enabled) return MemePotSummary(state, "Paper trading is off.", null)
-    val r = o.report ?: return MemePotSummary(state, "No paper report yet.", null)
+fun memePotSummary(o: MemeOverview?, now: Long = System.currentTimeMillis()): MemePotSummary {
+    if (o == null) return MemePotSummary("Unavailable", MemeTone.NEUTRAL, "Paper trader status unavailable right now.", null)
+    val status = memeStatus(o)
+    val state = if (status.kind == MemeStatusKind.RUNNING) "Running" else status.label
+    if (!o.enabled) return MemePotSummary(state, status.tone, "Paper trading is off.", null)
+    // Keep the state: "Not running" or "Tick stopped" must not read as "Starting".
+    val r = o.report ?: return MemePotSummary(state, status.tone, "$state · no paper report yet.", null)
     val open = r.openPositions.size
     val stuck = stuckCount(o)
     val g = r.gate
@@ -386,10 +392,10 @@ fun memePotSummary(o: MemeOverview?): MemePotSummary {
         else -> "Gate not passed · ${g.closedTrades} of ${g.minClosedTrades} closed trades"
     }
     return MemePotSummary(
-        state, null,
+        state, status.tone, null,
         MemePotFigures(
             usd(r.equityUsd), "Stake ${usd(r.stakeUsd)}", "Net ${usd(r.pnl.netUsd, sign = true)}", decimalSign(r.pnl.netUsd) ?: 0,
-            positions, gate,
+            positions, gate, reportAge(o, now)?.let { "as of ${asOfText(r.asOf, now)}" },
         ),
     )
 }

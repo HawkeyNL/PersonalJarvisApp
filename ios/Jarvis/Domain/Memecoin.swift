@@ -731,8 +731,10 @@ enum Memecoin {
     // MARK: Pot card
 
     /// The trading desk's memecoin pot card (desktop memePotSummary). Paper money: shown on its
-    /// own and never added to net worth. `figures` is nil when there is nothing to show (off, no
-    /// report yet, or no answer); `quiet` then says why in one line.
+    /// own and never added to net worth. `state` is the trader's state as text ("Running",
+    /// "Paused", "Off"; the card's badge already says paper) with its badge `style`. `figures` is
+    /// nil when there is nothing to show (off, no report yet, or no answer); `quiet` then says
+    /// why in one line.
     struct PotSummary: Equatable {
         struct Figures: Equatable {
             let equity: String
@@ -745,19 +747,28 @@ enum Memecoin {
             let positions: String
             /// "Gate passed · 34 closed trades", "Gate: 12 of 30 closed trades".
             let gate: String
+            /// "as of 10:42" when the report is older than the stale limit; else nil.
+            let asOf: String?
         }
 
         let state: String
+        let style: Badge.Style
         let quiet: String?
         let figures: Figures?
     }
 
     /// Summary for the pot card; `o` nil when the overview could not be read.
-    static func potSummary(_ o: MemeOverview?) -> PotSummary {
-        guard let o else { return PotSummary(state: "Unavailable", quiet: "Paper trader status unavailable right now.", figures: nil) }
-        let state = status(o).label
-        guard o.enabled else { return PotSummary(state: state, quiet: "Paper trading is off.", figures: nil) }
-        guard let r = o.report else { return PotSummary(state: state, quiet: "No paper report yet.", figures: nil) }
+    static func potSummary(_ o: MemeOverview?, now: Date = Date()) -> PotSummary {
+        guard let o else {
+            return PotSummary(state: "Unavailable", style: .neutral, quiet: "Paper trader status unavailable right now.", figures: nil)
+        }
+        let current = status(o)
+        let state = current.kind == .running ? "Running" : current.label
+        guard o.enabled else { return PotSummary(state: state, style: current.style, quiet: "Paper trading is off.", figures: nil) }
+        // Keep the state: "Not running" or "Tick stopped" must not read as "Starting".
+        guard let r = o.report else {
+            return PotSummary(state: state, style: current.style, quiet: "\(state) · no paper report yet.", figures: nil)
+        }
         let open = r.open_positions.count
         let positions = (open == 0 ? "No open positions" : open == 1 ? "1 open position" : "\(open) open positions")
             + (o.stuck > 0 ? " · \(o.stuck) stuck" : "")
@@ -772,9 +783,10 @@ enum Memecoin {
             // Enough trades, but time, trading days or expectancy still short.
             "Gate not passed · \(g.closed_trades) of \(g.min_closed_trades) closed trades"
         }
-        return PotSummary(state: state, quiet: nil, figures: PotSummary.Figures(
+        return PotSummary(state: state, style: current.style, quiet: nil, figures: PotSummary.Figures(
             equity: usd(r.equity_usd), stake: "Stake \(usd(r.stake_usd))", net: "Net \(usd(r.pnl.net_usd, sign: true))",
-            netSign: Trading.sign(r.pnl.net_usd) ?? 0, positions: positions, gate: gate
+            netSign: Trading.sign(r.pnl.net_usd) ?? 0, positions: positions, gate: gate,
+            asOf: reportAge(o, now: now) == nil ? nil : "as of \(Trading.asOfText(r.as_of, now: now))"
         ))
     }
 

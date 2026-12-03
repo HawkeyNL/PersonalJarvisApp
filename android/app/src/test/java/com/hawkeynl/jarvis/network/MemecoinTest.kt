@@ -45,23 +45,34 @@ class MemecoinTest {
 
     @Test fun `memecoin pot card - figures with sign and text, quiet line otherwise`() {
         val demo = read()
-        val running = memePotSummary(demo)
-        assertEquals("Running · paper", running.state)
+        val fresh = isoMillis("2026-11-01T12:00:00Z")!!
+        val running = memePotSummary(demo, fresh)
+        assertEquals("Running", running.state) // the badge already says paper
+        assertEquals(MemeTone.ACCENT, running.tone)
         assertNull(running.quiet)
-        assertEquals(MemePotFigures("$270.12", "Stake $250.00", "Net +$20.12", 1, "1 open position", "Gate: 63 of 100 closed trades"), running.figures)
+        assertEquals(
+            MemePotFigures("$270.12", "Stake $250.00", "Net +$20.12", 1, "1 open position", "Gate: 63 of 100 closed trades", null),
+            running.figures,
+        )
+        // An old report says how old.
+        assertTrue(memePotSummary(demo, fresh + STALE_AFTER_MS + 1).figures!!.asOf!!.startsWith("as of "))
 
-        val paused = memePotSummary(demo.copy(paused = true))
+        val paused = memePotSummary(demo.copy(paused = true), fresh)
         assertEquals("Paused", paused.state)
+        assertEquals(MemeTone.NEGATIVE, paused.tone)
         assertNotNull(paused.figures)
 
-        assertEquals(MemePotSummary("Off", "Paper trading is off.", null), memePotSummary(demo.copy(enabled = false)))
-        assertEquals(MemePotSummary("Unavailable", "Paper trader status unavailable right now.", null), memePotSummary(null))
+        assertEquals(MemePotSummary("Off", MemeTone.NEUTRAL, "Paper trading is off.", null), memePotSummary(demo.copy(enabled = false)))
+        assertEquals(MemePotSummary("Unavailable", MemeTone.NEUTRAL, "Paper trader status unavailable right now.", null), memePotSummary(null))
+        // Without a report the state stays in the line: not running or stopped never reads as starting.
         val starting = memePotSummary(demo.copy(report = null))
-        assertEquals("No paper report yet.", starting.quiet)
+        assertEquals("Starting · no paper report yet.", starting.quiet)
         assertNull(starting.figures)
+        assertEquals("Not running · no paper report yet.", memePotSummary(demo.copy(running = false, report = null)).quiet)
+        assertEquals("Tick stopped · no paper report yet.", memePotSummary(demo.copy(lastError = "x", report = null)).quiet)
 
         val report = demo.report!!
-        fun figures(r: MemeReport) = memePotSummary(demo.copy(report = r)).figures!!
+        fun figures(r: MemeReport) = memePotSummary(demo.copy(report = r), fresh).figures!!
         val none = figures(report.copy(openPositions = emptyList(), pnl = report.pnl.copy(netUsd = "-3.5"), gate = report.gate.copy(closedTrades = 0, minClosedTrades = 30)))
         assertEquals("No open positions", none.positions)
         assertEquals("Net −$3.50", none.net)
