@@ -431,10 +431,14 @@ class JobsTest {
         assertEquals("20 of 20 ok", runStatsText(stats))
     }
 
-    @Test fun `the morning check's last result names its status and priorities`() {
+    @Test fun `the morning check's last result comes from its newest finished run`() {
         val parsed = readRuns(json("""{"runs":[$run]}"""))!!.single()
-        assertEquals("OK · 2 priorities", lastResultText(parsed))
-        assertEquals("OK", lastResultText(parsed.copy(priorities = emptyList())))
-        assertEquals("Partial · 1 priority", lastResultText(parsed.copy(status = RunStatus.PARTIAL, priorities = parsed.priorities.take(1))))
+        assertEquals(LastResult("OK · 2 priorities", "<b>Two</b> fixes"), lastResult(listOf(parsed)))
+        assertEquals(LastResult("OK", null), lastResult(listOf(parsed.copy(priorities = emptyList(), summary = null))))
+        val running = parsed.copy(status = RunStatus.RUNNING, summary = null)
+        val partial = parsed.copy(status = RunStatus.PARTIAL, priorities = parsed.priorities.take(1), summary = "One")
+        assertEquals(LastResult("Partial · 1 priority", "One"), lastResult(listOf(running, partial, parsed)))
+        assertEquals("only a running run", LastResult("Running", null), lastResult(listOf(running)))
+        assertNull(lastResult(emptyList()))
     }
 }

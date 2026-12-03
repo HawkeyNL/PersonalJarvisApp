@@ -508,13 +508,17 @@ final class JobsTests: XCTestCase {
         XCTAssertEqual(Jobs.runStatsText(stats), "20 of 20 ok")
     }
 
-    func testTheMorningChecksLastResultNamesItsStatusAndPriorities() throws {
-        let two = try XCTUnwrap(runs(#"{"runs":[\#(runJSON())]}"#)?.runs.first)
-        XCTAssertEqual(Jobs.lastResultText(two), "OK · 2 priorities")
-        let none = try XCTUnwrap(runs(#"{"runs":[\#(runJSON(["priorities": [[String: Any]]()]))]}"#)?.runs.first)
-        XCTAssertEqual(Jobs.lastResultText(none), "OK")
-        let one = try XCTUnwrap(runs(#"{"runs":[\#(runJSON(["status": "partial", "priorities": [["ref": "a1", "rank": 1, "reason": "a"]] as [[String: Any]]]))]}"#)?.runs.first)
-        XCTAssertEqual(Jobs.lastResultText(one), "Partial · 1 priority")
+    func testTheMorningChecksLastResultComesFromItsNewestFinishedRun() throws {
+        func run(_ overrides: [String: Any]) throws -> JobRun { try XCTUnwrap(runs(#"{"runs":[\#(runJSON(overrides))]}"#)?.runs.first) }
+        let two = try run([:])
+        XCTAssertEqual(Jobs.lastResult([two]), LastResult(text: "OK · 2 priorities", summary: "<b>Two</b> fixes"))
+        let none = try run(["priorities": [[String: Any]](), "summary": NSNull()])
+        XCTAssertEqual(Jobs.lastResult([none]), LastResult(text: "OK", summary: nil))
+        let running = try run(["status": "running", "summary": NSNull()])
+        let partial = try run(["status": "partial", "summary": "One", "priorities": [["ref": "a1", "rank": 1, "reason": "a"]] as [[String: Any]]])
+        XCTAssertEqual(Jobs.lastResult([running, partial, two]), LastResult(text: "Partial · 1 priority", summary: "One"))
+        XCTAssertEqual(Jobs.lastResult([running]), LastResult(text: "Running", summary: nil), "only a running run")
+        XCTAssertNil(Jobs.lastResult([]))
     }
 }
 

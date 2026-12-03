@@ -81,7 +81,8 @@ import com.hawkeynl.jarvis.network.jobFailureOf
 import com.hawkeynl.jarvis.network.jobFailureText
 import com.hawkeynl.jarvis.network.jobPatch
 import com.hawkeynl.jarvis.network.jobTitle
-import com.hawkeynl.jarvis.network.lastResultText
+import com.hawkeynl.jarvis.network.LastResult
+import com.hawkeynl.jarvis.network.lastResult
 import com.hawkeynl.jarvis.network.newDraft
 import com.hawkeynl.jarvis.network.newJob
 import com.hawkeynl.jarvis.network.nextRunText
@@ -145,7 +146,8 @@ internal fun rememberLatest(): Latest {
     return remember(scope) { Latest(scope) }
 }
 
-private data class JobRow(val job: Job, val last: JobRun?, val lastLoaded: Boolean)
+/** [result]: the morning check's last result, from the runs already read for [last]. */
+private data class JobRow(val job: Job, val last: JobRun?, val lastLoaded: Boolean, val result: LastResult? = null)
 private data class JobsOverview(val list: JobList, val rows: List<JobRow>)
 
 @Composable
@@ -168,7 +170,10 @@ private fun JobListPage(actions: JarvisViewModel, back: () -> Unit, open: (Strin
         // ponytail: one runs read per job for its newest run, in parallel; Core keeps at most 100 jobs.
         val runs = coroutineScope { list.value.jobs.map { job -> async { actions.jobs { e, t -> jobRuns(e, t, job.id) } } }.awaitAll() }
         if (runs.any { it == null }) return
-        val rows = list.value.jobs.zip(runs) { job, r -> JobRow(job, (r as? ApiResult.Success)?.value?.firstOrNull(), r is ApiResult.Success) }
+        val rows = list.value.jobs.zip(runs) { job, r ->
+            val read = (r as? ApiResult.Success)?.value
+            JobRow(job, read?.firstOrNull(), r is ApiResult.Success, read?.takeIf { job.kind == JobKind.HEALTH_REVIEW }?.let(::lastResult))
+        }
         overview = JobsOverview(list.value, rows)
         failure = null
     }
@@ -283,11 +288,10 @@ private fun JobCard(row: JobRow, open: () -> Unit) {
             last == null -> FactRow("Last run", "Not run yet")
             else -> FactRow("Last run", "${zonedText(last.startedAt)} · ${last.status.label}", runTone(last.status))
         }
-        // The morning check's last result: its newest run is already read above, no extra call.
-        if (job.kind == JobKind.HEALTH_REVIEW && last != null) {
+        row.result?.let { result ->
             ListDivider()
-            FactRow("Last result", lastResultText(last))
-            last.summary?.let {
+            FactRow("Last result", result.text)
+            result.summary?.let {
                 Text(
                     it, Modifier.padding(start = JvSpace.lg, end = JvSpace.lg, bottom = JvSpace.md), color = JvTheme.colors.textSecondary,
                     style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -745,7 +749,6 @@ private fun RunHealth(runs: List<JobRun>) {
     ListSection(null) {
         Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
             FlowRow(
-                Modifier.semantics { contentDescription = "Newest ${stats.shown.size} runs: $summary" },
                 horizontalArrangement = Arrangement.spacedBy(JvSpace.xs),
                 verticalArrangement = Arrangement.spacedBy(JvSpace.xs),
             ) {

@@ -73,8 +73,6 @@ private struct RunHealth: View {
                         .accessibilityLabel(Text(verbatim: "\(mark.known?.label ?? "Unknown"), \(Jobs.zonedText(mark.startedAt))"))
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(Text(verbatim: "Newest \(stats.shown.count) runs: \(summary)"))
             Text(verbatim: "\(summary).").font(JV.font(13)).foregroundStyle(JV.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(verbatim: stats.lastFailedAt.map { "Last failed \(Jobs.zonedText($0))." } ?? "No failed runs.")
@@ -93,8 +91,8 @@ struct JobsPage: View {
     @ObservedObject var model: JarvisAppModel
     let navigate: (HubRoute) -> Void
     @State private var list: Availability<JobList> = .loading
-    /// The newest run per job; an error when its runs could not be read.
-    @State private var last: [UUID: Availability<JobRun?>] = [:]
+    /// The newest runs per job, newest first; an error when they could not be read.
+    @State private var last: [UUID: Availability<[JobRun]>] = [:]
     @State private var open: UUID?
     @State private var creating = false
     /// The kinds there was room for when "New job" was tapped: a reload behind the sheet,
@@ -166,21 +164,21 @@ struct JobsPage: View {
     private func row(_ job: ScheduledJob) -> ActivityRow {
         let newest: String
         switch last[job.id] {
-        case .ok(let run?)?: newest = "Last run \(Jobs.zonedText(run.started_at)): \(run.status.label)"
-        case .ok(nil)?: newest = "Not run yet"
+        case .ok(let runs)?:
+            newest = runs.first.map { "Last run \(Jobs.zonedText($0.started_at)): \($0.status.label)" } ?? "Not run yet"
         default: newest = "Last run could not be loaded"
         }
         let kind = job.title == job.kind.label ? nil : job.kind.label
-        // The morning check's last result: its newest run is already read above, no extra call.
-        var result: String?
-        if job.kind == .healthReview, case .ok(let run?)? = last[job.id] {
-            result = (["Last result: \(Jobs.lastResultText(run))"] + [run.summary].compactMap { $0 }).joined(separator: ". ")
+        // The morning check's last result, from the runs already read for "Last run": its own line.
+        var note: String?
+        if job.kind == .healthReview, case .ok(let runs)? = last[job.id], let result = Jobs.lastResult(runs) {
+            note = (["Last result: \(result.text)"] + [result.summary].compactMap { $0 }).joined(separator: "\n")
         }
-        let parts = [kind, Jobs.scheduleText(job), Jobs.runsDoneText(job), Jobs.stateText(job), newest, result, Jobs.originText(job)]
+        let parts = [kind, Jobs.scheduleText(job), Jobs.runsDoneText(job), Jobs.stateText(job), newest, Jobs.originText(job)]
         return ActivityRow(id: job.id.uuidString, symbol: jobSymbol(job.kind), title: job.title,
                            detail: parts.compactMap { $0 }.joined(separator: " · "),
                            tone: job.enabled ? .ok : job.pausedAfterFailures ? .error : .idle,
-                           toneLabel: Jobs.stateLabel(job))
+                           toneLabel: Jobs.stateLabel(job), note: note)
     }
 
     private func load() async {
@@ -192,13 +190,13 @@ struct JobsPage: View {
         let jobs = result.value?.jobs ?? []
         // ponytail: one runs read per job, side by side (at most 100 jobs); a newest-run field in Core's list if this gets slow.
         let model = self.model
-        let newest = await withTaskGroup(of: (UUID, Availability<JobRun?>).self) { group in
+        let newest = await withTaskGroup(of: (UUID, Availability<[JobRun]>).self) { group in
             for job in jobs {
                 group.addTask {
-                    (job.id, await model.coreRead(Jobs.runsPath(job.id), as: JobRunList.self).checked(Jobs.valid).map(\.runs.first))
+                    (job.id, await model.coreRead(Jobs.runsPath(job.id), as: JobRunList.self).checked(Jobs.valid).map(\.runs))
                 }
             }
-            var found: [UUID: Availability<JobRun?>] = [:]
+            var found: [UUID: Availability<[JobRun]>] = [:]
             for await (id, run) in group { found[id] = run }
             return found
         }

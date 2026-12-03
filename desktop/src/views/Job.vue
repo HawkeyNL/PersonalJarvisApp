@@ -203,7 +203,6 @@ watch(notice, async (n) => { if (n) { await nextTick(); noticeEl.value?.focus();
           <ol class="jb-strip" role="list" :aria-label="`Newest ${stats.shown.length} runs: ${runStatsText(stats)}`">
             <li
               v-for="run in [...stats.shown].reverse()" :key="run.id" class="badge" :class="RUN_STATUS_TONE[run.status]"
-              :title="`${RUN_STATUS_LABEL[run.status]}, ${zonedText(run.started_at)}`"
             >
               <span aria-hidden="true">{{ RUN_STATUS_GLYPH[run.status] }}</span>
               <span class="jb-sr">{{ RUN_STATUS_LABEL[run.status] }}, {{ zonedText(run.started_at) }}</span>
@@ -256,5 +255,5 @@ p, h2, h3 { margin: 0; }
 .jb-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .jb-wrap { overflow-wrap: anywhere; }
 .jb-strip { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.jb-strip > .badge { width: 24px; padding: 0; justify-content: center; }
+.jb-strip > .badge { min-width: 24px; padding: 0; justify-content: center; }
 </style>

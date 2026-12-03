@@ -392,6 +392,8 @@ struct ActivityRow: Identifiable {
     /// Shows `toneLabel` as a status badge; off where it would repeat on every row.
     var badge = true
     var selected = false
+    /// A further line under the detail, at most 3 lines at every text size.
+    var note: String? = nil
 }
 
 /// A row of a list card (.li): tile, title and detail, status badge and time.
@@ -416,6 +418,12 @@ struct ActivityRowView: View {
                         .font(JV.font(12, relativeTo: .caption))
                         .foregroundStyle(JV.textSecondary)
                         .lineLimit(stacked ? nil : 2)
+                }
+                if let note = row.note, !note.isEmpty {
+                    Text(verbatim: note)
+                        .font(JV.font(12, relativeTo: .caption))
+                        .foregroundStyle(JV.textSecondary)
+                        .lineLimit(3)
                 }
                 if stacked { trailing(alignment: .leading).padding(.top, JV.Space.xxs) }
             }

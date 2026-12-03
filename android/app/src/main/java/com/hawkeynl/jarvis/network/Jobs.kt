@@ -365,11 +365,17 @@ fun runStatsText(s: RunStats): String {
     return parts.joinToString(", ")
 }
 
-/** The morning check's newest result on the list: "OK · 3 priorities". */
-fun lastResultText(run: JobRun): String = listOfNotNull(
-    run.status.label,
-    run.priorities.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "priority" else "priorities"}" },
-).joinToString(" · ")
+data class LastResult(val text: String, val summary: String?)
+
+/** The morning check's last result on the list, from its newest finished run: "OK · 3
+ *  priorities" and its summary. "Running" while only a running run exists; null without runs. */
+fun lastResult(runs: List<JobRun>): LastResult? {
+    val run = runs.firstOrNull { it.status != RunStatus.RUNNING }
+        ?: return if (runs.isEmpty()) null else LastResult(RunStatus.RUNNING.label, null)
+    val n = run.priorities.size
+    val text = listOfNotNull(run.status.label, n.takeIf { it > 0 }?.let { "$it ${if (it == 1) "priority" else "priorities"}" }).joinToString(" · ")
+    return LastResult(text, run.summary)
+}
 
 /** When it runs next, for the list. */
 fun nextRunText(job: Job): String = if (!job.enabled) stateText(job) else job.nextRunAt?.let(::zonedText) ?: "Not scheduled"

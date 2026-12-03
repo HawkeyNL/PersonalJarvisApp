@@ -103,6 +103,12 @@ struct RunMark: Equatable {
     var known: JobRunStatus? { JobRunStatus(rawValue: status) }
 }
 
+/// The morning check's last result on the list (`Jobs.lastResult`).
+struct LastResult: Equatable {
+    let text: String
+    let summary: String?
+}
+
 /// Health of a job's newest runs (`Jobs.runStats`).
 struct RunStats {
     static let notOK: [JobRunStatus] = [.partial, .failed, .missed, .interrupted]
@@ -544,10 +550,15 @@ enum Jobs {
         return parts.joined(separator: ", ")
     }
 
-    /// The morning check's newest result on the list: "OK · 3 priorities".
-    static func lastResultText(_ run: JobRun) -> String {
+    /// The morning check's last result on the list, from its newest finished run: "OK · 3
+    /// priorities" and its summary. "Running" while only a running run exists; nil without runs.
+    static func lastResult(_ runs: [JobRun]) -> LastResult? {
+        guard let run = runs.first(where: { $0.status != .running }) else {
+            return runs.isEmpty ? nil : LastResult(text: JobRunStatus.running.label, summary: nil)
+        }
         let count = run.priorities?.count ?? 0
-        return [run.status.label, count > 0 ? "\(count) \(count == 1 ? "priority" : "priorities")" : nil].compactMap { $0 }.joined(separator: " · ")
+        let text = [run.status.label, count > 0 ? "\(count) \(count == 1 ? "priority" : "priorities")" : nil].compactMap { $0 }.joined(separator: " · ")
+        return LastResult(text: text, summary: run.summary)
     }
 
     // MARK: Schedule in words

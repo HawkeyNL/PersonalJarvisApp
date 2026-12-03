@@ -374,10 +374,15 @@ export function runStatsText(s: RunStats): string {
   return parts.join(", ");
 }
 
-/** The morning check's newest result on the list: "OK · 3 priorities". */
-export const lastResultText = (run: Pick<Run, "status" | "priorities">) =>
-  [RUN_STATUS_LABEL[run.status], run.priorities.length ? `${run.priorities.length} ${run.priorities.length === 1 ? "priority" : "priorities"}` : ""]
-    .filter(Boolean).join(" · ");
+export type LastResult = { text: string; summary: string | null };
+/** The morning check's last result on the list, from its newest finished run: "OK · 3
+ *  priorities" and its summary. "Running" while only a running run exists; null without runs. */
+export function lastResult(runs: readonly Pick<Run, "status" | "priorities" | "summary">[]): LastResult | null {
+  const run = runs.find((r) => r.status !== "running");
+  if (!run) return runs.length ? { text: RUN_STATUS_LABEL.running, summary: null } : null;
+  const n = run.priorities.length;
+  return { text: [RUN_STATUS_LABEL[run.status], n ? `${n} ${n === 1 ? "priority" : "priorities"}` : ""].filter(Boolean).join(" · "), summary: run.summary };
+}
 
 // ---- job state wording -------------------------------------------------------
 

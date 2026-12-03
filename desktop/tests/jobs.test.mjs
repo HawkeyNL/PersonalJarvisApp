@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   CHANGED_ELSEWHERE, FULL_TEXT, HEALTH_REVIEW_NEEDS_CORE, INVALID_TEXT, KIND_DETAIL, KIND_LABEL, NEEDS_CORE, NEW_KINDS, cadencesFor, PAUSED_AFTER_FAILURES, RUN_NOW_REFUSED, countText, dateText, deleteFailureText, deleteNote,
   draftIssue, errorText, failureOf, failureText, isFinished, jobPatch, jobTitle, latestStart, minuteToTime, newDraft, newJob, nextRunText,
-  lastResultText, ordinal, originText, ownerJobCount, readJobAnswer, readJobList, readRunDetail, readRuns, runFinished, runNowFailureText, runStats,
+  lastResult, ordinal, originText, ownerJobCount, readJobAnswer, readJobList, readRunDetail, readRuns, runFinished, runNowFailureText, runStats,
   runStatsText, runsText,
   scheduleText, stateBadge, timeToMinute, toDraft, todayInZone, unsupportedText, writeFailureText, zonedText,
 } from "../src/jobs.ts";
@@ -437,8 +437,11 @@ test("run stats keep the newest 20 runs only", () => {
   assert.equal(runStatsText(stats), "20 of 20 ok");
 });
 
-test("the morning check's last result names its status and priorities", () => {
-  assert.equal(lastResultText({ status: "ok", priorities: [] }), "OK");
-  assert.equal(lastResultText({ status: "ok", priorities: [{}] }), "OK · 1 priority");
-  assert.equal(lastResultText({ status: "partial", priorities: [{}, {}, {}] }), "Partial · 3 priorities");
+test("the morning check's last result comes from its newest finished run", () => {
+  const r = (status, priorities = 0, summary = null) => ({ status, priorities: Array(priorities).fill({}), summary });
+  assert.deepEqual(lastResult([r("ok")]), { text: "OK", summary: null });
+  assert.deepEqual(lastResult([r("ok", 1, "One thing")]), { text: "OK · 1 priority", summary: "One thing" });
+  assert.deepEqual(lastResult([r("running"), r("partial", 3, "Three"), r("ok")]), { text: "Partial · 3 priorities", summary: "Three" });
+  assert.deepEqual(lastResult([r("running")]), { text: "Running", summary: null }, "only a running run");
+  assert.equal(lastResult([]), null);
 });

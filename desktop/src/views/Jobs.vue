@@ -6,9 +6,9 @@ import PageShell from "../components/PageShell.vue";
 import JobForm from "../components/jobs/JobForm.vue";
 import {
   FULL_TEXT, HEALTH_REVIEW_NEEDS_CORE, KIND_DETAIL, KIND_LABEL, LIMITS, NEW_KINDS, NOT_CONFIGURED_TEXT, NOT_CONFIRMED, RUN_STATUS_LABEL, RUN_STATUS_TONE,
-  TIMES_IN_ZONE, countText, failureOf, failureText, jobTitle, lastResultText, newDraft, newJob, nextRunText, originText, ownerJobCount, readJobAnswer,
+  TIMES_IN_ZONE, countText, failureOf, failureText, jobTitle, lastResult, newDraft, newJob, nextRunText, originText, ownerJobCount, readJobAnswer,
   readJobList, readRuns, runsText, scheduleText, stateBadge, todayInZone, unsupportedText, writeFailureText, zonedText,
-  type Draft, type Failure, type Job, type Kind, type Run,
+  type Draft, type Failure, type Job, type Kind, type LastResult, type Run,
 } from "../jobs";
 import { coalesce } from "../coalesce";
 import { jobApi, useJobRefetch } from "../jobsApi";
@@ -16,7 +16,8 @@ import { jobApi, useJobRefetch } from "../jobsApi";
 // The owner's scheduled jobs: one row each with its schedule, next run and
 // newest run; new jobs are made here, and the dependency review is set up
 // here while there is none. Content comes from Core only; this app ships none.
-type Row = { job: Job; last: Run | null | undefined };
+/** `result`: the morning check's last result, from the runs already read for `last`. */
+type Row = { job: Job; last: Run | null | undefined; result: LastResult | null };
 
 const state = ref<
   { kind: "loading" } | { kind: "failed"; failure: Failure } | { kind: "ok"; configured: boolean; rows: Row[]; unsupported: number }
@@ -31,7 +32,7 @@ async function load(): Promise<void> {
     // ponytail: one runs read per job, about 14 (10 yours, 3 of Jarvis's, 1 review); a newest-run field on the list if that grows.
     const rows = await Promise.all(list.jobs.map(async (job): Promise<Row> => {
       const runs = await jobApi.runs(job.id).then(readRuns, () => null);
-      return { job, last: runs ? runs[0] ?? null : undefined };
+      return { job, last: runs ? runs[0] ?? null : undefined, result: runs && job.kind === "health_review" ? lastResult(runs) : null };
     }));
     if (id === seq) state.value = { kind: "ok", configured: list.configured, rows, unsupported: list.unsupported };
   } catch (error) {
@@ -145,10 +146,9 @@ async function create(draft: Draft): Promise<void> {
                 <span v-else-if="row.last === null" class="t-2">Not run yet</span>
                 <div v-else class="jb-stack">
                   <RouterLink :to="`/jobs/runs/${row.last.id}`">{{ zonedText(row.last.started_at) }}</RouterLink>
-                  <!-- The morning check's last result; its newest run is already read above, no extra call. -->
-                  <template v-if="row.job.kind === 'health_review'">
-                    <span class="t-xs">Last result: {{ lastResultText(row.last) }}</span>
-                    <span v-if="row.last.summary" class="t-xs t-2 jb-clamp">{{ row.last.summary }}</span>
+                  <template v-if="row.result">
+                    <span class="t-xs">Last result: {{ row.result.text }}</span>
+                    <span v-if="row.result.summary" class="t-xs t-2 jb-clamp">{{ row.result.summary }}</span>
                   </template>
                 </div>
               </td>
