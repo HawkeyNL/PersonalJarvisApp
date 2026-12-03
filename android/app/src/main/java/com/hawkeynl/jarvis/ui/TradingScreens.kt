@@ -291,9 +291,10 @@ private fun KpiRows(kpis: List<DeskKpi>) {
 }
 
 /** The desk's allocation bar: one segment per slice, sized by its share. Decorative; the
- *  list below it names every value, so colour is never the only key. */
+ *  list below it names every value, so colour is never the only key. [header] false: the
+ *  page shows its own heading. */
 @Composable
-private fun AllocationBar(slices: List<AllocationSlice>) {
+private fun AllocationBar(slices: List<AllocationSlice>, header: Boolean = true) {
     val c = JvTheme.colors
     // Positions get the accent at falling strength; crypto and the rest stay neutral.
     fun color(s: AllocationSlice, i: Int) = when (s.kind) {
@@ -303,9 +304,11 @@ private fun AllocationBar(slices: List<AllocationSlice>) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {
         // Stacked, so neither line is squeezed at large font scales.
-        Column(Modifier.semantics(mergeDescendants = true) {}) {
-            Text("Allocation", style = MaterialTheme.typography.bodySmall)
-            MutedText("Calculation from position weights")
+        if (header) {
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Text("Allocation", style = MaterialTheme.typography.bodySmall)
+                MutedText("Calculation from position weights")
+            }
         }
         Row(Modifier.fillMaxWidth().height(8.dp).clip(JvShapes.pill).background(c.bgSunken), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             slices.forEachIndexed { i, s -> Box(Modifier.weight(s.pct.toFloat().coerceAtLeast(0.5f)).fillMaxHeight().background(color(s, i))) }
@@ -521,13 +524,13 @@ private fun StocksContent(data: Portfolio, open: (Long) -> Unit) {
     }
 
     val allocation = data.allocation
-    ListSection(if (allocation.isNullOrEmpty()) null else "Allocation and your target") {
+    ListSection(if (allocation.isNullOrEmpty()) "Allocation" else "Allocation and your target") {
         Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.md)) {
+            StatusBadge("Calculation")
             if (allocation.isNullOrEmpty()) {
                 val slices = allocationSlices(data.positions)
-                if (slices.isEmpty()) MutedText("No position weights from Core yet.") else AllocationBar(slices)
+                if (slices.isEmpty()) MutedText("No position weights from Core yet.") else AllocationBar(slices, header = false)
             } else {
-                StatusBadge("Calculation")
                 allocation.forEach { a ->
                     val off = offTarget(a)
                     Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {
