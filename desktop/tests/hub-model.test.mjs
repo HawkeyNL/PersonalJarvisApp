@@ -21,6 +21,7 @@ import {
   nodeCard,
   originHost,
   readLiveHost,
+  REST_REFRESH_MS,
   readServices,
   readSpend,
   relativeTime,
@@ -33,6 +34,7 @@ import {
 } from "../src/hubModel.ts";
 import { readJobList, readRuns } from "../src/jobs.ts";
 import { readOverview } from "../src/memecoin.ts";
+import { STALE_AFTER_MS } from "../src/trading.ts";
 
 const NOW = Date.parse("2026-10-04T12:00:00Z");
 const ago = (ms) => new Date(NOW - ms).toISOString();
@@ -203,6 +205,7 @@ test("the net worth line needs two readable points and says the change", () => {
   assert.deepEqual(spark.values, [1000, 1048]);
   assert.equal(spark.caption, "IBKR, 1M");
   assert.equal(spark.summary, "IBKR value over 1 month: €1,000.00 to €1,048.00, +4.80%");
+  assert.deepEqual(spark.rows, [{ when: "Sep 1, 2026", text: "€1,000.00" }, { when: "Sep 3, 2026", text: "€1,048.00" }]);
   assert.equal(netWorthSpark(history("1000")), null);
   assert.equal(netWorthSpark(failed("failed")), null);
 
@@ -397,6 +400,10 @@ test("vitals guards: unreadable services fail, an unreadable live host counts as
   assert.equal(readServices({ services: [null], disks: [] }), null);
   assert.equal(readServices({ services: [], disks: [{ label: "x" }] }), null);
   assert.equal(readServices([]), null);
+  const odd = readServices({ services: [], disks: [{ ...disk(61), used_percent: "61", total_bytes: null }] });
+  assert.equal(odd.disks[0].used_percent, undefined);
+  assert.equal(odd.disks[0].total_bytes, undefined);
+  assert.equal(odd.disks[0].free_bytes, 39 * GB);
   const live = registry().value;
   assert.deepEqual(readLiveHost(live), live);
   assert.deepEqual(readLiveHost({ live_host: { uptime_seconds: "1" } }), {});
@@ -433,4 +440,8 @@ test("a tile link has one name with every visible line and the chart summary", (
   assert.equal(tileName(memeCard(LOADING, NOW)), "Memecoin. Paper. Loading");
   assert.equal(tileName(memeCard(meme({ report: false }), NOW)), "Memecoin. Paper. No report yet. A tick runs every minute. Starting");
   assert.match(tileName(netWorthCard(total([]), NOW), "IBKR value over 1 month"), /Not set up\. IBKR value over 1 month$/);
+});
+
+test("the Overview reloads its other reads well before they would turn stale", () => {
+  assert.ok(REST_REFRESH_MS > 0 && REST_REFRESH_MS * 3 <= STALE_AFTER_MS);
 });

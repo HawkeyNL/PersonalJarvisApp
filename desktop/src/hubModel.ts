@@ -248,8 +248,20 @@ export function netWorthCard(source: Availability<PortfolioTotal>, now: number):
   });
 }
 
-/** A small line chart: its values (oldest first), a visible caption and a spoken summary. */
-export type Spark = { values: number[]; caption: string; summary: string };
+/** How often the Overview reloads its non-vitals reads while in view and
+ *  unlocked. Well under STALE_AFTER_MS, so fresh data never shows "Stale"
+ *  just because the clock moved on (tested). */
+export const REST_REFRESH_MS = 3 * 60_000;
+
+/** A small line chart: its values (oldest first), a visible caption, a
+ *  summary, and one row per point (date · money) for the values disclosure. */
+export type Spark = { values: number[]; caption: string; summary: string; rows: { when: string; text: string }[] };
+
+/** "Sep 1, 2026" for a daily point; read in UTC, so a midnight-UTC point keeps its day. */
+const pointDay = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? DASH : d.toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+};
 
 /** IBKR's value over NET_WORTH_RANGE for under the net worth; null below two readable points. */
 export function netWorthSpark(source: Availability<PortfolioHistory>): Spark | null {
@@ -263,6 +275,7 @@ export function netWorthSpark(source: Availability<PortfolioHistory>): Spark | n
     values: points.map((p) => chartNumber(p.value)!),
     caption: `IBKR, ${NET_WORTH_RANGE}`,
     summary: `IBKR value over 1 month: ${formatMoney(first, currency)} to ${formatMoney(last, currency)}, ${changePercent(first, last)}`,
+    rows: points.map((p) => ({ when: pointDay(p.t), text: formatMoney(p.value, currency) })),
   };
 }
 
@@ -316,7 +329,13 @@ export function readServices(x: unknown): ServicesResponse | null {
   if (!isObject(x) || !Array.isArray(x.services) || !Array.isArray(x.disks)) return null;
   if (!x.services.every((s) => isObject(s) && typeof s.state === "string")) return null;
   if (!x.disks.every((d) => isObject(d) && typeof d.label === "string" && typeof d.state === "string")) return null;
-  return x as unknown as ServicesResponse;
+  // A disk number that is not a finite number (null, a string) counts as unknown, never coerced.
+  const disks = x.disks.map((d) => {
+    const disk = { ...(d as Record<string, unknown>) };
+    for (const key of ["used_percent", "total_bytes", "free_bytes"]) if (!isNum(disk[key])) delete disk[key];
+    return disk;
+  });
+  return { ...x, disks } as unknown as ServicesResponse;
 }
 
 /** The registry's live host for the tile; a live host this build cannot read

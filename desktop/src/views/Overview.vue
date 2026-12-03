@@ -13,15 +13,16 @@ import { pairingRequests } from "../pairingApprovals";
 import { readHistory, type PortfolioHistory } from "../trading";
 import {
   TONE_BADGE, dailyCostSummary, dailyEur, jobsCard, jobsWithMorning, memeCard, netWorthCard, netWorthSpark, nodeCard,
-  readLiveHost, readServices, readSpend, sparkPoints, spendCard, tileName, waitingSummary,
+  REST_REFRESH_MS, readLiveHost, readServices, readSpend, sparkPoints, spendCard, tileName, waitingSummary,
   type Availability, type ServicesResponse, type SpendUsage, type Tile,
 } from "../hubModel";
 
 // Overview: one tile per area, each a link to its page. Every tile has its
 // own reads, so one failing read never blanks another tile. All reads run in
-// parallel on open and on Refresh; only the Home Node vitals poll, every 30 s
-// while the page is in view and the app is unlocked. Chat stays the landing
-// page (/); this is its own entry.
+// parallel on open and on Refresh. While the page is in view and the app is
+// unlocked, the Home Node vitals poll every 30 s and the other reads every
+// REST_REFRESH_MS; both reload on becoming visible or unlocked. Chat stays the
+// landing page (/); this is its own entry.
 
 const LOADING = { state: "loading" } as const;
 const total = ref<Availability<PortfolioTotal>>(LOADING);
@@ -88,27 +89,35 @@ const refreshing = ref(false);
 async function refreshAll(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
-  await Promise.all([...loadVitals, ...loadRest].map((load) => load()));
-  now.value = Date.now();
-  updated.value = new Date();
-  refreshing.value = false;
+  try {
+    await Promise.all([...loadVitals, ...loadRest].map((load) => load()));
+    now.value = Date.now();
+    updated.value = new Date();
+  } finally {
+    refreshing.value = false;
+  }
 }
 
-// Vitals only, while in view and unlocked; never two at once.
-const vitals = autoRefresher(async () => {
-  await Promise.all(loadVitals.map((load) => load()));
+// Each runs while in view and unlocked, never two at once, and ticks again on
+// becoming active (back in view, unlocked).
+const poll = (loads: (() => Promise<void>)[], everyMs: number) => autoRefresher(async () => {
+  await Promise.all(loads.map((load) => load()));
   now.value = Date.now();
-}, 30_000);
-const syncVitals = () => vitals.setActive(document.visibilityState === "visible" && !locked.value);
-watch(locked, syncVitals);
+}, everyMs);
+const pollers = [poll(loadVitals, 30_000), poll(loadRest, REST_REFRESH_MS)];
+const syncPolling = () => {
+  const on = document.visibilityState === "visible" && !locked.value;
+  for (const p of pollers) p.setActive(on);
+};
+watch(locked, syncPolling);
 onMounted(() => {
   void refreshAll();
-  document.addEventListener("visibilitychange", syncVitals);
-  syncVitals();
+  document.addEventListener("visibilitychange", syncPolling);
+  syncPolling();
 });
 onUnmounted(() => {
-  document.removeEventListener("visibilitychange", syncVitals);
-  vitals.setActive(false);
+  document.removeEventListener("visibilitychange", syncPolling);
+  for (const p of pollers) p.setActive(false);
 });
 
 // ---- tiles ----------------------------------------------------------------
@@ -190,15 +199,24 @@ const waitingName = computed(() =>
             <svg :viewBox="`0 0 ${SPARK_W} ${SPARK_H}`" preserveAspectRatio="none" class="ov-spark" aria-hidden="true">
               <polyline :points="sparkPoints(spark.values, SPARK_W, SPARK_H)" vector-effect="non-scaling-stroke" />
             </svg>
-            <span class="t-xs t-2">{{ spark.caption }}</span>
+            <span class="t-xs t-2">{{ spark.caption }} · {{ spark.summary }}</span>
           </span>
           <svg v-if="t.chart === 'bars'" :viewBox="`0 0 ${bars.length * 4} ${BAR_H}`" preserveAspectRatio="none"
             class="ov-bars" aria-hidden="true">
-            <rect v-for="b in bars" :key="b.day" :x="b.x" :y="BAR_H - b.h" width="3" :height="b.h" />
+            <rect v-for="(b, i) in bars" :key="i" :x="b.x" :y="BAR_H - b.h" width="3" :height="b.h" />
           </svg>
           <span v-if="t.tile.note" class="t-sm ov-note">{{ t.tile.note }}</span>
           <span class="badge ov-status" :class="TONE_BADGE[t.tile.tone]"><span class="dot" aria-hidden="true"></span>{{ t.tile.status }}</span>
         </RouterLink>
+        <details v-if="t.chart === 'spark' && spark" class="ov-values">
+          <summary>Show values</summary>
+          <ul><li v-for="(row, i) in spark.rows" :key="i">{{ row.when }} · {{ row.text }}</li></ul>
+        </details>
+        <details v-if="t.chart === 'bars'" class="ov-values">
+          <summary>Show values</summary>
+          <p>Only days with usage are listed.</p>
+          <ul><li v-for="(b, i) in bars" :key="i">{{ b.day }} · {{ b.text }}</li></ul>
+        </details>
       </li>
     </ul>
 
@@ -214,7 +232,7 @@ const waitingName = computed(() =>
   margin: 0; padding: 0; list-style: none;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 16px;
 }
-.ov-grid > li { display: flex; min-width: 0; }
+.ov-grid > li { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .ov-wide { grid-column: 1 / -1; }
 .ov-tile {
   flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px;
@@ -235,6 +253,10 @@ const waitingName = computed(() =>
 .ov-spark polyline { fill: none; stroke: var(--accent-solid); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .ov-bars { width: 100%; height: 28px; }
 .ov-bars rect { fill: var(--accent-solid); }
+.ov-values { color: var(--text-secondary); font-size: 12px; }
+.ov-values summary { cursor: pointer; width: max-content; }
+.ov-values p { margin: 8px 0 0; }
+.ov-values ul { padding-left: 18px; line-height: 1.8; }
 .ov-quiet {
   display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 40px;
   text-decoration: none; border-radius: var(--r-md);
