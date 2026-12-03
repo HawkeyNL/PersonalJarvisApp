@@ -4,7 +4,8 @@ import test from "node:test";
 import {
   CHANGED_ELSEWHERE, FULL_TEXT, HEALTH_REVIEW_NEEDS_CORE, INVALID_TEXT, KIND_DETAIL, KIND_LABEL, NEEDS_CORE, NEW_KINDS, cadencesFor, PAUSED_AFTER_FAILURES, RUN_NOW_REFUSED, countText, dateText, deleteFailureText, deleteNote,
   draftIssue, errorText, failureOf, failureText, isFinished, jobPatch, jobTitle, latestStart, minuteToTime, newDraft, newJob, nextRunText,
-  ordinal, originText, ownerJobCount, readJobAnswer, readJobList, readRunDetail, readRuns, runFinished, runNowFailureText, runsText,
+  lastResult, ordinal, originText, ownerJobCount, readJobAnswer, readJobList, readRunDetail, readRuns, runFinished, runNowFailureText, runStats,
+  runStatsText, runsText,
   scheduleText, stateBadge, timeToMinute, toDraft, todayInZone, unsupportedText, writeFailureText, zonedText,
 } from "../src/jobs.ts";
 
@@ -399,4 +400,48 @@ test("an older Core and refusals get fixed wording", () => {
   assert.equal(deleteFailureText(apiError(409)), CHANGED_ELSEWHERE);
   assert.match(deleteFailureText({ name: "NetworkError" }), /unknown whether the job was deleted/);
   assert.equal(deleteFailureText(apiError(503)), `Not deleted. ${failureText("unavailable")}`);
+});
+
+// Newest first, as Core lists runs: minute i is i minutes before 07:30.
+const marks = (...statuses) => statuses.map((status, i) => ({ status, started_at: `2026-12-01T07:${String(30 - i).padStart(2, "0")}:00Z` }));
+
+test("run stats: all ok, mixed, running only, unknown and empty", () => {
+  const ok = runStats(marks("ok", "ok", "ok"));
+  assert.deepEqual([ok.ok, ok.finished, ok.lastFailedAt], [3, 3, null]);
+  assert.equal(runStatsText(ok), "3 of 3 ok");
+
+  const mixed = runStats(marks("running", "ok", "failed", "missed", "ok", "partial", "interrupted", "failed"));
+  assert.deepEqual([mixed.ok, mixed.finished, mixed.counts.running, mixed.counts.failed], [2, 7, 1, 2]);
+  assert.equal(mixed.lastFailedAt, "2026-12-01T07:28:00Z", "the newest failed run");
+  assert.equal(runStatsText(mixed), "2 of 7 ok, 1 partial, 2 failed, 1 missed, 1 interrupted, 1 running");
+
+  const running = runStats(marks("running"));
+  assert.deepEqual([running.ok, running.finished, running.lastFailedAt], [0, 0, null], "running is neither ok nor failed");
+  assert.equal(runStatsText(running), "No finished runs, 1 running");
+
+  const unknown = runStats(marks("ok", "skipped", "ok"));
+  assert.deepEqual([unknown.ok, unknown.finished, unknown.counts.other], [2, 2, 1]);
+  assert.equal(runStatsText(unknown), "2 of 2 ok, 1 unknown");
+
+  const empty = runStats([]);
+  assert.deepEqual([empty.shown, empty.ok, empty.finished, empty.lastFailedAt], [[], 0, 0, null]);
+  assert.equal(runStatsText(empty), "No runs yet");
+});
+
+test("run stats keep the newest 20 runs only", () => {
+  const runs = marks(...Array(20).fill("ok"), "failed", "failed");
+  const stats = runStats(runs);
+  assert.equal(stats.shown.length, 20);
+  assert.equal(stats.shown[0], runs[0], "newest first, as Core lists them");
+  assert.deepEqual([stats.ok, stats.finished, stats.lastFailedAt], [20, 20, null], "the two older failures are left out");
+  assert.equal(runStatsText(stats), "20 of 20 ok");
+});
+
+test("the morning check's last result comes from its newest finished run", () => {
+  const r = (status, priorities = 0, summary = null) => ({ status, priorities: Array(priorities).fill({}), summary });
+  assert.deepEqual(lastResult([r("ok")]), { text: "OK", summary: null });
+  assert.deepEqual(lastResult([r("ok", 1, "One thing")]), { text: "OK · 1 priority", summary: "One thing" });
+  assert.deepEqual(lastResult([r("running"), r("partial", 3, "Three"), r("ok")]), { text: "Partial · 3 priorities", summary: "Three" });
+  assert.deepEqual(lastResult([r("running")]), { text: "Running", summary: null }, "only a running run");
+  assert.equal(lastResult([]), null);
 });

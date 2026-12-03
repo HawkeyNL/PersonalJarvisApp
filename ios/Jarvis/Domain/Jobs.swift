@@ -80,6 +80,51 @@ enum JobRunStatus: String, Decodable {
         case .interrupted: "Interrupted"
         }
     }
+
+    /// The run strip's mark, so a cell never relies on colour alone (desktop RUN_STATUS_GLYPH).
+    var glyph: String {
+        switch self {
+        case .running: "…"
+        case .ok: "✓"
+        case .partial: "◐"
+        case .failed: "✕"
+        case .missed: "○"
+        case .interrupted: "!"
+        }
+    }
+}
+
+/// One run in a job's health strip: Core's status word, maybe one this app does not know, and
+/// when it started.
+struct RunMark: Equatable {
+    let status: String
+    let startedAt: String
+    /// Nil for a status this app does not know.
+    var known: JobRunStatus? { JobRunStatus(rawValue: status) }
+}
+
+/// The morning check's last result on the list (`Jobs.lastResult`).
+struct LastResult: Equatable {
+    let text: String
+    let summary: String?
+}
+
+/// Health of a job's newest runs (`Jobs.runStats`).
+struct RunStats {
+    static let notOK: [JobRunStatus] = [.partial, .failed, .missed, .interrupted]
+
+    /// Newest first, at most `Jobs.runsShown`.
+    let shown: [RunMark]
+    let counts: [JobRunStatus: Int]
+    /// Runs of a status this app does not know.
+    let other: Int
+    /// When the newest failed run started; nil without one.
+    let lastFailedAt: String?
+
+    func count(_ status: JobRunStatus) -> Int { counts[status] ?? 0 }
+    var ok: Int { count(.ok) }
+    /// Finished runs of a known status; running and unknown ones count towards neither ok nor this.
+    var finished: Int { ok + RunStats.notOK.reduce(0) { $0 + count($1) } }
 }
 
 /// A job as Core lists it. Fields an older Core leaves out are optional; fields this app
@@ -485,6 +530,37 @@ enum Jobs {
     }
 
     static func valid(_ list: JobRunList) -> Bool { list.count <= 50 }
+
+    // MARK: Run health (desktop runStats)
+
+    /// `runs` newest first, as Core lists them; the strip keeps the newest `runsShown`.
+    static func runStats(_ runs: [RunMark]) -> RunStats {
+        let shown = Array(runs.prefix(runsShown))
+        let known = shown.compactMap(\.known)
+        return RunStats(shown: shown, counts: Dictionary(known.map { ($0, 1) }, uniquingKeysWith: +), other: shown.count - known.count,
+                        lastFailedAt: shown.first(where: { $0.known == .failed })?.startedAt)
+    }
+
+    /// "18 of 20 ok, 1 failed, 1 missed": the strip's one summary, also what VoiceOver reads.
+    static func runStatsText(_ stats: RunStats) -> String {
+        guard !stats.shown.isEmpty else { return "No runs yet" }
+        var parts = [stats.finished > 0 ? "\(stats.ok) of \(stats.finished) ok" : "No finished runs"]
+        for status in RunStats.notOK where stats.count(status) > 0 { parts.append("\(stats.count(status)) \(status.label.lowercased())") }
+        if stats.other > 0 { parts.append("\(stats.other) unknown") }
+        if stats.count(.running) > 0 { parts.append("\(stats.count(.running)) running") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The morning check's last result on the list, from its newest finished run: "OK · 3
+    /// priorities" and its summary. "Running" while only a running run exists; nil without runs.
+    static func lastResult(_ runs: [JobRun]) -> LastResult? {
+        guard let run = runs.first(where: { $0.status != .running }) else {
+            return runs.isEmpty ? nil : LastResult(text: JobRunStatus.running.label, summary: nil)
+        }
+        let count = run.priorities?.count ?? 0
+        let text = [run.status.label, count > 0 ? "\(count) \(count == 1 ? "priority" : "priorities")" : nil].compactMap { $0 }.joined(separator: " · ")
+        return LastResult(text: text, summary: run.summary)
+    }
 
     // MARK: Schedule in words
 

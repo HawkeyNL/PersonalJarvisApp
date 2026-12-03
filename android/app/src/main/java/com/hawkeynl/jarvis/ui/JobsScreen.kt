@@ -1,13 +1,18 @@
 package com.hawkeynl.jarvis.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,9 +33,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,6 +64,7 @@ import com.hawkeynl.jarvis.network.PAUSED_AFTER_FAILURES_NOTE
 import com.hawkeynl.jarvis.network.Priority
 import com.hawkeynl.jarvis.network.Roadmap
 import com.hawkeynl.jarvis.network.RunDetail
+import com.hawkeynl.jarvis.network.RunMark
 import com.hawkeynl.jarvis.network.RunStatus
 import com.hawkeynl.jarvis.network.SINGLETON_KINDS
 import com.hawkeynl.jarvis.network.WEEKDAYS
@@ -72,6 +81,8 @@ import com.hawkeynl.jarvis.network.jobFailureOf
 import com.hawkeynl.jarvis.network.jobFailureText
 import com.hawkeynl.jarvis.network.jobPatch
 import com.hawkeynl.jarvis.network.jobTitle
+import com.hawkeynl.jarvis.network.LastResult
+import com.hawkeynl.jarvis.network.lastResult
 import com.hawkeynl.jarvis.network.newDraft
 import com.hawkeynl.jarvis.network.newJob
 import com.hawkeynl.jarvis.network.nextRunText
@@ -79,6 +90,8 @@ import com.hawkeynl.jarvis.network.ordinal
 import com.hawkeynl.jarvis.network.originText
 import com.hawkeynl.jarvis.network.ownerJobCount
 import com.hawkeynl.jarvis.network.runNowFailureText
+import com.hawkeynl.jarvis.network.runStats
+import com.hawkeynl.jarvis.network.runStatsText
 import com.hawkeynl.jarvis.network.runsText
 import com.hawkeynl.jarvis.network.scheduleText
 import com.hawkeynl.jarvis.network.stateText
@@ -133,7 +146,8 @@ internal fun rememberLatest(): Latest {
     return remember(scope) { Latest(scope) }
 }
 
-private data class JobRow(val job: Job, val last: JobRun?, val lastLoaded: Boolean)
+/** [result]: the morning check's last result, from the runs already read for [last]. */
+private data class JobRow(val job: Job, val last: JobRun?, val lastLoaded: Boolean, val result: LastResult? = null)
 private data class JobsOverview(val list: JobList, val rows: List<JobRow>)
 
 @Composable
@@ -156,7 +170,10 @@ private fun JobListPage(actions: JarvisViewModel, back: () -> Unit, open: (Strin
         // ponytail: one runs read per job for its newest run, in parallel; Core keeps at most 100 jobs.
         val runs = coroutineScope { list.value.jobs.map { job -> async { actions.jobs { e, t -> jobRuns(e, t, job.id) } } }.awaitAll() }
         if (runs.any { it == null }) return
-        val rows = list.value.jobs.zip(runs) { job, r -> JobRow(job, (r as? ApiResult.Success)?.value?.firstOrNull(), r is ApiResult.Success) }
+        val rows = list.value.jobs.zip(runs) { job, r ->
+            val read = (r as? ApiResult.Success)?.value
+            JobRow(job, read?.firstOrNull(), r is ApiResult.Success, read?.takeIf { job.kind == JobKind.HEALTH_REVIEW }?.let(::lastResult))
+        }
         overview = JobsOverview(list.value, rows)
         failure = null
     }
@@ -270,6 +287,16 @@ private fun JobCard(row: JobRow, open: () -> Unit) {
             !row.lastLoaded -> FactRow("Last run", "Could not be loaded")
             last == null -> FactRow("Last run", "Not run yet")
             else -> FactRow("Last run", "${zonedText(last.startedAt)} · ${last.status.label}", runTone(last.status))
+        }
+        row.result?.let { result ->
+            ListDivider()
+            FactRow("Last result", result.text)
+            result.summary?.let {
+                Text(
+                    it, Modifier.padding(start = JvSpace.lg, end = JvSpace.lg, bottom = JvSpace.md), color = JvTheme.colors.textSecondary,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -418,6 +445,7 @@ private fun JobPage(id: String, actions: JarvisViewModel, back: () -> Unit, open
                         onRetry = if (busy) null else ({ latest.launch { load() } }),
                     )
                 } else {
+                    if (list.isNotEmpty()) RunHealth(list)
                     ActivityList(
                         "Runs",
                         list.map { run ->
@@ -709,6 +737,41 @@ private fun SwitchRow(text: String, checked: Boolean, onChange: (Boolean) -> Uni
 @Composable
 internal fun Warning(text: String) {
     Text(text, color = JvTheme.colors.negativeText, style = MaterialTheme.typography.bodyMedium)
+}
+
+/** The newest runs as a strip, oldest to newest, each cell a glyph with its status in words, and
+ *  one summary line (desktop Job.vue). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RunHealth(runs: List<JobRun>) {
+    val stats = runStats(runs.map { RunMark(it.status.wire, it.startedAt) })
+    val summary = runStatsText(stats)
+    ListSection(null) {
+        Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(JvSpace.xs),
+                verticalArrangement = Arrangement.spacedBy(JvSpace.xs),
+            ) {
+                stats.shown.asReversed().forEach { mark ->
+                    val status = mark.known
+                    val tone = status?.let(::runTone) ?: Tone.IDLE
+                    val label = status?.label ?: "Unknown"
+                    Box(
+                        Modifier.sizeIn(minWidth = 24.dp, minHeight = 24.dp).clip(JvShapes.sm).background(toneSubtle(tone))
+                            .clearAndSetSemantics { contentDescription = "$label, ${zonedText(mark.startedAt)}" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            status?.glyph ?: "?", color = if (tone == Tone.IDLE) JvTheme.colors.textPrimary else toneTextColor(tone),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+            Text("$summary.", style = MaterialTheme.typography.bodyMedium)
+            MutedText(stats.lastFailedAt?.let { "Last failed ${zonedText(it)}." } ?: "No failed runs.")
+        }
+    }
 }
 
 /** Desktop RUN_STATUS_TONE; the label always carries the meaning too. */

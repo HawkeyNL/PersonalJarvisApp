@@ -465,6 +465,61 @@ final class JobsTests: XCTestCase {
         XCTAssertEqual(Jobs.privacyHint,
                        "It leaves your Home Node as a web search, so leave out personal or financial details and symbols you hold.")
     }
+
+    /// Newest first, as Core lists runs: run i started i minutes before 07:30.
+    private func marks(_ statuses: [String]) -> [RunMark] {
+        statuses.enumerated().map { i, status in RunMark(status: status, startedAt: String(format: "2026-12-01T07:%02d:00Z", 30 - i)) }
+    }
+
+    func testRunStatsCountAllOkMixedRunningUnknownAndEmpty() {
+        let ok = Jobs.runStats(marks(["ok", "ok", "ok"]))
+        XCTAssertEqual([ok.ok, ok.finished], [3, 3])
+        XCTAssertNil(ok.lastFailedAt)
+        XCTAssertEqual(Jobs.runStatsText(ok), "3 of 3 ok")
+
+        let mixed = Jobs.runStats(marks(["running", "ok", "failed", "missed", "ok", "partial", "interrupted", "failed"]))
+        XCTAssertEqual([mixed.ok, mixed.finished, mixed.count(.running), mixed.count(.failed)], [2, 7, 1, 2])
+        XCTAssertEqual(mixed.lastFailedAt, "2026-12-01T07:28:00Z", "the newest failed run")
+        XCTAssertEqual(Jobs.runStatsText(mixed), "2 of 7 ok, 1 partial, 2 failed, 1 missed, 1 interrupted, 1 running")
+
+        // Running counts towards neither ok nor failed.
+        let running = Jobs.runStats(marks(["running"]))
+        XCTAssertEqual([running.ok, running.finished], [0, 0])
+        XCTAssertNil(running.lastFailedAt)
+        XCTAssertEqual(Jobs.runStatsText(running), "No finished runs, 1 running")
+
+        let unknown = Jobs.runStats(marks(["ok", "skipped", "ok"]))
+        XCTAssertEqual([unknown.ok, unknown.finished, unknown.other], [2, 2, 1])
+        XCTAssertEqual(Jobs.runStatsText(unknown), "2 of 2 ok, 1 unknown")
+
+        let empty = Jobs.runStats([])
+        XCTAssertEqual([empty.shown.count, empty.ok, empty.finished, empty.other], [0, 0, 0, 0])
+        XCTAssertNil(empty.lastFailedAt)
+        XCTAssertEqual(Jobs.runStatsText(empty), "No runs yet")
+    }
+
+    func testRunStatsKeepTheNewest20RunsOnly() {
+        let runs = marks(Array(repeating: "ok", count: 20) + ["failed", "failed"])
+        let stats = Jobs.runStats(runs)
+        XCTAssertEqual(stats.shown.count, Jobs.runsShown)
+        XCTAssertEqual(stats.shown.first, runs.first, "newest first, as Core lists them")
+        XCTAssertEqual([stats.ok, stats.finished], [20, 20])
+        XCTAssertNil(stats.lastFailedAt, "the two older failures are left out")
+        XCTAssertEqual(Jobs.runStatsText(stats), "20 of 20 ok")
+    }
+
+    func testTheMorningChecksLastResultComesFromItsNewestFinishedRun() throws {
+        func run(_ overrides: [String: Any]) throws -> JobRun { try XCTUnwrap(runs(#"{"runs":[\#(runJSON(overrides))]}"#)?.runs.first) }
+        let two = try run([:])
+        XCTAssertEqual(Jobs.lastResult([two]), LastResult(text: "OK · 2 priorities", summary: "<b>Two</b> fixes"))
+        let none = try run(["priorities": [[String: Any]](), "summary": NSNull()])
+        XCTAssertEqual(Jobs.lastResult([none]), LastResult(text: "OK", summary: nil))
+        let running = try run(["status": "running", "summary": NSNull()])
+        let partial = try run(["status": "partial", "summary": "One", "priorities": [["ref": "a1", "rank": 1, "reason": "a"]] as [[String: Any]]])
+        XCTAssertEqual(Jobs.lastResult([running, partial, two]), LastResult(text: "Partial · 1 priority", summary: "One"))
+        XCTAssertEqual(Jobs.lastResult([running]), LastResult(text: "Running", summary: nil), "only a running run")
+        XCTAssertNil(Jobs.lastResult([]))
+    }
 }
 
 /// Job writes through the app model against a fixture Core: the lock and session gates.

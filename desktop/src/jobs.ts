@@ -64,6 +64,10 @@ export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
 export const RUN_STATUS_TONE: Record<RunStatus, "" | "pos" | "acc" | "neg" | "dng"> = {
   running: "acc", ok: "pos", partial: "neg", failed: "dng", missed: "", interrupted: "neg",
 };
+/** A glyph per status for the run strip, so a cell never relies on colour alone. */
+export const RUN_STATUS_GLYPH: Record<RunStatus, string> = {
+  running: "…", ok: "✓", partial: "◐", failed: "✕", missed: "○", interrupted: "!",
+};
 
 export type Params = {
   roadmap_id: string | null; title: string | null; instruction: string | null; text: string | null;
@@ -331,6 +335,53 @@ export function zonedText(iso: string): string {
 export function dayText(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "an unknown day" : d.toLocaleDateString("en-GB", { timeZone: TIME_ZONE, day: "numeric", month: "short" });
+}
+
+// ---- run health --------------------------------------------------------------
+
+/** The runs a job's health strip shows: Core's newest 20. */
+export const STRIP_RUNS = 20;
+const NOT_OK = ["partial", "failed", "missed", "interrupted"] as const;
+type RunMark = { status: string; started_at: string };
+export type RunStats<R extends RunMark = RunMark> = {
+  /** Newest first, at most STRIP_RUNS. */
+  shown: R[];
+  ok: number;
+  /** Finished runs of a known status: ok plus the NOT_OK ones. Running and other runs are left out. */
+  finished: number;
+  counts: Record<RunStatus | "other", number>;
+  /** When the newest `failed` run started; null without one. */
+  lastFailedAt: string | null;
+};
+
+/** Health of a job's newest runs (Core lists them newest first). A running run counts
+ *  towards neither ok nor finished; a status this build does not know counts as other. */
+export function runStats<R extends RunMark>(runs: readonly R[]): RunStats<R> {
+  const shown = runs.slice(0, STRIP_RUNS);
+  const counts: RunStats["counts"] = { running: 0, ok: 0, partial: 0, failed: 0, missed: 0, interrupted: 0, other: 0 };
+  for (const r of shown) counts[has(RUN_STATUSES, r.status) ? (r.status as RunStatus) : "other"]++;
+  const finished = counts.ok + NOT_OK.reduce((n, s) => n + counts[s], 0);
+  return { shown, ok: counts.ok, finished, counts, lastFailedAt: shown.find((r) => r.status === "failed")?.started_at ?? null };
+}
+
+/** "18 of 20 ok, 1 failed, 1 missed": the strip's one summary, also its accessible name. */
+export function runStatsText(s: RunStats): string {
+  if (!s.shown.length) return "No runs yet";
+  const parts = [s.finished ? `${s.ok} of ${s.finished} ok` : "No finished runs"];
+  for (const status of NOT_OK) if (s.counts[status]) parts.push(`${s.counts[status]} ${RUN_STATUS_LABEL[status].toLowerCase()}`);
+  if (s.counts.other) parts.push(`${s.counts.other} unknown`);
+  if (s.counts.running) parts.push(`${s.counts.running} running`);
+  return parts.join(", ");
+}
+
+export type LastResult = { text: string; summary: string | null };
+/** The morning check's last result on the list, from its newest finished run: "OK · 3
+ *  priorities" and its summary. "Running" while only a running run exists; null without runs. */
+export function lastResult(runs: readonly Pick<Run, "status" | "priorities" | "summary">[]): LastResult | null {
+  const run = runs.find((r) => r.status !== "running");
+  if (!run) return runs.length ? { text: RUN_STATUS_LABEL.running, summary: null } : null;
+  const n = run.priorities.length;
+  return { text: [RUN_STATUS_LABEL[run.status], n ? `${n} ${n === 1 ? "priority" : "priorities"}` : ""].filter(Boolean).join(" · "), summary: run.summary };
 }
 
 // ---- job state wording -------------------------------------------------------

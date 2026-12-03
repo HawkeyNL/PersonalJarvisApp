@@ -5,9 +5,9 @@ import NavIcon from "../components/NavIcon.vue";
 import PageShell from "../components/PageShell.vue";
 import JobForm from "../components/jobs/JobForm.vue";
 import {
-  KIND_DETAIL, KIND_LABEL, NOT_CONFIGURED_TEXT, NOT_CONFIRMED, RUN_STATUS_LABEL, RUN_STATUS_TONE, TIMES_IN_ZONE, TRIGGER_LABEL,
+  KIND_DETAIL, KIND_LABEL, NOT_CONFIGURED_TEXT, NOT_CONFIRMED, RUN_STATUS_GLYPH, RUN_STATUS_LABEL, RUN_STATUS_TONE, TIMES_IN_ZONE, TRIGGER_LABEL,
   deleteFailureText, deleteNote, errorText, failureOf, failureText, jobPatch, jobTitle, originText, readJobAnswer, readJobList, readRuns,
-  runNowFailureText, runsText, scheduleText, stateBadge, toDraft, todayInZone, writeFailureText, zonedText,
+  runNowFailureText, runStats, runStatsText, runsText, scheduleText, stateBadge, toDraft, todayInZone, writeFailureText, zonedText,
   type Draft, type Failure, type Job, type JobPatch, type Run,
 } from "../jobs";
 import { coalesce } from "../coalesce";
@@ -24,6 +24,7 @@ const job = ref<Job | null>(null);
 const configured = ref(true);
 const failure = ref<Failure | null>(null);
 const runs = ref<Run[] | null>(null);
+const stats = computed(() => runStats(runs.value ?? []));
 const notice = ref("");
 const busy = ref(false);
 const today = todayInZone();
@@ -197,17 +198,32 @@ watch(notice, async (n) => { if (n) { await nextTick(); noticeEl.value?.focus();
         <h2 id="jb-runs">Runs</h2>
         <p v-if="runs === null" class="t-sm" role="alert">Could not load the runs. <button type="button" class="btn btn-secondary btn-sm" @click="load">Try again</button></p>
         <p v-else-if="!runs.length" class="t-sm t-2">No runs yet.</p>
-        <table v-else class="tbl">
-          <thead><tr><th scope="col">Started</th><th scope="col">How</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
-          <tbody>
-            <tr v-for="run in runs" :key="run.id">
-              <td class="n"><RouterLink :to="`/jobs/runs/${run.id}`">{{ zonedText(run.started_at) }}</RouterLink></td>
-              <td>{{ TRIGGER_LABEL[run.trigger] }}</td>
-              <td><span class="badge" :class="RUN_STATUS_TONE[run.status]">{{ RUN_STATUS_LABEL[run.status] }}</span></td>
-              <td class="t-sm t-2 jb-wrap">{{ run.error_code ? errorText(run.error_code, run.kind) : run.priorities.length ? `${run.priorities.length} priorities` : "" }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <template v-else>
+          <!-- Oldest to newest, left to right; each cell has a glyph and its status in words. -->
+          <ol class="jb-strip" role="list" :aria-label="`Newest ${stats.shown.length} runs: ${runStatsText(stats)}`">
+            <li
+              v-for="run in [...stats.shown].reverse()" :key="run.id" class="badge" :class="RUN_STATUS_TONE[run.status]"
+            >
+              <span aria-hidden="true">{{ RUN_STATUS_GLYPH[run.status] }}</span>
+              <span class="jb-sr">{{ RUN_STATUS_LABEL[run.status] }}, {{ zonedText(run.started_at) }}</span>
+            </li>
+          </ol>
+          <p class="t-sm">
+            {{ runStatsText(stats) }}.
+            <span class="t-2">{{ stats.lastFailedAt ? `Last failed ${zonedText(stats.lastFailedAt)}.` : "No failed runs." }}</span>
+          </p>
+          <table class="tbl">
+            <thead><tr><th scope="col">Started</th><th scope="col">How</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+            <tbody>
+              <tr v-for="run in runs" :key="run.id">
+                <td class="n"><RouterLink :to="`/jobs/runs/${run.id}`">{{ zonedText(run.started_at) }}</RouterLink></td>
+                <td>{{ TRIGGER_LABEL[run.trigger] }}</td>
+                <td><span class="badge" :class="RUN_STATUS_TONE[run.status]">{{ RUN_STATUS_LABEL[run.status] }}</span></td>
+                <td class="t-sm t-2 jb-wrap">{{ run.error_code ? errorText(run.error_code, run.kind) : run.priorities.length ? `${run.priorities.length} priorities` : "" }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
         <p v-if="runs?.length" class="t-xs t-2">The 20 newest runs. Core keeps runs for 180 days.</p>
       </section>
 
@@ -238,4 +254,6 @@ p, h2, h3 { margin: 0; }
 .jb-error { padding: 12px 16px; border-radius: var(--r-lg); background: var(--danger-subtle); color: var(--danger-text); }
 .jb-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .jb-wrap { overflow-wrap: anywhere; }
+.jb-strip { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.jb-strip > .badge { min-width: 24px; padding: 0; justify-content: center; }
 </style>

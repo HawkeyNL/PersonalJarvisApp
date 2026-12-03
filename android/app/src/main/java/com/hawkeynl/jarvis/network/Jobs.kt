@@ -58,9 +58,10 @@ fun cadencesOf(kind: JobKind): List<Cadence> =
 
 val WEEKDAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
-enum class RunStatus(val wire: String, val label: String) {
-    RUNNING("running", "Running"), OK("ok", "OK"), PARTIAL("partial", "Partial"), FAILED("failed", "Failed"),
-    MISSED("missed", "Missed"), INTERRUPTED("interrupted", "Interrupted"),
+/** [glyph]: the run strip's mark, so a cell never relies on colour alone (desktop RUN_STATUS_GLYPH). */
+enum class RunStatus(val wire: String, val label: String, val glyph: String) {
+    RUNNING("running", "Running", "…"), OK("ok", "OK", "✓"), PARTIAL("partial", "Partial", "◐"), FAILED("failed", "Failed", "✕"),
+    MISSED("missed", "Missed", "○"), INTERRUPTED("interrupted", "Interrupted", "!"),
 }
 
 /** The kind's parameters; only the kind's own are set. */
@@ -324,6 +325,56 @@ fun stateText(job: Job): String = when {
     job.pausedAfterFailures -> PAUSED_AFTER_FAILURES
     isFinished(job) -> "Finished"
     else -> "Paused"
+}
+
+// ---- run health (desktop runStats) ---------------------------------------
+
+/** The runs a job's health strip shows: Core's newest 20. */
+const val STRIP_RUNS = 20
+private val NOT_OK = listOf(RunStatus.PARTIAL, RunStatus.FAILED, RunStatus.MISSED, RunStatus.INTERRUPTED)
+
+/** One run in the strip: Core's status word, maybe one this build does not know, and when it started. */
+data class RunMark(val status: String, val startedAt: String) {
+    /** Null for a status this build does not know. */
+    val known: RunStatus? get() = RunStatus.entries.firstOrNull { it.wire == status }
+}
+
+/** Health of a job's newest runs: [shown] newest first, at most [STRIP_RUNS]; [other] counts
+ *  unknown statuses; [lastFailedAt] is when the newest failed run started. */
+data class RunStats(val shown: List<RunMark>, val counts: Map<RunStatus, Int>, val other: Int, val lastFailedAt: String?) {
+    fun count(status: RunStatus): Int = counts[status] ?: 0
+    val ok: Int get() = count(RunStatus.OK)
+    /** Finished runs of a known status; running and unknown ones count towards neither ok nor this. */
+    val finished: Int get() = ok + NOT_OK.sumOf { count(it) }
+}
+
+/** [runs] newest first, as Core lists them. */
+fun runStats(runs: List<RunMark>): RunStats {
+    val shown = runs.take(STRIP_RUNS)
+    val known = shown.mapNotNull { it.known }
+    return RunStats(shown, known.groupingBy { it }.eachCount(), shown.size - known.size, shown.firstOrNull { it.known == RunStatus.FAILED }?.startedAt)
+}
+
+/** "18 of 20 ok, 1 failed, 1 missed": the strip's one summary, also what TalkBack reads. */
+fun runStatsText(s: RunStats): String {
+    if (s.shown.isEmpty()) return "No runs yet"
+    val parts = mutableListOf(if (s.finished > 0) "${s.ok} of ${s.finished} ok" else "No finished runs")
+    NOT_OK.filter { s.count(it) > 0 }.forEach { parts += "${s.count(it)} ${it.label.lowercase()}" }
+    if (s.other > 0) parts += "${s.other} unknown"
+    if (s.count(RunStatus.RUNNING) > 0) parts += "${s.count(RunStatus.RUNNING)} running"
+    return parts.joinToString(", ")
+}
+
+data class LastResult(val text: String, val summary: String?)
+
+/** The morning check's last result on the list, from its newest finished run: "OK · 3
+ *  priorities" and its summary. "Running" while only a running run exists; null without runs. */
+fun lastResult(runs: List<JobRun>): LastResult? {
+    val run = runs.firstOrNull { it.status != RunStatus.RUNNING }
+        ?: return if (runs.isEmpty()) null else LastResult(RunStatus.RUNNING.label, null)
+    val n = run.priorities.size
+    val text = listOfNotNull(run.status.label, n.takeIf { it > 0 }?.let { "$it ${if (it == 1) "priority" else "priorities"}" }).joinToString(" · ")
+    return LastResult(text, run.summary)
 }
 
 /** When it runs next, for the list. */
