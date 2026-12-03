@@ -16,9 +16,11 @@ import {
 import { devDataSet, tradingApi, useTradingRead } from "../tradingApi";
 import { PARTIAL_TEXT, TOTAL_FAILED_TEXT, partLabel, readTotal, totalFailed, type PortfolioTotal } from "../crypto";
 import { cryptoApi, useCryptoRefetch } from "../cryptoApi";
+import { memePotSummary, readOverview } from "../memecoin";
+import { memeApi, useMemeRead } from "../memecoinApi";
 
-// Trading dashboard: every pot on one desk. Read-only; only the IBKR stocks
-// pot has data, the others say plainly that they are not built yet.
+// Trading dashboard: every pot on one desk. Read-only. The memecoin pot is
+// paper money: shown on its own card, never added to a total.
 const { state: portfolio, reload: reloadPortfolio } = useTradingRead<Portfolio>({
   live: tradingApi.portfolio,
   fixture: (f, set) => f.portfolioFixture(set),
@@ -46,11 +48,16 @@ async function loadTotal(): Promise<void> {
 }
 watch(devDataSet, () => void loadTotal(), { immediate: true });
 useCryptoRefetch(() => void loadTotal());
-/** Try again on the portfolio reads the total again too. */
+// The memecoin paper trader's overview, for its pot card.
+const { state: meme, reload: reloadMeme } = useMemeRead({ live: memeApi.overview, fixture: (f, set) => f.overviewFixture(set), read: readOverview });
+/** Try again on the portfolio reads the total and the memecoin pot again too. */
 function retryPortfolio(): void {
   void reloadPortfolio();
   void loadTotal();
+  void reloadMeme();
 }
+const memePot = computed(() => (meme.value.kind === "loading" ? null : memePotSummary(meme.value.kind === "ok" ? meme.value.data : null)));
+
 /** The total card: shown once a part is set up (else IBKR's own state says why). */
 const totalShown = computed(() => (total.value.kind === "ok" && (total.value.total.parts.length > 0 || total.value.total.partial) ? total.value.total : null));
 
@@ -193,9 +200,22 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
               <span class="tile acc" aria-hidden="true"><NavIcon name="coin" /></span>
               <div class="pot-name"><h3>Memecoin</h3><span class="t-xs t-2">Solana · paper</span></div>
             </div>
-            <span class="badge td-outline">Paper only</span>
+            <span class="badge td-outline">Paper</span>
           </div>
-          <p class="t-sm t-2">A paper simulation on Solana market data, off by default. No wallet, no real money.</p>
+          <template v-if="memePot?.figures">
+            <div class="td-card-head pot-value">
+              <span class="big">{{ memePot.figures.equity }}</span>
+              <span class="num today" :class="`td-${signTone(memePot.figures.netUsd)}`">{{ memePot.figures.net }}</span>
+            </div>
+            <span class="badge pot-state" :class="memePot.tone"><span class="dot" aria-hidden="true"></span>{{ memePot.state }}</span>
+            <ul class="pot-facts t-sm t-2">
+              <li>{{ memePot.figures.stake }}<template v-if="memePot.figures.asOf"> · {{ memePot.figures.asOf }}</template></li>
+              <li>{{ memePot.figures.positions }}</li>
+              <li>{{ memePot.figures.gate }}</li>
+            </ul>
+          </template>
+          <p v-else-if="memePot" class="t-sm t-2">{{ memePot.quiet }}</p>
+          <span v-else class="skel" style="width: 60%; height: 28px" aria-hidden="true"></span>
           <RouterLink to="/trading/memecoin" class="btn btn-quiet pot-open">Open memecoin</RouterLink>
         </article>
         <article class="card td-col">
@@ -220,4 +240,6 @@ const unrealised = computed(() => (portfolio.value.kind === "data" || portfolio.
 .pot-value .big { overflow-wrap: anywhere; min-width: 0; }
 .today { font-weight: 500; }
 .pot-open { margin-top: auto; }
+.pot-state { align-self: flex-start; }
+.pot-facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 </style>

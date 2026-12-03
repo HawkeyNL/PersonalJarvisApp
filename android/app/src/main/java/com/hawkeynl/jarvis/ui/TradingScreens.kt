@@ -117,6 +117,8 @@ import com.hawkeynl.jarvis.network.isStock
 import com.hawkeynl.jarvis.network.JarvisApi
 import com.hawkeynl.jarvis.network.kindsAvailable
 import com.hawkeynl.jarvis.network.LinkTone
+import com.hawkeynl.jarvis.network.MemePotSummary
+import com.hawkeynl.jarvis.network.memePotSummary
 import com.hawkeynl.jarvis.network.NO_CHAINS
 import com.hawkeynl.jarvis.network.NO_PRICE
 import com.hawkeynl.jarvis.network.notConnectedText
@@ -346,6 +348,11 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
         val result = actions.jobs { e, t -> portfolioTotal(e, t) } ?: return@LaunchedEffect
         total = deskTotal(result)
     }
+    // The memecoin paper trader for its pot card; paper money, never added to a total.
+    var meme by remember { mutableStateOf<MemePotSummary?>(null) }
+    LaunchedEffect(totalTick) {
+        meme = memePotSummary((actions.jobs { e, t -> memeOverview(e, t) } as? ApiResult.Success)?.value)
+    }
     val now = System.currentTimeMillis()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(JvSpace.lg),
@@ -445,11 +452,31 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
         ListSection(null) {
             Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Memecoin", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    StatusBadge("Paper only")
+                    Text("Memecoin", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    StatusBadge("Paper")
                 }
                 MutedText("Solana · paper")
-                MutedText("A paper simulation on Solana market data, off by default. No wallet, no real money.")
+                val pot = meme
+                val figures = pot?.figures
+                when {
+                    pot == null -> MutedText("Loading…")
+                    figures == null -> MutedText(pot.quiet.orEmpty())
+                    else -> Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(JvSpace.xxs)) {
+                        Text(figures.equity, style = MaterialTheme.typography.titleMedium.tabular())
+                        Text(
+                            figures.net, style = MaterialTheme.typography.bodyMedium,
+                            color = when (figures.netSign) {
+                                1 -> JvTheme.colors.positiveText
+                                -1 -> JvTheme.colors.negativeText
+                                else -> JvTheme.colors.textSecondary
+                            },
+                        )
+                        StatusBadge(pot.state, tone = tone(pot.tone))
+                        MutedText(figures.stake + (figures.asOf?.let { " · $it" } ?: ""))
+                        MutedText(figures.positions)
+                        MutedText(figures.gate)
+                    }
+                }
                 GhostButton("Open memecoin", { onNavigate(Screen.MEMECOIN) })
             }
         }

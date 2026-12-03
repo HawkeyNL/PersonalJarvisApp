@@ -382,6 +382,10 @@ struct TradingPage: View {
     /// IBKR plus the crypto wallets; an older Core has no total.
     @State private var total: Availability<PortfolioTotal> = .loading
     @State private var history: TradingState<PortfolioHistory> = .loading
+    /// The memecoin paper trader for its pot card; nil while loading. Paper money, never added
+    /// to a total.
+    @State private var meme: Memecoin.PotSummary?
+    @State private var memeLoads = 0
     /// Worked out once per history read.
     @State private var historyChart: ChartData?
     @State private var range = "3M"
@@ -426,9 +430,10 @@ struct TradingPage: View {
             }
         }
         .navigationDestination(item: $route) { route in TradingDestination(model: model, route: route) }
-        .refreshable { await loadPortfolio(); await loadTotal(); await loadHistory() }
+        .refreshable { await loadPortfolio(); await loadTotal(); await loadHistory(); await loadMeme() }
         .task { await loadPortfolio() }
         .task { await loadTotal() }
+        .task { await loadMeme() }
         .task(id: range) { await loadHistory() }
     }
 
@@ -530,15 +535,46 @@ struct TradingPage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .jvCard(padding: JV.Space.md)
-                NodePanel(item: NodeItem(id: "memecoin", label: "Memecoin", title: "Memecoin", icon: "bitcoinsign.circle",
-                                         detail: "A paper simulation on Solana market data, off by default. No wallet, no real money.",
-                                         tone: .idle, status: "Paper only")) {
-                    PanelButton(title: "Open memecoin") { route = .memecoin }
-                }
+                memePot
                 NodePanel(item: .planned("futures", "Futures", "Futures", icon: "chart.xyaxis.line",
                                          detail: "Futures through IBKR come later: paper and read-only first, then a signed mandate."))
             }
         }
+    }
+
+    /// The memecoin pot: equity, net result, open positions and the gate, or one quiet line.
+    private var memePot: some View {
+        VStack(alignment: .leading, spacing: JV.Space.xs) {
+            TitleBadgeRow(title: "Memecoin", badge: Badge(text: "Paper", style: .neutral, dot: false))
+            tradingNote("Solana · paper")
+            if let pot = meme, let figures = pot.figures {
+                VStack(alignment: .leading, spacing: JV.Space.xxs) {
+                    Text(verbatim: figures.equity).font(JV.number(20, .semibold, relativeTo: .title3)).foregroundStyle(JV.textPrimary)
+                    Text(verbatim: figures.net).font(JV.number(13, .medium))
+                        .foregroundStyle(figures.netSign > 0 ? JV.positiveText : figures.netSign < 0 ? JV.negativeText : JV.textSecondary)
+                    Badge(text: pot.state, style: pot.style)
+                    tradingNote(figures.stake + (figures.asOf.map { " · \($0)" } ?? ""))
+                    tradingNote(figures.positions)
+                    tradingNote(figures.gate)
+                }
+                .accessibilityElement(children: .combine)
+            } else if let pot = meme {
+                tradingNote(pot.quiet ?? "")
+            } else {
+                LoadingState(label: "Loading the memecoin pot", rows: 1)
+            }
+            PanelButton(title: "Open memecoin") { route = .memecoin }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jvCard(padding: JV.Space.md)
+    }
+
+    private func loadMeme() async {
+        memeLoads += 1
+        let mine = memeLoads
+        let result = await model.coreRead(Memecoin.overviewPath, as: MemeOverview.self).checked(Memecoin.valid)
+        guard !Task.isCancelled, mine == memeLoads else { return }
+        meme = Memecoin.potSummary(result.value)
     }
 
     private func loadPortfolio() async {
