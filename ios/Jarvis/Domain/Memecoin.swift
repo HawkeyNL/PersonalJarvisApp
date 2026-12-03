@@ -339,7 +339,7 @@ struct MemeAnswer: Decodable {
 }
 
 enum Memecoin {
-    /// Rows asked for per list; Core allows 1..100.
+    /// Rows asked for Claude's decisions; Core allows 1..100. The charted lists use `chartLimit`.
     static let listLimit = 50
     static let overviewPath = "/v1/trading/meme/overview"
     static let candidatesPath = "/v1/trading/meme/candidates?limit=\(chartLimit)"
@@ -914,19 +914,16 @@ enum Memecoin {
     static let chartLimit = 100
     static let equityNote = "Newest 100 closed trades · excludes AI and failed-transaction costs"
 
-    /// One closed trade on the curve; `total` is the running net, rounded to 8 places.
+    /// One closed trade on the curve; `total` is the exact running net. The curve itself
+    /// starts at 0, before the first trade.
     struct EquityPoint: Equatable { let at: String; let net: String; let total: String }
 
     private static func decimal(_ value: String) -> Decimal { Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")) ?? 0 }
 
-    private static func eight(_ value: Decimal) -> String {
-        var input = value
-        var out = Decimal()
-        NSDecimalRound(&out, &input, 8, .bankers)
-        return "\(out)"
-    }
-
-    /// Running sum of net_pnl_usd, oldest close first; ties keep the order Core sent.
+    /// Running sum of net_pnl_usd, oldest close first, summed exactly in `Decimal`. Trades
+    /// that closed at the same time keep the order Core sent them in (newest first; the
+    /// offset breaks the tie); Core breaks no such ties, so they may swap between reads,
+    /// which never changes the final total.
     static func equitySeries(_ trades: [MemeTrade]) -> [EquityPoint] {
         let closed = { (t: MemeTrade) in parseCoreDate(t.closed_at)?.timeIntervalSince1970 ?? 0 }
         var sum = Decimal.zero
@@ -934,11 +931,11 @@ enum Memecoin {
             .sorted { closed($0.element) != closed($1.element) ? closed($0.element) < closed($1.element) : $0.offset < $1.offset }
             .map { _, t in
                 sum += decimal(t.net_pnl_usd)
-                return EquityPoint(at: t.closed_at, net: t.net_pnl_usd, total: eight(sum))
+                return EquityPoint(at: t.closed_at, net: t.net_pnl_usd, total: "\(sum)")
             }
     }
 
-    /// The largest fall from a running peak; the curve starts at 0, before its first trade.
+    /// The largest fall from a running peak, exactly; the peak starts at 0.
     static func maxDrawdown(_ points: [EquityPoint]) -> String {
         var peak = Decimal.zero
         var worst = Decimal.zero
@@ -947,7 +944,7 @@ enum Memecoin {
             peak = max(peak, v)
             worst = max(worst, peak - v)
         }
-        return eight(worst)
+        return "\(worst)"
     }
 
     /// "12 closed trades: net +$4.20, max drawdown $3.10".

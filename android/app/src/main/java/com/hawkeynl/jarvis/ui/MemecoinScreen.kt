@@ -1,6 +1,7 @@
 package com.hawkeynl.jarvis.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,6 +40,7 @@ import com.hawkeynl.jarvis.network.Candidate
 import com.hawkeynl.jarvis.network.CandidatePage
 import com.hawkeynl.jarvis.network.ClosedTrade
 import com.hawkeynl.jarvis.network.EQUITY_NOTE
+import com.hawkeynl.jarvis.network.EquityPoint
 import com.hawkeynl.jarvis.network.EXIT_FLAGS
 import com.hawkeynl.jarvis.network.AutoRefresher
 import com.hawkeynl.jarvis.network.ENABLE_ELSEWHERE
@@ -68,6 +71,7 @@ import com.hawkeynl.jarvis.network.candidatesCapped
 import com.hawkeynl.jarvis.network.clock
 import com.hawkeynl.jarvis.network.decisionView
 import com.hawkeynl.jarvis.network.disableOutcome
+import com.hawkeynl.jarvis.network.equityCents
 import com.hawkeynl.jarvis.network.equitySeries
 import com.hawkeynl.jarvis.network.equitySummary
 import com.hawkeynl.jarvis.network.familyLabel
@@ -92,8 +96,6 @@ import com.hawkeynl.jarvis.network.unconfirmedOutcome
 import com.hawkeynl.jarvis.network.updatedText
 import com.hawkeynl.jarvis.network.usd
 import com.hawkeynl.jarvis.network.versionOwner
-import java.math.BigDecimal
-import java.math.RoundingMode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -631,11 +633,13 @@ private fun PaperCharts(trades: MemeRead<List<ClosedTrade>>, candidates: MemeRea
                     } else {
                         val summary = equitySummary(points)
                         Text(summary, style = MaterialTheme.typography.bodyMedium)
-                        // The chart and its values table show the running net in cents.
+                        // Drawn in cents, from 0 at the first close's time, so one trade is a line too.
                         val bars = remember(points) {
-                            points.map { val c = BigDecimal(it.total).setScale(2, RoundingMode.HALF_EVEN).toPlainString(); Bar(it.at, c, c, c, c) }
+                            listOf(Bar(points.first().at, "0", "0", "0", "0")) +
+                                points.map { val c = equityCents(it.total); Bar(it.at, c, c, c, c) }
                         }
-                        PriceChart(bars, "USD", "Paper equity curve, running net. $summary", height = 180)
+                        PriceChart(bars, "USD", "Paper equity curve, running net. $summary", height = 180, valuesTable = false)
+                        EquityValues(points)
                     }
                 }
             }
@@ -660,6 +664,25 @@ private fun PaperCharts(trades: MemeRead<List<ClosedTrade>>, candidates: MemeRea
     }
 }
 
+/** The curve's values as text, as on desktop: closed, trade net and running net. */
+@Composable
+private fun EquityValues(points: List<EquityPoint>) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val now = rememberNow()
+    GhostButton(if (open) "Hide the values table" else "Show the values as a table", { open = !open })
+    if (open) {
+        Column(Modifier.fillMaxWidth().clip(JvShapes.md).background(JvTheme.colors.bgSunken).padding(vertical = JvSpace.xxs)) {
+            MutedText("The curve starts at $0.00, before the first trade.", Modifier.padding(horizontal = JvSpace.md, vertical = JvSpace.xxs))
+            points.forEach { p ->
+                Text(
+                    "Closed ${asOfText(p.at, now)} · trade ${usd(p.net, sign = true)} · running ${usd(p.total, sign = true)}",
+                    Modifier.padding(horizontal = JvSpace.md, vertical = JvSpace.xxs), style = MaterialTheme.typography.bodySmall.tabular(),
+                )
+            }
+        }
+    }
+}
+
 /** Counted reasons as rows with a share meter. A flagged reason says so in a badge, not by
  *  colour alone. */
 @Composable
@@ -681,7 +704,7 @@ private fun ReasonMix(title: String, window: String, what: String, mix: MemeRead
                         Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(JvSpace.xxs)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm), verticalAlignment = Alignment.CenterVertically) {
                                 Text(r.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                r.flag?.let { StatusBadge(it, tone = Tone.WARN) }
+                                r.flag?.let { StatusBadge(it) }
                                 Text("${r.count} · $pct%", style = MaterialTheme.typography.bodyMedium.tabular())
                             }
                             Meter(pct.toDouble(), over = r.flag != null)
@@ -756,7 +779,7 @@ private fun StrategiesPage(actions: JarvisViewModel, left: Unconfirmed, back: ()
                                             usd(p.netUsd, sign = true), b.strategy.family?.let(::familyLabel) ?: "Unknown", strategyState(b.strategy).first,
                                             plural(p.trades, "trade", "trades"), "win rate ${if (p.trades > 0) bpsPct(p.winRateBps) else "—"}",
                                             "per trade ${if (p.trades > 0) usd(p.expectancyUsd, sign = true) else "—"}",
-                                            "profit factor ${p.profitFactor?.let { formatDecimal(it, places = 2) } ?: "—"}",
+                                            "profit factor ${p.profitFactor?.let { formatDecimal(it, places = 2) } ?: if (p.trades > 0) "No losses" else "—"}",
                                         ).joinToString(" · "),
                                     )
                                 },

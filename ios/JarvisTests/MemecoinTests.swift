@@ -644,6 +644,21 @@ final class MemeChartsTests: XCTestCase {
         XCTAssertEqual(Memecoin.maxDrawdown(peak), "8.5")
     }
 
+    func testEquityTotalsAreExactAndRoundHalfAwayFromZeroForDisplay() {
+        XCTAssertEqual(Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.2")]).map(\.total), ["0.1", "0.3"])
+        let half = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.025")])
+        XCTAssertEqual(half.last?.total, "0.125")
+        XCTAssertEqual(Memecoin.equitySummary(half), "2 closed trades: net +$0.13, max drawdown $0.00")
+        let down = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "-0.1"), trade("2026-11-02T10:00:00Z", "-0.025")])
+        XCTAssertEqual(Memecoin.equitySummary(down), "2 closed trades: net −$0.13, max drawdown $0.13")
+    }
+
+    func testChartedReadsAskForOneHundredRows() {
+        XCTAssertEqual(Memecoin.tradesPath, "/v1/trading/meme/trades?limit=100")
+        XCTAssertEqual(Memecoin.candidatesPath, "/v1/trading/meme/candidates?limit=100")
+        XCTAssertEqual(Memecoin.decisionsPath, "/v1/trading/meme/decisions?limit=50")
+    }
+
     func testReasonCountsOrderUnknownCodesAndFlags() {
         XCTAssertEqual(Memecoin.reasonCounts([], Memecoin.exitReasons, flags: Memecoin.exitFlags), [])
         let rows = Memecoin.reasonCounts(["stop_loss", "rug_exit", "take_profit", "stop_loss", "future_exit", "leader_exit"],

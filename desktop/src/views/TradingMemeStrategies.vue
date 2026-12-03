@@ -55,6 +55,7 @@ function refresh(): void {
   void reloadOverview();
 }
 
+const plural = (n: number, one: string, many: string) => `${formatDecimal(String(n))} ${n === 1 ? one : many}`;
 const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "Claude" : "You");
 </script>
 
@@ -91,10 +92,10 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
               <span class="pos"><i v-if="b.share > 0" :style="{ width: `${b.share * 100}%` }"></i></span>
             </div>
             <span class="t-xs t-2">
-              {{ formatDecimal(String(b.strategy.performance.trades)) }} trades
+              {{ plural(b.strategy.performance.trades, "trade", "trades") }}
               · win rate {{ b.strategy.performance.trades ? bpsPct(b.strategy.performance.win_rate_bps) : "—" }}
               · per trade {{ b.strategy.performance.trades ? usd(b.strategy.performance.expectancy_usd, { sign: true }) : "—" }}
-              · profit factor {{ b.strategy.performance.profit_factor === null ? "—" : formatDecimal(b.strategy.performance.profit_factor, { places: 2 }) }}
+              · profit factor {{ b.strategy.performance.profit_factor !== null ? formatDecimal(b.strategy.performance.profit_factor, { places: 2 }) : b.strategy.performance.trades ? "No losses" : "—" }}
             </span>
           </li>
         </ul>

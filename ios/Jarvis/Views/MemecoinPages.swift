@@ -205,7 +205,7 @@ private struct ReasonMix: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: JV.Space.xs) {
                         Text(verbatim: row.label).font(JV.font(13)).foregroundStyle(JV.textPrimary)
-                        if let flag = row.flag { Badge(text: flag, style: .negative, dot: false) }
+                        if let flag = row.flag { Badge(text: flag, dot: false) }
                         Spacer(minLength: 4)
                         Text(verbatim: "\(row.count) · \(pct)%").font(JV.mono(13)).foregroundStyle(JV.textPrimary)
                     }
@@ -231,7 +231,7 @@ private struct StrategyBarsChart: View {
             s.id, Memecoin.usd(p.net_usd, sign: true), s.family?.label ?? "Unknown family", Memecoin.state(s).label,
             plural(p.trades, "trade", "trades"), "win rate " + (traded ? Memecoin.bpsPct(p.win_rate_bps) : "—"),
             "per trade " + (traded ? Memecoin.usd(p.expectancy_usd, sign: true) : "—"),
-            "profit factor " + (p.profit_factor.map { Trading.formatDecimal($0, places: 2) } ?? "—"),
+            "profit factor " + (p.profit_factor.map { Trading.formatDecimal($0, places: 2) } ?? (traded ? "No losses" : "—")),
         ]
         return parts.joined(separator: " · ")
     }

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
   AUTO_REFRESH_MS, CANDIDATE_CAP, MEME_LIMITS, appendCandidates, appendOlder, autoRefresher, candidateKey, candidatesCapped, isCursor,
   prependCandidates, readCandidatePage, settleRead, updatedText, failureText, goalPct, memeFailure, memePotSummary, memeStatus, progressPct, readCandidates, readOverview, readTrades,
-  COPY_DROP_REASONS, COPY_SKIP_REASONS, COPY_WALLET_SOURCES, COPY_WALLET_STATUSES, EXIT_FLAGS, EXIT_REASONS, REJECT_FLAGS, equitySeries, equitySummary,
+  CHART_LIMIT, COPY_DROP_REASONS, COPY_SKIP_REASONS, COPY_WALLET_SOURCES, COPY_WALLET_STATUSES, EXIT_FLAGS, EXIT_REASONS, REJECT_FLAGS, equitySeries, equitySummary,
   maxDrawdown, reasonCounts, strategyBars, reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
 } from "../src/memecoin.ts";
 import { STALE_AFTER_MS } from "../src/trading.ts";
@@ -398,23 +399,23 @@ const trade = (closed_at, net_pnl_usd, exit_reason = "take_profit") => ({ ...tra
 
 test("equity series: empty, one trade, unsorted input, ties", () => {
   assert.deepEqual(equitySeries([]), []);
-  assert.equal(maxDrawdown([]), "0.00000000");
+  assert.equal(maxDrawdown([]), "0");
   assert.equal(equitySummary([]), "No closed paper trades yet.");
 
   const one = equitySeries([trade("2026-11-01T10:00:00Z", "2.5")]);
-  assert.deepEqual(one.map((p) => p.total), ["2.50000000"]);
+  assert.deepEqual(one.map((p) => p.total), ["2.5"]);
   assert.equal(equitySummary(one), "1 closed trade: net +$2.50, max drawdown $0.00");
 
   // Core sends newest first; the curve runs oldest first.
   const s = equitySeries([trade("2026-11-03T10:00:00Z", "0.2"), trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "-1")]);
   assert.deepEqual(s.map((p) => p.net), ["0.1", "-1", "0.2"]);
-  assert.deepEqual(s.map((p) => p.total), ["0.10000000", "-0.90000000", "-0.70000000"]);
+  assert.deepEqual(s.map((p) => p.total), ["0.1", "-0.9", "-0.7"]);
   assert.equal(Number(maxDrawdown(s)), 1);
 
   // Ties keep Core's order and both count.
   const tied = equitySeries([trade("2026-11-01T10:00:00Z", "1", "stop_loss"), trade("2026-11-01T10:00:00Z", "2")]);
   assert.deepEqual(tied.map((p) => p.net), ["1", "2"]);
-  assert.equal(tied[1].total, "3.00000000");
+  assert.equal(tied[1].total, "3");
 });
 
 test("max drawdown: from zero on a negative curve, and from a later peak", () => {
@@ -423,6 +424,24 @@ test("max drawdown: from zero on a negative curve, and from a later peak", () =>
   assert.equal(equitySummary(down), "2 closed trades: net −$8.00, max drawdown $8.00");
   const peak = equitySeries([trade("2026-11-01T10:00:00Z", "10"), trade("2026-11-02T10:00:00Z", "-4"), trade("2026-11-03T10:00:00Z", "2"), trade("2026-11-04T10:00:00Z", "-6.5")]);
   assert.equal(Number(maxDrawdown(peak)), 8.5);
+});
+
+test("equity totals are exact and round half away from zero only for display", () => {
+  // 0.1 + 0.2 is not 0.3 in floating point; the running net must be.
+  assert.deepEqual(equitySeries([trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.2")]).map((p) => p.total), ["0.1", "0.3"]);
+  const half = equitySeries([trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.025")]);
+  assert.equal(half[1].total, "0.125");
+  assert.match(equitySummary(half), /net \+\$0\.13,/);
+  const down = equitySeries([trade("2026-11-01T10:00:00Z", "-0.1"), trade("2026-11-02T10:00:00Z", "-0.025")]);
+  assert.match(equitySummary(down), /net −\$0\.13, max drawdown \$0\.13$/);
+});
+
+test("the charted reads ask Core for 100 rows; decisions stay at 50", () => {
+  assert.equal(CHART_LIMIT, 100);
+  const api = readFileSync(new URL("../src/memecoinApi.ts", import.meta.url), "utf8");
+  assert.match(api, /trades: \(\) => getJsonAuth<unknown>\(`\/v1\/trading\/meme\/trades\?limit=\$\{CHART_LIMIT\}`\)/);
+  assert.match(api, /`\/v1\/trading\/meme\/candidates\?limit=\$\{CHART_LIMIT\}\$\{before/);
+  assert.match(api, /`\/v1\/trading\/meme\/decisions\?limit=\$\{LIST_LIMIT\}`/);
 });
 
 test("reason counts: most frequent first, ties by label, unknown codes and flags", () => {

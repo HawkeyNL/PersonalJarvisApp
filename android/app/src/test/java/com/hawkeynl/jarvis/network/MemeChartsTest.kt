@@ -14,33 +14,44 @@ class MemeChartsTest {
 
     @Test fun `equity series - empty, one trade, unsorted input, ties`() {
         assertEquals(emptyList<EquityPoint>(), equitySeries(emptyList()))
-        assertEquals("0.00000000", maxDrawdown(emptyList()))
+        assertEquals("0", maxDrawdown(emptyList()))
         assertEquals("No closed paper trades yet.", equitySummary(emptyList()))
 
         val one = equitySeries(listOf(trade("2026-11-01T10:00:00Z", "2.5")))
-        assertEquals(listOf("2.50000000"), one.map { it.total })
+        assertEquals(listOf("2.5"), one.map { it.total })
         assertEquals("1 closed trade: net +$2.50, max drawdown $0.00", equitySummary(one))
 
         // Core sends newest first; the curve runs oldest first.
         val s = equitySeries(listOf(trade("2026-11-03T10:00:00Z", "0.2"), trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "-1")))
         assertEquals(listOf("0.1", "-1", "0.2"), s.map { it.net })
-        assertEquals(listOf("0.10000000", "-0.90000000", "-0.70000000"), s.map { it.total })
-        assertEquals("1.00000000", maxDrawdown(s))
+        assertEquals(listOf("0.1", "-0.9", "-0.7"), s.map { it.total })
+        assertEquals("1.0", maxDrawdown(s))
 
         // Ties keep Core's order and both count.
         val tied = equitySeries(listOf(trade("2026-11-01T10:00:00Z", "1", "stop_loss"), trade("2026-11-01T10:00:00Z", "2")))
         assertEquals(listOf("1", "2"), tied.map { it.net })
-        assertEquals("3.00000000", tied[1].total)
+        assertEquals("3", tied[1].total)
     }
 
     @Test fun `max drawdown - from zero on a negative curve, and from a later peak`() {
         val down = equitySeries(listOf(trade("2026-11-01T10:00:00Z", "-5"), trade("2026-11-02T10:00:00Z", "-3")))
-        assertEquals("8.00000000", maxDrawdown(down))
+        assertEquals("8", maxDrawdown(down))
         assertEquals("2 closed trades: net −$8.00, max drawdown $8.00", equitySummary(down))
         val peak = equitySeries(
             listOf(trade("2026-11-01T10:00:00Z", "10"), trade("2026-11-02T10:00:00Z", "-4"), trade("2026-11-03T10:00:00Z", "2"), trade("2026-11-04T10:00:00Z", "-6.5")),
         )
-        assertEquals("8.50000000", maxDrawdown(peak))
+        assertEquals("8.5", maxDrawdown(peak))
+    }
+
+    @Test fun `equity totals are exact and round half away from zero only for display`() {
+        assertEquals(listOf("0.1", "0.3"), equitySeries(listOf(trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.2"))).map { it.total })
+        val half = equitySeries(listOf(trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.025")))
+        assertEquals("0.125", half[1].total)
+        assertEquals("0.13", equityCents(half[1].total))
+        assertEquals("2 closed trades: net +$0.13, max drawdown $0.00", equitySummary(half))
+        val down = equitySeries(listOf(trade("2026-11-01T10:00:00Z", "-0.1"), trade("2026-11-02T10:00:00Z", "-0.025")))
+        assertEquals("-0.13", equityCents(down[1].total))
+        assertEquals("2 closed trades: net −$0.13, max drawdown $0.13", equitySummary(down))
     }
 
     @Test fun `reason counts - most frequent first, ties by label, unknown codes and flags`() {

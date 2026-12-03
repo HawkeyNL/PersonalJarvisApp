@@ -13,7 +13,7 @@
 // It is a simulation: no wallet, no signer, no execution path. The pause only
 // stops new paper entries; exits keep running. Resuming is configuration-only
 // on the Home Node, so this app has no resume action.
-import { STALE_AFTER_MS, asOfText, chartNumber, decimalSign, formatMoney, type Decimal } from "./trading.ts";
+import { STALE_AFTER_MS, addDecimals, asOfText, chartNumber, decimalSign, formatMoney, type Decimal } from "./trading.ts";
 
 export type OpenPosition = {
   mint: string;
@@ -621,31 +621,39 @@ export const reasonLabel = (labels: Record<string, string>, code: string | null)
 export const CHART_LIMIT = 100;
 export const EQUITY_NOTE = "Newest 100 closed trades · excludes AI and failed-transaction costs";
 
-/** One closed trade on the curve; `total` is the running net (8 places, display only). */
+/** One closed trade on the curve; `total` is the exact running net. The curve
+ *  itself starts at 0, before the first trade. */
 export type EquityPoint = { at: string; net: Decimal; total: Decimal };
 
-/** Running sum of net_pnl_usd, oldest close first; ties keep the order Core sent. */
+const minus = (d: Decimal) => (d.startsWith("-") ? d.slice(1) : `-${d}`);
+/** b - a > 0, exactly. */
+const above = (b: Decimal, a: Decimal) => decimalSign(addDecimals(b, minus(a))) === 1;
+
+/** Running sum of net_pnl_usd, oldest close first, summed exactly. Trades that
+ *  closed at the same time keep the order Core sent them in (newest first);
+ *  Core breaks no such ties, so they may swap between reads, which changes only
+ *  the order of points with the same time, never the final total. */
 export function equitySeries(trades: ClosedTrade[]): EquityPoint[] {
-  let sum = 0;
+  let total: Decimal = "0";
   return trades
     .map((t) => ({ t, ms: Date.parse(t.closed_at) }))
     .sort((a, b) => a.ms - b.ms)
     .map(({ t }) => {
-      sum += chartNumber(t.net_pnl_usd) ?? 0;
-      return { at: t.closed_at, net: t.net_pnl_usd, total: sum.toFixed(8) };
+      total = addDecimals(total, t.net_pnl_usd);
+      return { at: t.closed_at, net: t.net_pnl_usd, total };
     });
 }
 
-/** The largest fall from a running peak; the curve starts at 0, before its first trade. */
+/** The largest fall from a running peak, exactly; the peak starts at 0. */
 export function maxDrawdown(points: EquityPoint[]): Decimal {
-  let peak = 0;
-  let worst = 0;
+  let peak: Decimal = "0";
+  let worst: Decimal = "0";
   for (const p of points) {
-    const v = Number(p.total);
-    peak = Math.max(peak, v);
-    worst = Math.max(worst, peak - v);
+    if (above(p.total, peak)) peak = p.total;
+    const fall = addDecimals(peak, minus(p.total));
+    if (above(fall, worst)) worst = fall;
   }
-  return worst.toFixed(8);
+  return worst;
 }
 
 /** "12 closed trades: net +$4.20, max drawdown $3.10". */

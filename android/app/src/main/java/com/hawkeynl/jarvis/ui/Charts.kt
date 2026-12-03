@@ -80,10 +80,11 @@ private class ChartData(bars: List<Bar>, candle: Boolean, ma: List<Int>, volume:
 
 /** A price or value chart drawn on a Canvas: a line with its area, or candles (wick low–high,
  *  body open–close), moving averages and volume along the bottom. The values table and the
- *  spoken summary show the original strings. */
+ *  spoken summary show the original strings; with [valuesTable] false the caller shows its own. */
 @Composable
 internal fun PriceChart(
     bars: List<Bar>, currency: String, label: String, height: Int = 300, candle: Boolean = false, ma: List<Int> = emptyList(), volume: Boolean = false,
+    valuesTable: Boolean = true,
 ) {
     val c = JvTheme.colors
     var table by rememberSaveable { mutableStateOf(false) }
@@ -167,6 +168,7 @@ internal fun PriceChart(
         MutedText(chartTime(bars.first().t, bars), Modifier.weight(1f))
         MutedText(chartTime(bars.last().t, bars))
     }
+    if (!valuesTable) return
     GhostButton(if (table) "Hide the values table" else "Show the values as a table", { table = !table })
     if (table) ValuesTable(bars, currency, candle, volume)
 }
