@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -215,7 +216,8 @@ internal fun BarChart(bars: List<BarPoint>, summary: String, height: Int = 160) 
         drawLine(c.separator, Offset(0f, zero), Offset(size.width, zero), strokeWidth = 1f)
     }
     if (bars.isNotEmpty()) {
-        Row {
+        // The summary and the values table already name the days.
+        Row(Modifier.clearAndSetSemantics {}) {
             MutedText(bars.first().label, Modifier.weight(1f))
             MutedText(bars.last().label)
         }

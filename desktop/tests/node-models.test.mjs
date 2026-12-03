@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   agentStatus, canSignApproval, countOf, diskState, filterConversations, formatMs, groupAgents, isTrader, measuredCount,
-  resourceMeters, serviceState, servicesSummary, sessionState,
+  modelUsageRows, resourceMeters, serviceState, servicesSummary, sessionState,
 } from "../src/nodeModels.ts";
 
 const NOW = Date.parse("2026-10-04T12:00:00Z");
@@ -118,4 +118,15 @@ test("resource meters show CPU, memory and every disk with used and free space",
     [[null, "First sample…"], [null, "Unknown"]]);
   assert.deepEqual(resourceMeters(undefined, []), []);
   assert.equal(resourceMeters(undefined, [{ ...disks[0], used_percent: 85.27 }])[0].percent, 85);
+});
+
+test("by_model rows name the model, backend, tokens and spend; an older Core has none", () => {
+  assert.deepEqual(modelUsageRows([
+    { backend: "anthropic", model: "claude-x", spent_eur: 1.25, total_tokens: 1200 },
+    { backend: "local", model: null, spent_eur: 0 },
+  ]), [
+    { id: "0-anthropic-claude-x", title: "claude-x", detail: "anthropic · 1.2K tokens", time: "€1.25", tone: "ok", status: "Used this month" },
+    { id: "1-local-", title: "Unknown model", detail: "local · 0 tokens", time: "€0.00", tone: "ok", status: "Used this month" },
+  ]);
+  assert.deepEqual(modelUsageRows(undefined), []);
 });

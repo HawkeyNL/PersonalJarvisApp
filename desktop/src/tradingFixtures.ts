@@ -1,7 +1,9 @@
 // Dev-only fixtures for the trading screens (see DevDataToggle). Loaded with a
 // dynamic import behind import.meta.env.DEV, so production builds contain none
 // of this. Demo is plausible data; worst is the realistic worst case: long
-// names, zero and huge amounts, negative P&L, missing optional fields.
+// names, zero and huge amounts, negative P&L, missing optional fields; core is
+// the demo in the shape Core sends today (no day or total results, no targets,
+// deposit or dividends; one position without unrealised P&L).
 import type { Bar, BarRange, HistoryRange, InstrumentBars, Portfolio, PortfolioHistory, Position } from "./trading";
 import type { FixtureSet } from "./tradingApi";
 
@@ -31,6 +33,10 @@ const WORST: Position[] = [
 export function portfolioFixture(set: FixtureSet): Portfolio {
   const base = { ...meta(set), base_currency: "EUR" };
   if (set === "empty") return { ...base, net_liquidation: "0.00", cash: "0.00", positions: [] };
+  if (set === "core") {
+    const positions = DEMO.map(({ exchange, day_pnl, day_change_pct, ...p }, i) => (i === 3 ? { ...p, unrealized_pnl: undefined } : p));
+    return { ...base, net_liquidation: "23820.00", cash: "1203.00", positions };
+  }
   if (set === "worst") {
     return {
       ...base,

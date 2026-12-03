@@ -6,7 +6,7 @@ import { DATA_SETS, devDataSet, setDevDataSet, type DataSet } from "../../tradin
 withDefaults(defineProps<{ sets?: readonly DataSet[] }>(), { sets: () => DATA_SETS });
 const dev = import.meta.env.DEV;
 const LABEL: Record<DataSet, string> = {
-  live: "Live", demo: "Demo data", worst: "Worst case", empty: "Empty", stale: "Stale", offline: "Not connected", loading: "Loading",
+  live: "Live", core: "Core shape", demo: "Demo data", worst: "Worst case", empty: "Empty", stale: "Stale", offline: "Not connected", loading: "Loading",
   disabled: "Off", paused: "Paused",
 };
 </script>
