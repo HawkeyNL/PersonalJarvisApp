@@ -146,7 +146,7 @@ private struct EquityCurve: View {
 
     var body: some View {
         let summary = Memecoin.equitySummary(points)
-        let values = [0] + points.map { Trading.chartNumber($0.total) ?? 0 }
+        let values: [Double] = [0] + points.map { Trading.chartNumber($0.total) ?? 0 }
         VStack(alignment: .leading, spacing: JV.Space.sm) {
             Text(verbatim: summary).font(JV.font(14)).foregroundStyle(JV.textPrimary).fixedSize(horizontal: false, vertical: true)
             Chart {
