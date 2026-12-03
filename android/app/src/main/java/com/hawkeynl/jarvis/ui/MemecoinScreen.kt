@@ -33,20 +33,29 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import com.hawkeynl.jarvis.network.ApiResult
+import com.hawkeynl.jarvis.network.Bar
 import com.hawkeynl.jarvis.network.Candidate
+import com.hawkeynl.jarvis.network.CandidatePage
+import com.hawkeynl.jarvis.network.ClosedTrade
+import com.hawkeynl.jarvis.network.EQUITY_NOTE
+import com.hawkeynl.jarvis.network.EXIT_FLAGS
 import com.hawkeynl.jarvis.network.AutoRefresher
 import com.hawkeynl.jarvis.network.ENABLE_ELSEWHERE
 import com.hawkeynl.jarvis.network.EXIT_REASONS
 import com.hawkeynl.jarvis.network.HomeNodeEndpoint
 import com.hawkeynl.jarvis.network.JarvisApi
+import com.hawkeynl.jarvis.network.MEME_CHART_LIMIT
 import com.hawkeynl.jarvis.network.MemeFailure
 import com.hawkeynl.jarvis.network.MemeRead
 import com.hawkeynl.jarvis.network.MemeReport
 import com.hawkeynl.jarvis.network.MemeStatusKind
 import com.hawkeynl.jarvis.network.MemeTone
 import com.hawkeynl.jarvis.network.NO_EDGE_TEXT
+import com.hawkeynl.jarvis.network.REJECT_FLAGS
 import com.hawkeynl.jarvis.network.REJECT_REASONS
+import com.hawkeynl.jarvis.network.ReasonCount
 import com.hawkeynl.jarvis.network.RESUME_TEXT
+import com.hawkeynl.jarvis.network.StrategyBar
 import com.hawkeynl.jarvis.network.StrategyDetail
 import com.hawkeynl.jarvis.network.StrategyVersion
 import com.hawkeynl.jarvis.network.WriteOutcome
@@ -59,6 +68,8 @@ import com.hawkeynl.jarvis.network.candidatesCapped
 import com.hawkeynl.jarvis.network.clock
 import com.hawkeynl.jarvis.network.decisionView
 import com.hawkeynl.jarvis.network.disableOutcome
+import com.hawkeynl.jarvis.network.equitySeries
+import com.hawkeynl.jarvis.network.equitySummary
 import com.hawkeynl.jarvis.network.familyLabel
 import com.hawkeynl.jarvis.network.formatDecimal
 import com.hawkeynl.jarvis.network.formatPrice
@@ -69,16 +80,21 @@ import com.hawkeynl.jarvis.network.memeStatus
 import com.hawkeynl.jarvis.network.pauseOutcome
 import com.hawkeynl.jarvis.network.prependCandidates
 import com.hawkeynl.jarvis.network.progressPct
+import com.hawkeynl.jarvis.network.reasonCounts
 import com.hawkeynl.jarvis.network.reasonLabel
 import com.hawkeynl.jarvis.network.reportAge
 import com.hawkeynl.jarvis.network.settleRead
 import com.hawkeynl.jarvis.network.shortMint
+import com.hawkeynl.jarvis.network.strategyBars
 import com.hawkeynl.jarvis.network.strategyState
 import com.hawkeynl.jarvis.network.stuckCount
 import com.hawkeynl.jarvis.network.unconfirmedOutcome
 import com.hawkeynl.jarvis.network.updatedText
 import com.hawkeynl.jarvis.network.usd
 import com.hawkeynl.jarvis.network.versionOwner
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
@@ -467,6 +483,8 @@ private fun MemecoinPage(actions: JarvisViewModel, left: Unconfirmed, back: () -
             }
         }
 
+        PaperCharts(trades.state, candidates.read.state)
+
         ListSection("Candidate decisions · newest first") {
             when (val state = candidates.read.state) {
                 MemeRead.Loading -> Skeleton("Loading decisions…")
@@ -593,6 +611,95 @@ private fun ReportSections(report: MemeReport, stuck: Int, now: Long) {
     }
 }
 
+// ---- charts ---------------------------------------------------------------------
+
+/** The equity curve and the exit and reject mixes, over the newest [MEME_CHART_LIMIT] rows of
+ *  the lists below them. Paper only. A failed read is retried from its list. */
+@Composable
+private fun PaperCharts(trades: MemeRead<List<ClosedTrade>>, candidates: MemeRead<CandidatePage>) {
+    ListSection("Paper equity curve") {
+        Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
+            StatusBadge("Paper")
+            MutedText(EQUITY_NOTE)
+            when (trades) {
+                MemeRead.Loading -> Skeleton("Loading paper trades…")
+                is MemeRead.Failed -> MutedText("Could not load paper trades. ${memeFailureText(trades.failure)}")
+                is MemeRead.Ok -> {
+                    val points = remember(trades.data) { equitySeries(trades.data) }
+                    if (points.isEmpty()) {
+                        MutedText("No closed paper trades yet.")
+                    } else {
+                        val summary = equitySummary(points)
+                        Text(summary, style = MaterialTheme.typography.bodyMedium)
+                        // The chart and its values table show the running net in cents.
+                        val bars = remember(points) {
+                            points.map { val c = BigDecimal(it.total).setScale(2, RoundingMode.HALF_EVEN).toPlainString(); Bar(it.at, c, c, c, c) }
+                        }
+                        PriceChart(bars, "USD", "Paper equity curve, running net. $summary", height = 180)
+                    }
+                }
+            }
+        }
+    }
+    val exits: MemeRead<List<ReasonCount>> = when (trades) {
+        MemeRead.Loading -> MemeRead.Loading
+        is MemeRead.Failed -> trades
+        is MemeRead.Ok -> MemeRead.Ok(remember(trades.data) { reasonCounts(trades.data.map { it.exitReason }, EXIT_REASONS, EXIT_FLAGS) })
+    }
+    ReasonMix("Why paper trades closed", "Newest $MEME_CHART_LIMIT closed trades", "paper trades", exits, "No closed paper trades yet.") { rows ->
+        "${rows.sumOf { it.count }} closed · ${rows.filter { it.flag != null }.sumOf { it.count }} by a rug warning or a copied wallet selling"
+    }
+    val decided = (candidates as? MemeRead.Ok)?.data?.rows?.take(MEME_CHART_LIMIT).orEmpty()
+    val rejects: MemeRead<List<ReasonCount>> = when (candidates) {
+        MemeRead.Loading -> MemeRead.Loading
+        is MemeRead.Failed -> candidates
+        is MemeRead.Ok -> MemeRead.Ok(remember(decided) { reasonCounts(decided.filter { !it.accepted }.map { it.reason.orEmpty() }, REJECT_REASONS, REJECT_FLAGS) })
+    }
+    ReasonMix("Why tokens were rejected", "Newest $MEME_CHART_LIMIT candidate decisions", "decisions", rejects, "No rejected tokens among the newest decisions.") { rows ->
+        "${rows.sumOf { it.count }} of ${decided.size} decisions rejected · ${rows.filter { it.flag != null }.sumOf { it.count }} by the rug filter"
+    }
+}
+
+/** Counted reasons as rows with a share meter. A flagged reason says so in a badge, not by
+ *  colour alone. */
+@Composable
+private fun ReasonMix(title: String, window: String, what: String, mix: MemeRead<List<ReasonCount>>, empty: String, summary: (List<ReasonCount>) -> String) {
+    ListSection(title) {
+        Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
+            StatusBadge("Paper")
+            MutedText(window)
+            when (mix) {
+                MemeRead.Loading -> Skeleton("Loading $what…")
+                is MemeRead.Failed -> MutedText("Could not load $what. ${memeFailureText(mix.failure)}")
+                is MemeRead.Ok -> if (mix.data.isEmpty()) {
+                    MutedText(empty)
+                } else {
+                    Text(summary(mix.data), style = MaterialTheme.typography.bodyMedium)
+                    val total = mix.data.sumOf { it.count }
+                    mix.data.forEach { r ->
+                        val pct = (r.count * 100.0 / total).roundToInt()
+                        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(JvSpace.xxs)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(JvSpace.sm), verticalAlignment = Alignment.CenterVertically) {
+                                Text(r.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                r.flag?.let { StatusBadge(it, tone = Tone.WARN) }
+                                Text("${r.count} · $pct%", style = MaterialTheme.typography.bodyMedium.tabular())
+                            }
+                            Meter(pct.toDouble(), over = r.flag != null)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "2 of 4 strategies net positive; best a +$12.30, worst c −$4.10". */
+private fun barsSummary(bars: List<StrategyBar>): String {
+    val name = { b: StrategyBar -> "${b.strategy.id} ${usd(b.strategy.performance.netUsd, sign = true)}" }
+    return "${bars.count { it.net > 0 }} of ${bars.size} strategies net positive; best ${name(bars.first())}" +
+        if (bars.size > 1) ", worst ${name(bars.last())}" else ""
+}
+
 // ---- strategies and Claude's decisions ---------------------------------------
 
 private fun changedBy(by: String) = when (by) {
@@ -626,6 +733,40 @@ private fun StrategiesPage(actions: JarvisViewModel, left: Unconfirmed, back: ()
         StatusBadge("Paper")
         left.note?.let { Banner(it, warn = true) }
         Banner(NO_EDGE_TEXT)
+        ListSection("Net result by strategy") {
+            Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
+                StatusBadge("Paper")
+                MutedText("Over all versions, net of every cost")
+                when (val state = strategies.state) {
+                    MemeRead.Loading -> Skeleton("Loading strategies…")
+                    is MemeRead.Failed -> MutedText("Could not load strategies. ${memeFailureText(state.failure)}")
+                    is MemeRead.Ok -> {
+                        val bars = remember(state.data) { strategyBars(state.data) }
+                        if (bars.isEmpty()) {
+                            MutedText("No strategies yet.")
+                        } else {
+                            val summary = barsSummary(bars)
+                            Text(summary, style = MaterialTheme.typography.bodyMedium)
+                            BarChart(
+                                bars.map { b ->
+                                    val p = b.strategy.performance
+                                    BarPoint(
+                                        b.strategy.id, b.net,
+                                        listOf(
+                                            usd(p.netUsd, sign = true), b.strategy.family?.let(::familyLabel) ?: "Unknown", strategyState(b.strategy).first,
+                                            plural(p.trades, "trade", "trades"), "win rate ${if (p.trades > 0) bpsPct(p.winRateBps) else "—"}",
+                                            "per trade ${if (p.trades > 0) usd(p.expectancyUsd, sign = true) else "—"}",
+                                            "profit factor ${p.profitFactor?.let { formatDecimal(it, places = 2) } ?: "—"}",
+                                        ).joinToString(" · "),
+                                    )
+                                },
+                                summary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
         ListSection("Strategies · results over all versions, net of every cost") {
             when (val state = strategies.state) {
                 MemeRead.Loading -> Skeleton("Loading strategies…")

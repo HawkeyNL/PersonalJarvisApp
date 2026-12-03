@@ -103,7 +103,7 @@ export function candidatesFixture(set: FixtureSet, before?: string): unknown {
 export function tradesFixture(set: FixtureSet): unknown {
   if (set === "empty" || set === "disabled") return { trades: [] };
   const n = set === "worst" ? 100 : 5;
-  const EXITS = ["take_profit", "stop_loss", "time_stop", "liquidity_drop"];
+  const EXITS = ["take_profit", "stop_loss", "time_stop", "liquidity_drop", "rug_exit"];
   return {
     trades: Array.from({ length: n }, (_, i) => {
       const net = set === "worst" ? (i % 2 ? "-99999.987654" : "0") : ["12.71", "-4.92", "0.83", "-2.4", "9.1"][i % 5];

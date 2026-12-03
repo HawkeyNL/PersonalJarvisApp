@@ -6,8 +6,9 @@ import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { ageText, asOfText, formatDecimal, formatPrice, signTone } from "../trading";
 import {
-  EXIT_REASONS, REJECT_REASONS, RESUME_TEXT, agentStatus, autoRefresher, candidateKey, candidatesCapped, failureText, goalPct, memeStatus,
-  progressPct, readOverview, readTrades, reasonLabel, reportAge, sendPause, shortMint, stuckCount, updatedText, usd, type PauseOutcome,
+  CHART_LIMIT, EQUITY_NOTE, EXIT_FLAGS, EXIT_REASONS, REJECT_FLAGS, REJECT_REASONS, RESUME_TEXT, agentStatus, autoRefresher, candidateKey, candidatesCapped, failureText, goalPct, memeStatus,
+  equitySeries, equitySummary, progressPct, readOverview, readTrades, reasonCounts, reasonLabel, reportAge, sendPause, shortMint, stuckCount,
+  updatedText, usd, type PauseOutcome, type ReasonCount,
 } from "../memecoin";
 import { memeApi, useCandidates, useMemeRead } from "../memecoinApi";
 import { locked } from "../lock";
@@ -26,6 +27,23 @@ const { state: trades, quietFailure: tradesQuiet, reload: reloadTrades, refresh:
   live: memeApi.trades, fixture: (f, set) => f.tradesFixture(set), read: readTrades, keepShown: true,
 });
 const candidatesNote = computed(() => older.value.failure ?? candidatesQuiet.value);
+
+// Charts over the newest CHART_LIMIT rows of each read. Paper only.
+const equity = computed(() => (trades.value.kind === "ok" ? equitySeries(trades.value.data) : []));
+/** The curve in a 600 x 160 box, from 0 before the first trade; `zero` is the baseline. */
+const curve = computed(() => {
+  const totals = [0, ...equity.value.map((p) => Number(p.total))];
+  const top = Math.max(...totals);
+  const span = top - Math.min(...totals) || 1;
+  const y = (v: number) => 4 + ((top - v) / span) * 152;
+  return { line: totals.map((v, i) => `${(i / (totals.length - 1)) * 600},${y(v)}`).join(" "), zero: y(0) };
+});
+const exits = computed(() => (trades.value.kind === "ok" ? reasonCounts(trades.value.data.map((t) => t.exit_reason), EXIT_REASONS, EXIT_FLAGS) : []));
+const decided = computed(() => (candidates.value.kind === "ok" ? candidates.value.data.rows.slice(0, CHART_LIMIT) : []));
+const rejects = computed(() => reasonCounts(decided.value.filter((c) => c.verdict === "reject").map((c) => c.reason ?? ""), REJECT_REASONS, REJECT_FLAGS));
+const total = (rows: ReasonCount[]) => rows.reduce((n, r) => n + r.count, 0);
+const share = (r: ReasonCount, rows: ReasonCount[]) => Math.round((r.count / total(rows)) * 100);
+const flagged = (rows: ReasonCount[]) => total(rows.filter((r) => r.flag));
 
 // "Updated HH:MM": the last overview Core answered.
 const updatedAt = ref<Date | null>(null);
@@ -336,6 +354,100 @@ const plural = (n: number, one: string, many: string) => `${formatDecimal(String
       </template>
     </template>
 
+    <section class="card td-col" aria-labelledby="mc-equity">
+      <div class="td-card-head">
+        <h2 id="mc-equity">Paper equity curve</h2>
+        <span class="badge td-outline">Paper</span>
+      </div>
+      <p class="td-note">{{ EQUITY_NOTE }}</p>
+      <div v-if="trades.kind === 'loading'" class="td-col" role="status">
+        <span class="sr-only">Loading paper trades…</span>
+        <span class="skel" style="width: 100%; height: 120px" aria-hidden="true"></span>
+      </div>
+      <p v-else-if="trades.kind === 'failed'" class="t-sm t-2">Could not load paper trades. {{ failureText(trades.failure) }}</p>
+      <p v-else-if="!equity.length" class="empty t-sm">No closed paper trades yet.</p>
+      <template v-else>
+        <p class="t-sm">{{ equitySummary(equity) }}</p>
+        <svg class="mc-curve" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" :aria-label="`Paper equity curve. ${equitySummary(equity)}`">
+          <line class="mc-zero" x1="0" x2="600" :y1="curve.zero" :y2="curve.zero" />
+          <polyline class="mc-line" :points="curve.line" />
+        </svg>
+        <div class="td-card-head t-xs t-2" aria-hidden="true">
+          <span>{{ asOfText(equity[0].at, now) }}</span><span>{{ asOfText(equity[equity.length - 1].at, now) }}</span>
+        </div>
+        <details class="mc-values">
+          <summary>Show the values as a table</summary>
+          <div class="td-scroll" tabindex="0" role="region" aria-label="Paper equity curve, values">
+            <table class="tbl">
+              <thead><tr><th scope="col">Closed</th><th scope="col" class="r">Trade net</th><th scope="col" class="r">Running net</th></tr></thead>
+              <tbody>
+                <tr v-for="(p, i) in equity" :key="`${p.at}-${i}`">
+                  <td class="t-sm"><time :datetime="p.at">{{ asOfText(p.at, now) }}</time></td>
+                  <td class="r">{{ usd(p.net, { sign: true }) }}</td>
+                  <td class="r">{{ usd(p.total, { sign: true }) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <p v-if="tradesQuiet" class="t-sm t-2" role="status">Could not refresh paper trades. {{ failureText(tradesQuiet) }}</p>
+      </template>
+    </section>
+
+    <div class="td-grid">
+      <section class="card td-col" aria-labelledby="mc-exits">
+        <div class="td-card-head">
+          <h2 id="mc-exits">Why paper trades closed</h2>
+          <span class="badge td-outline">Paper</span>
+        </div>
+        <p class="td-note">Newest 100 closed trades</p>
+        <div v-if="trades.kind === 'loading'" class="td-col" role="status">
+          <span class="sr-only">Loading paper trades…</span>
+          <span class="skel" style="width: 100%; height: 14px" aria-hidden="true"></span>
+        </div>
+        <p v-else-if="trades.kind === 'failed'" class="t-sm t-2">Could not load paper trades. {{ failureText(trades.failure) }}</p>
+        <p v-else-if="!exits.length" class="empty t-sm">No closed paper trades yet.</p>
+        <template v-else>
+          <p class="t-sm">{{ total(exits) }} closed · {{ flagged(exits) }} by a rug warning or a copied wallet selling</p>
+          <ul class="mc-mix">
+            <li v-for="r in exits" :key="r.code">
+              <div class="td-card-head t-sm">
+                <span class="mc-reason">{{ r.label }} <span v-if="r.flag" class="badge td-outline">{{ r.flag }}</span></span>
+                <span class="mono">{{ r.count }} · {{ share(r, exits) }}%</span>
+              </div>
+              <div class="td-meter" aria-hidden="true"><i :class="{ over: r.flag }" :style="{ width: `${share(r, exits)}%` }"></i></div>
+            </li>
+          </ul>
+        </template>
+      </section>
+
+      <section class="card td-col" aria-labelledby="mc-rejects">
+        <div class="td-card-head">
+          <h2 id="mc-rejects">Why tokens were rejected</h2>
+          <span class="badge td-outline">Paper</span>
+        </div>
+        <p class="td-note">Newest 100 candidate decisions</p>
+        <div v-if="candidates.kind === 'loading'" class="td-col" role="status">
+          <span class="sr-only">Loading decisions…</span>
+          <span class="skel" style="width: 100%; height: 14px" aria-hidden="true"></span>
+        </div>
+        <p v-else-if="candidates.kind === 'failed'" class="t-sm t-2">Could not load decisions. {{ failureText(candidates.failure) }}</p>
+        <p v-else-if="!rejects.length" class="empty t-sm">No rejected tokens among the newest decisions.</p>
+        <template v-else>
+          <p class="t-sm">{{ total(rejects) }} of {{ decided.length }} decisions rejected · {{ flagged(rejects) }} by the rug filter</p>
+          <ul class="mc-mix">
+            <li v-for="r in rejects" :key="r.code">
+              <div class="td-card-head t-sm">
+                <span class="mc-reason">{{ r.label }} <span v-if="r.flag" class="badge td-outline">{{ r.flag }}</span></span>
+                <span class="mono">{{ r.count }} · {{ share(r, rejects) }}%</span>
+              </div>
+              <div class="td-meter" aria-hidden="true"><i :class="{ over: r.flag }" :style="{ width: `${share(r, rejects)}%` }"></i></div>
+            </li>
+          </ul>
+        </template>
+      </section>
+    </div>
+
     <section class="card td-tight" aria-labelledby="mc-cand">
       <div class="td-card-head">
         <h2 id="mc-cand">Candidate decisions</h2>
@@ -445,4 +557,11 @@ const plural = (n: number, one: string, many: string) => `${formatDecimal(String
 .mc-sub { display: block; margin-top: 2px; }
 .mc-reason { min-width: 160px; overflow-wrap: anywhere; }
 .mc-more { margin: 12px 0 0; }
+.mc-curve { display: block; width: 100%; height: 160px; }
+.mc-zero { stroke: var(--border-strong); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.mc-line { fill: none; stroke: var(--chart-accent); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.mc-values summary { width: max-content; cursor: pointer; font-size: 12px; color: var(--text-secondary); }
+.mc-values .td-scroll { max-height: 280px; overflow: auto; margin-top: 8px; }
+.mc-mix { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.mc-mix li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 </style>

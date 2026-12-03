@@ -613,3 +613,70 @@ export const COPY_WALLET_SOURCES: Record<string, string> = {
 /** A known code's label; an unknown one is shown as its code, marked as such. */
 export const reasonLabel = (labels: Record<string, string>, code: string | null) =>
   code === null ? "—" : Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : `Other (${code})`;
+
+// ---- charts ---------------------------------------------------------------
+// Paper money only: never added to net worth or mixed with real amounts.
+
+/** Rows the charts read (Core's maximum), so each chart covers a known window. */
+export const CHART_LIMIT = 100;
+export const EQUITY_NOTE = "Newest 100 closed trades · excludes AI and failed-transaction costs";
+
+/** One closed trade on the curve; `total` is the running net (8 places, display only). */
+export type EquityPoint = { at: string; net: Decimal; total: Decimal };
+
+/** Running sum of net_pnl_usd, oldest close first; ties keep the order Core sent. */
+export function equitySeries(trades: ClosedTrade[]): EquityPoint[] {
+  let sum = 0;
+  return trades
+    .map((t) => ({ t, ms: Date.parse(t.closed_at) }))
+    .sort((a, b) => a.ms - b.ms)
+    .map(({ t }) => {
+      sum += chartNumber(t.net_pnl_usd) ?? 0;
+      return { at: t.closed_at, net: t.net_pnl_usd, total: sum.toFixed(8) };
+    });
+}
+
+/** The largest fall from a running peak; the curve starts at 0, before its first trade. */
+export function maxDrawdown(points: EquityPoint[]): Decimal {
+  let peak = 0;
+  let worst = 0;
+  for (const p of points) {
+    const v = Number(p.total);
+    peak = Math.max(peak, v);
+    worst = Math.max(worst, peak - v);
+  }
+  return worst.toFixed(8);
+}
+
+/** "12 closed trades: net +$4.20, max drawdown $3.10". */
+export function equitySummary(points: EquityPoint[]): string {
+  if (!points.length) return "No closed paper trades yet.";
+  const n = points.length;
+  return `${n} closed ${n === 1 ? "trade" : "trades"}: net ${usd(points[n - 1].total, { sign: true })}, max drawdown ${usd(maxDrawdown(points))}`;
+}
+
+/** Exit codes called out in text as well as colour. */
+export const EXIT_FLAGS: Record<string, string> = { rug_exit: "Rug", leader_exit: "Copy" };
+/** The rug filter's reject codes. */
+export const REJECT_FLAGS: Record<string, string> = { creator_holds_too_much: "Rug filter", bundled_launch: "Rug filter", creator_selling: "Rug filter" };
+
+export type ReasonCount = { code: string; label: string; count: number; flag: string | null };
+
+/** Codes counted, most frequent first, then by label; unknown codes keep their code. */
+export function reasonCounts(codes: string[], labels: Record<string, string>, flags: Record<string, string> = {}): ReasonCount[] {
+  const counts = new Map<string, number>();
+  for (const code of codes) counts.set(code, (counts.get(code) ?? 0) + 1);
+  return [...counts].map(([code, count]) => ({
+    code, label: reasonLabel(labels, code), count, flag: Object.prototype.hasOwnProperty.call(flags, code) ? flags[code] : null,
+  })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+/** Net result per strategy for bars around zero: `share` is -1..1 of the largest |net|.
+ *  Best first, ties by id. */
+export function strategyBars<S extends { id: string; performance: { net_usd: Decimal } }>(list: S[]): { strategy: S; net: number; share: number }[] {
+  const rows = list.map((strategy) => ({ strategy, net: chartNumber(strategy.performance.net_usd) ?? 0 }));
+  const max = Math.max(0, ...rows.map((r) => Math.abs(r.net)));
+  return rows
+    .map((r) => ({ ...r, share: max ? r.net / max : 0 }))
+    .sort((a, b) => b.net - a.net || a.strategy.id.localeCompare(b.strategy.id));
+}

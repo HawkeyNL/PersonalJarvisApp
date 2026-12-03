@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 // Memecoin pot (desktop TradingMemecoin.vue, TradingMemeStrategies.vue,
@@ -122,6 +123,160 @@ private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some 
         .jvCard(padding: JV.Space.md)
 }
 
+/// One chart's read: a skeleton, the failure as a line (its list below has Try again), or the
+/// chart.
+@ViewBuilder private func chartState<Value, Content: View>(_ source: Availability<Value>, what: String,
+                                                           @ViewBuilder content: (Value) -> Content) -> some View {
+    switch source {
+    case .loading: LoadingState(label: "Loading \(what)", rows: 1)
+    case let .ok(value): content(value)
+    case .unsupported, .error: tradingNote("Could not load \(what). \(Memecoin.failureText(failure(source)))")
+    }
+}
+
+/// Dollars from a chart axis value.
+private func axisUsd(_ value: Double) -> String { Memecoin.usd(String(format: "%.2f", value), sign: true) }
+
+/// The running net of the newest closed paper trades, from 0 before the first (Swift Charts,
+/// no animation). VoiceOver reads the summary; the disclosure lists every value as text.
+private struct EquityCurve: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let points: [Memecoin.EquityPoint]
+    let now: Date
+
+    var body: some View {
+        let summary = Memecoin.equitySummary(points)
+        let values = [0] + points.map { Trading.chartNumber($0.total) ?? 0 }
+        VStack(alignment: .leading, spacing: JV.Space.sm) {
+            Text(verbatim: summary).font(JV.font(14)).foregroundStyle(JV.textPrimary).fixedSize(horizontal: false, vertical: true)
+            Chart {
+                RuleMark(y: .value("Zero", 0)).foregroundStyle(JV.borderStrong).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                ForEach(Array(values.enumerated()), id: \.offset) { item in
+                    LineMark(x: .value("Trade", item.offset), y: .value("Running net", item.element)).foregroundStyle(JV.chartAccent)
+                }
+            }
+            .chartXAxis(.hidden)
+            .chartYAxis {
+                AxisMarks { value in
+                    AxisGridLine()
+                    AxisValueLabel { if let usd = value.as(Double.self) { Text(verbatim: axisUsd(usd)) } }
+                }
+            }
+            .frame(height: 180)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "Paper equity curve. \(summary)"))
+            HStack {
+                Text(verbatim: Trading.asOfText(points[0].at, now: now))
+                Spacer(minLength: JV.Space.xs)
+                Text(verbatim: Trading.asOfText(points[points.count - 1].at, now: now))
+            }
+            .font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+            .accessibilityHidden(true)
+            DisclosureGroup("Values") {
+                VStack(alignment: .leading, spacing: JV.Space.xxs) {
+                    ForEach(Array(points.enumerated()), id: \.offset) { item in
+                        Text(verbatim: "\(Trading.asOfText(item.element.at, now: now)) · trade \(Memecoin.usd(item.element.net, sign: true)) · running \(Memecoin.usd(item.element.total, sign: true))")
+                            .font(JV.mono(12)).foregroundStyle(JV.textPrimary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(JV.font(13))
+            .transaction { if reduceMotion { $0.animation = nil } }
+        }
+    }
+}
+
+/// Counted reasons as rows with a share meter. A flagged reason says so in a badge, not by
+/// colour alone.
+private struct ReasonMix: View {
+    let rows: [Memecoin.ReasonCount]
+    let summary: String
+
+    static func total(_ rows: [Memecoin.ReasonCount]) -> Int { rows.reduce(0) { $0 + $1.count } }
+    static func flagged(_ rows: [Memecoin.ReasonCount]) -> Int { total(rows.filter { $0.flag != nil }) }
+
+    var body: some View {
+        let total = max(1, Self.total(rows))
+        VStack(alignment: .leading, spacing: JV.Space.sm) {
+            Text(verbatim: summary).font(JV.font(14)).foregroundStyle(JV.textPrimary).fixedSize(horizontal: false, vertical: true)
+            ForEach(rows, id: \.code) { row in
+                let pct = Int((Double(row.count) * 100 / Double(total)).rounded())
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: JV.Space.xs) {
+                        Text(verbatim: row.label).font(JV.font(13)).foregroundStyle(JV.textPrimary)
+                        if let flag = row.flag { Badge(text: flag, style: .negative, dot: false) }
+                        Spacer(minLength: 4)
+                        Text(verbatim: "\(row.count) · \(pct)%").font(JV.mono(13)).foregroundStyle(JV.textPrimary)
+                    }
+                    ProgressMeter(value: Double(pct), over: row.flag != nil)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// Net result per strategy as bars around zero (Swift Charts, no animation). VoiceOver reads
+/// the summary; the disclosure lists each strategy's figures as text.
+private struct StrategyBarsChart: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let bars: [Memecoin.StrategyBar]
+
+    /// One strategy's figures as text.
+    private static func values(_ s: MemeStrategy) -> String {
+        let p = s.performance
+        let traded = p.trades > 0
+        let parts: [String] = [
+            s.id, Memecoin.usd(p.net_usd, sign: true), s.family?.label ?? "Unknown family", Memecoin.state(s).label,
+            plural(p.trades, "trade", "trades"), "win rate " + (traded ? Memecoin.bpsPct(p.win_rate_bps) : "—"),
+            "per trade " + (traded ? Memecoin.usd(p.expectancy_usd, sign: true) : "—"),
+            "profit factor " + (p.profit_factor.map { Trading.formatDecimal($0, places: 2) } ?? "—"),
+        ]
+        return parts.joined(separator: " · ")
+    }
+
+    /// "2 of 4 strategies net positive; best a +$12.30, worst c −$4.10".
+    private var summary: String {
+        let name = { (b: Memecoin.StrategyBar) in "\(b.strategy.id) \(Memecoin.usd(b.strategy.performance.net_usd, sign: true))" }
+        let best = "\(bars.filter { $0.net > 0 }.count) of \(bars.count) strategies net positive; best \(name(bars[0]))"
+        return bars.count > 1 ? "\(best), worst \(name(bars[bars.count - 1]))" : best
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: JV.Space.sm) {
+            Text(verbatim: summary).font(JV.font(14)).foregroundStyle(JV.textPrimary).fixedSize(horizontal: false, vertical: true)
+            Chart {
+                RuleMark(x: .value("Zero", 0)).foregroundStyle(JV.borderStrong)
+                ForEach(bars, id: \.strategy.id) { bar in
+                    BarMark(x: .value("Net", bar.net), y: .value("Strategy", bar.strategy.id))
+                        .foregroundStyle(bar.net < 0 ? JV.negativeSolid : JV.chartAccent)
+                }
+            }
+            .chartXAxis {
+                AxisMarks { value in
+                    AxisGridLine()
+                    AxisValueLabel { if let usd = value.as(Double.self) { Text(verbatim: axisUsd(usd)) } }
+                }
+            }
+            .frame(height: CGFloat(bars.count) * 32 + 32)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "Net result by strategy. \(summary)"))
+            DisclosureGroup("Values") {
+                VStack(alignment: .leading, spacing: JV.Space.xxs) {
+                    ForEach(bars, id: \.strategy.id) { bar in
+                        Text(verbatim: Self.values(bar.strategy)).font(JV.mono(12)).foregroundStyle(JV.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(JV.font(13))
+            .transaction { if reduceMotion { $0.animation = nil } }
+        }
+    }
+}
+
 // MARK: - Memecoin
 
 /// The paper trader: status, Claude as strategy agent, the report with its gate and goal,
@@ -192,6 +347,7 @@ struct MemecoinPage: View {
                 if let overviewQuiet { tradingNote("Could not load the paper trader. \(Memecoin.failureText(failure(overviewQuiet)))") }
                 if let data, let status { overviewContent(data, status) }
             }
+            paperCharts
             candidateList
             tradeList
         }
@@ -343,6 +499,49 @@ struct MemecoinPage: View {
                             detail: ["Opened \(Trading.asOfText(p.opened_at, now: now))", "\(Trading.formatDecimal(p.tokens, maxPlaces: 6)) tokens",
                                      "cost \(Memecoin.usd(p.cost_usd))", p.strategy_version != report.strategy_version ? "strategy v\(p.strategy_version)" : "",
                                      p.stuck ? "" : exit].filter { !$0.isEmpty }.joined(separator: " · "))
+                }
+            }
+        }
+    }
+
+    /// The equity curve and the exit and reject mixes, over the newest `Memecoin.chartLimit`
+    /// rows of the lists below them. Paper only; a failed read is retried from its list.
+    @ViewBuilder private var paperCharts: some View {
+        card {
+            TitleBadgeRow(title: "Paper equity curve", badge: Badge(text: "Paper", dot: false))
+            tradingNote(Memecoin.equityNote)
+            chartState(trades, what: "paper trades") { list in
+                let points = Memecoin.equitySeries(list.trades)
+                if points.isEmpty {
+                    tradingNote("No closed paper trades yet.")
+                } else {
+                    EquityCurve(points: points, now: now)
+                }
+            }
+        }
+        card {
+            TitleBadgeRow(title: "Why paper trades closed", badge: Badge(text: "Paper", dot: false))
+            tradingNote("Newest \(Memecoin.chartLimit) closed trades")
+            chartState(trades, what: "paper trades") { list in
+                let rows = Memecoin.reasonCounts(list.trades.map(\.exit_reason), Memecoin.exitReasons, flags: Memecoin.exitFlags)
+                if rows.isEmpty {
+                    tradingNote("No closed paper trades yet.")
+                } else {
+                    ReasonMix(rows: rows, summary: "\(ReasonMix.total(rows)) closed · \(ReasonMix.flagged(rows)) by a rug warning or a copied wallet selling")
+                }
+            }
+        }
+        card {
+            TitleBadgeRow(title: "Why tokens were rejected", badge: Badge(text: "Paper", dot: false))
+            tradingNote("Newest \(Memecoin.chartLimit) candidate decisions")
+            chartState(candidates, what: "decisions") { list in
+                let decided = list.candidates.prefix(Memecoin.chartLimit)
+                let codes: [String] = decided.filter { $0.verdict == .reject }.map { $0.reason ?? "" }
+                let rows = Memecoin.reasonCounts(codes, Memecoin.rejectReasons, flags: Memecoin.rejectFlags)
+                if rows.isEmpty {
+                    tradingNote("No rejected tokens among the newest decisions.")
+                } else {
+                    ReasonMix(rows: rows, summary: "\(ReasonMix.total(rows)) of \(decided.count) decisions rejected · \(ReasonMix.flagged(rows)) by the rug filter")
                 }
             }
         }
@@ -515,6 +714,18 @@ private struct MemeStrategiesPage: View {
         PageScaffold(title: "Strategies", subtitle: "Memecoin paper strategies · no wallet, no orders") {
             Badge(text: "Paper", dot: false)
             JobNotice(text: Memecoin.noEdgeText)
+            card {
+                TitleBadgeRow(title: "Net result by strategy", badge: Badge(text: "Paper", dot: false))
+                tradingNote("Over all versions, net of every cost")
+                chartState(strategies, what: "strategies") { list in
+                    let bars = Memecoin.strategyBars(list.strategies)
+                    if bars.isEmpty {
+                        tradingNote("No strategies yet.")
+                    } else {
+                        StrategyBarsChart(bars: bars)
+                    }
+                }
+            }
             MemeSection(title: "Strategies · results over all versions, net of every cost", source: strategies, what: "strategies",
                         retry: load) { list in
                 if list.strategies.isEmpty {

@@ -4,7 +4,8 @@ import test from "node:test";
 import {
   AUTO_REFRESH_MS, CANDIDATE_CAP, MEME_LIMITS, appendCandidates, appendOlder, autoRefresher, candidateKey, candidatesCapped, isCursor,
   prependCandidates, readCandidatePage, settleRead, updatedText, failureText, goalPct, memeFailure, memePotSummary, memeStatus, progressPct, readCandidates, readOverview, readTrades,
-  COPY_DROP_REASONS, COPY_SKIP_REASONS, COPY_WALLET_SOURCES, COPY_WALLET_STATUSES, EXIT_REASONS, reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
+  COPY_DROP_REASONS, COPY_SKIP_REASONS, COPY_WALLET_SOURCES, COPY_WALLET_STATUSES, EXIT_FLAGS, EXIT_REASONS, REJECT_FLAGS, equitySeries, equitySummary,
+  maxDrawdown, reasonCounts, strategyBars, reasonLabel, REJECT_REASONS, reportAge, sendPause, shortMint, stuckCount, usd,
 } from "../src/memecoin.ts";
 import { STALE_AFTER_MS } from "../src/trading.ts";
 import { candidatesFixture, overviewFixture, tradesFixture } from "../src/memecoinFixtures.ts";
@@ -389,4 +390,59 @@ test("memecoin pot card: figures with sign and text, quiet line otherwise", () =
 
   assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: true }), now).figures.gate, "Gate passed · 34 closed trades");
   assert.equal(memePotSummary(gate({ closed_trades: 34, min_closed_trades: 30, passed: false }), now).figures.gate, "Gate not passed · 34 of 30 closed trades");
+});
+
+// ---- charts -----------------------------------------------------------------
+
+const trade = (closed_at, net_pnl_usd, exit_reason = "take_profit") => ({ ...tradesFixture("demo").trades[0], closed_at, net_pnl_usd, exit_reason });
+
+test("equity series: empty, one trade, unsorted input, ties", () => {
+  assert.deepEqual(equitySeries([]), []);
+  assert.equal(maxDrawdown([]), "0.00000000");
+  assert.equal(equitySummary([]), "No closed paper trades yet.");
+
+  const one = equitySeries([trade("2026-11-01T10:00:00Z", "2.5")]);
+  assert.deepEqual(one.map((p) => p.total), ["2.50000000"]);
+  assert.equal(equitySummary(one), "1 closed trade: net +$2.50, max drawdown $0.00");
+
+  // Core sends newest first; the curve runs oldest first.
+  const s = equitySeries([trade("2026-11-03T10:00:00Z", "0.2"), trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "-1")]);
+  assert.deepEqual(s.map((p) => p.net), ["0.1", "-1", "0.2"]);
+  assert.deepEqual(s.map((p) => p.total), ["0.10000000", "-0.90000000", "-0.70000000"]);
+  assert.equal(Number(maxDrawdown(s)), 1);
+
+  // Ties keep Core's order and both count.
+  const tied = equitySeries([trade("2026-11-01T10:00:00Z", "1", "stop_loss"), trade("2026-11-01T10:00:00Z", "2")]);
+  assert.deepEqual(tied.map((p) => p.net), ["1", "2"]);
+  assert.equal(tied[1].total, "3.00000000");
+});
+
+test("max drawdown: from zero on a negative curve, and from a later peak", () => {
+  const down = equitySeries([trade("2026-11-01T10:00:00Z", "-5"), trade("2026-11-02T10:00:00Z", "-3")]);
+  assert.equal(Number(maxDrawdown(down)), 8);
+  assert.equal(equitySummary(down), "2 closed trades: net −$8.00, max drawdown $8.00");
+  const peak = equitySeries([trade("2026-11-01T10:00:00Z", "10"), trade("2026-11-02T10:00:00Z", "-4"), trade("2026-11-03T10:00:00Z", "2"), trade("2026-11-04T10:00:00Z", "-6.5")]);
+  assert.equal(Number(maxDrawdown(peak)), 8.5);
+});
+
+test("reason counts: most frequent first, ties by label, unknown codes and flags", () => {
+  assert.deepEqual(reasonCounts([], EXIT_REASONS, EXIT_FLAGS), []);
+  const rows = reasonCounts(["stop_loss", "rug_exit", "take_profit", "stop_loss", "future_exit", "leader_exit", "toString"], EXIT_REASONS, EXIT_FLAGS);
+  assert.deepEqual(rows.map((r) => [r.label, r.count, r.flag]), [
+    ["Stop loss", 2, null], ["Copied wallet sold", 1, "Copy"], ["Other (future_exit)", 1, null], ["Other (toString)", 1, null],
+    ["Rug warning", 1, "Rug"], ["Take profit", 1, null],
+  ]);
+  const rejects = reasonCounts(["bundled_launch", "liquidity_too_low", "creator_selling", "bundled_launch"], REJECT_REASONS, REJECT_FLAGS);
+  assert.deepEqual(rejects.map((r) => [r.code, r.count, r.flag]), [
+    ["bundled_launch", 2, "Rug filter"], ["creator_selling", 1, "Rug filter"], ["liquidity_too_low", 1, null],
+  ]);
+});
+
+test("strategy bars: best first around zero, ties by id", () => {
+  const s = (id, net_usd) => ({ id, performance: { net_usd } });
+  assert.deepEqual(strategyBars([]), []);
+  assert.deepEqual(strategyBars([s("a", "0")]).map((b) => [b.net, b.share]), [[0, 0]]);
+  const bars = strategyBars([s("c", "-4"), s("b", "2"), s("a", "2"), s("d", "8")]);
+  assert.deepEqual(bars.map((b) => [b.strategy.id, b.net, b.share]), [["d", 8, 1], ["a", 2, 0.25], ["b", 2, 0.25], ["c", -4, -0.5]]);
+  assert.deepEqual(strategyBars([s("x", "-3"), s("y", "-1.5")]).map((b) => b.share), [-0.5, -1]);
 });

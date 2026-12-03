@@ -4,7 +4,7 @@ import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { asOfText, formatDecimal, signTone } from "../trading";
-import { agentStatus, failureText, readOverview, shortMint, usd } from "../memecoin";
+import { agentStatus, failureText, readOverview, shortMint, strategyBars, usd } from "../memecoin";
 import {
   familyLabel, NO_EDGE_TEXT, bpsPct, decisionView, readDecisions, readStrategies, strategyState, versionOwner,
 } from "../memeStrategies";
@@ -30,6 +30,15 @@ onUnmounted(() => window.clearInterval(timer));
 
 const agent = computed(() => (overview.value.kind === "ok" ? agentStatus(overview.value.data, now.value) : null));
 const listed = computed(() => (strategies.value.kind === "ok" ? strategies.value.data : []));
+const bars = computed(() => strategyBars(listed.value));
+/** "2 of 4 strategies net positive; best a-survivor +$12.30, worst c-trend −$4.10". */
+const barsSummary = computed(() => {
+  const b = bars.value;
+  if (!b.length) return "";
+  const up = b.filter((r) => r.net > 0).length;
+  const name = (r: (typeof b)[number]) => `${r.strategy.id} ${usd(r.strategy.performance.net_usd, { sign: true })}`;
+  return `${up} of ${b.length} strategies net positive; best ${name(b[0])}${b.length > 1 ? `, worst ${name(b[b.length - 1])}` : ""}`;
+});
 
 // A decision also spends Claude's call budget, shown from the overview. A
 // burst of hints costs at most one more reload of each.
@@ -56,6 +65,41 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
     <template #actions><button type="button" class="btn btn-secondary" @click="refresh">Refresh</button></template>
 
     <p class="td-banner t-sm" role="note">{{ NO_EDGE_TEXT }}</p>
+
+    <section class="card td-col" aria-labelledby="ms-bars">
+      <div class="td-card-head">
+        <h2 id="ms-bars">Net result by strategy</h2>
+        <span class="badge td-outline">Paper</span>
+      </div>
+      <p class="td-note">Over all versions, net of every cost</p>
+      <div v-if="strategies.kind === 'loading'" class="td-col" role="status">
+        <span class="sr-only">Loading strategies…</span>
+        <span class="skel" style="width: 100%; height: 14px" aria-hidden="true"></span>
+      </div>
+      <p v-else-if="strategies.kind === 'failed'" class="t-sm t-2">Could not load strategies. {{ failureText(strategies.failure) }}</p>
+      <p v-else-if="!bars.length" class="empty t-sm">No strategies yet.</p>
+      <template v-else>
+        <p class="t-sm">{{ barsSummary }}</p>
+        <ul class="ms-bars">
+          <li v-for="b in bars" :key="b.strategy.id">
+            <div class="td-card-head t-sm">
+              <span class="ms-id"><span class="mono">{{ b.strategy.id }}</span> <span class="t-2">· {{ b.strategy.family ? familyLabel(b.strategy.family) : "Unknown" }} · {{ strategyState(b.strategy).label }}</span></span>
+              <span class="mono" :class="`td-${signTone(b.strategy.performance.net_usd)}`">{{ usd(b.strategy.performance.net_usd, { sign: true }) }}</span>
+            </div>
+            <div class="ms-div" aria-hidden="true">
+              <span class="neg"><i v-if="b.share < 0" :style="{ width: `${-b.share * 100}%` }"></i></span>
+              <span class="pos"><i v-if="b.share > 0" :style="{ width: `${b.share * 100}%` }"></i></span>
+            </div>
+            <span class="t-xs t-2">
+              {{ formatDecimal(String(b.strategy.performance.trades)) }} trades
+              · win rate {{ b.strategy.performance.trades ? bpsPct(b.strategy.performance.win_rate_bps) : "—" }}
+              · per trade {{ b.strategy.performance.trades ? usd(b.strategy.performance.expectancy_usd, { sign: true }) : "—" }}
+              · profit factor {{ b.strategy.performance.profit_factor === null ? "—" : formatDecimal(b.strategy.performance.profit_factor, { places: 2 }) }}
+            </span>
+          </li>
+        </ul>
+      </template>
+    </section>
 
     <section class="card td-tight" aria-labelledby="ms-list">
       <div class="td-card-head">
@@ -157,5 +201,13 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
 .ms-sub { display: block; margin-top: 2px; }
 .ms-reason { min-width: 140px; overflow-wrap: anywhere; }
 .ms-text { min-width: 240px; max-width: 420px; overflow-wrap: anywhere; }
+.ms-bars { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.ms-bars li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ms-div { display: grid; grid-template-columns: 1fr 1fr; height: 8px; }
+.ms-div > span { display: flex; }
+.ms-div > .neg { justify-content: flex-end; box-shadow: inset -1px 0 0 var(--border-strong); }
+.ms-div i { display: block; height: 100%; border-radius: 3px; }
+.ms-div .neg i { background: var(--negative-solid); }
+.ms-div .pos i { background: var(--chart-accent); }
 .ms-muted td { color: var(--text-secondary); font-size: 12px; }
 </style>
