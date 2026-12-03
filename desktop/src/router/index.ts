@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import Home from "../views/Home.vue";
+import Overview from "../views/Overview.vue";
 import Trading from "../views/Trading.vue";
 import TradingDesk from "../views/TradingDesk.vue";
 import TradingStocks from "../views/TradingStocks.vue";
@@ -31,7 +32,7 @@ import { shellGuard } from "../shellMode";
 export const router = createRouter({
   history: createWebHistory(),
   routes: buildRoutes({
-    home: Home, agents: Agents, integrations: Integrations, health: Health,
+    home: Home, overview: Overview, agents: Agents, integrations: Integrations, health: Health,
     memory: Memory, roadmaps: Roadmaps, roadmap: Roadmap, jobs: Jobs, job: Job, jobrun: JobRun, trading: Trading, desk: TradingDesk, stocks: TradingStocks, stock: TradingStock, positions: TradingPositions, crypto: TradingCrypto, memecoin: TradingMemecoin,
     memestrategies: TradingMemeStrategies, memestrategy: TradingMemeStrategy, tasks: Tasks, context: Context, settings: Settings, soon: ComingSoon,
   }),

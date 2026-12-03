@@ -4,7 +4,7 @@ import {createMemoryHistory, createRouter} from "vue-router";
 
 import {NAV, PAGES, REDIRECTS, ariaCurrent, buildRoutes} from "../src/navigation.ts";
 
-const VIEWS = ["home", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings", "soon"];
+const VIEWS = ["home", "overview", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings", "soon"];
 const stub = name => ({name, render: () => null});
 
 async function routerAt(path) {
@@ -15,6 +15,7 @@ async function routerAt(path) {
 
 test("sidebar follows the agreed sections and entries", () => {
   assert.deepEqual(NAV.map(s => [s.label ?? null, s.items.map(i => i.label)]), [
+    [null, ["Overview"]],
     ["Jarvis", ["Chat", "Memory", "Roadmaps", "Jobs"]],
     ["Trading", ["Dashboard", "Stocks", "Crypto", "Memecoin", "Futures", "Positions", "Autonomy"]],
     ["Activity", ["Approvals", "Runs", "Notifications"]],
@@ -41,6 +42,7 @@ test("every sidebar link opens a page that highlights that same entry", async ()
 test("pages map onto the existing views", async () => {
   const view = async path => (await routerAt(path)).matched[0].components.default.name;
   assert.equal(await view("/"), "home");
+  assert.equal(await view("/overview"), "overview");
   assert.equal(await view("/memory"), "memory");
   assert.equal(await view("/roadmaps"), "roadmaps");
   const detail = await routerAt("/roadmaps/0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b");
@@ -146,4 +148,12 @@ test("memecoin strategy pages open under Memecoin by Core's id rule", async () =
   assert.equal(one.meta.nav, "memecoin");
   assert.equal(one.params.id, "a-survivor-momentum");
   assert.equal((await routerAt("/trading/memecoin/strategies/a_b")).matched.length, 0);
+});
+
+test("Overview is the first sidebar entry; Chat stays the landing page", async () => {
+  assert.deepEqual(NAV[0].items.map(i => [i.id, i.path]), [["overview", "/overview"]]);
+  const home = await routerAt("/");
+  assert.equal(home.matched[0].components.default.name, "home");
+  assert.equal(home.meta.nav, "chat");
+  assert.equal((await routerAt("/overview")).meta.nav, "overview");
 });

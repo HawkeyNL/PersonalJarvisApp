@@ -14,10 +14,11 @@ export type NavItem = {
   disabled?: boolean;
   hint?: string;
 };
-/** A section without a label is a lone entry (Content). */
+/** A section without a label is a lone entry (Overview, Content). */
 export type NavSection = { label?: string; items: NavItem[] };
 
 export const NAV: NavSection[] = [
+  { items: [{ id: "overview", label: "Overview", icon: "home", path: "/overview" }] },
   { label: "Jarvis", items: [
     { id: "chat", label: "Chat", icon: "chat", path: "/" },
     { id: "memory", label: "Memory", icon: "memory", path: "/memory" },
@@ -50,7 +51,7 @@ export const NAV: NavSection[] = [
 ];
 
 export type View =
-  | "home" | "agents" | "integrations" | "health" | "memory" | "roadmaps" | "roadmap" | "jobs" | "job" | "jobrun"
+  | "home" | "overview" | "agents" | "integrations" | "health" | "memory" | "roadmaps" | "roadmap" | "jobs" | "job" | "jobrun"
   | "trading" | "desk" | "stocks" | "stock" | "positions" | "crypto" | "memecoin" | "memestrategies" | "memestrategy"
   | "tasks" | "context" | "settings" | "soon";
 
@@ -65,7 +66,9 @@ const soon = (id: string, detail: string): Page => {
 };
 
 export const PAGES: Page[] = [
+  // Chat stays the landing page; Overview is its own entry until the owner decides.
   { path: "/", name: "home", view: "home", nav: "chat" },
+  { path: "/overview", name: "overview", view: "overview", nav: "overview" },
   { path: "/memory", name: "memory", view: "memory", nav: "memory" },
   // The owner's roadmaps (/v1/roadmaps); a roadmap opens on its own page.
   { path: "/roadmaps", name: "roadmaps", view: "roadmaps", nav: "roadmaps" },

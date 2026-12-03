@@ -133,7 +133,7 @@ export function diskState(disk: Disk): [Tone, string] {
 export type LiveHost = { sampled_at: number; cpu_percent: number | null; memory_total_bytes: number; memory_used_bytes: number; uptime_seconds: number };
 /** One resource bar: `percent` null when Core has no reading. */
 export type Meter = { id: string; label: string; percent: number | null; tone: Tone; detail: string };
-const loadTone = (percent: number): Tone => (percent >= 90 ? "error" : percent >= 80 ? "warn" : "ok");
+export const loadTone = (percent: number): Tone => (percent >= 90 ? "error" : percent >= 80 ? "warn" : "ok");
 const spaceDetail = (used: number, total: number) => `${gib(used)} used · ${gib(total - used)} free of ${gib(total)}`;
 /** CPU, memory and disk bars for the Home Node, in that order; each warns at 80% and 90%. */
 export function resourceMeters(live: LiveHost | undefined, disks: Disk[]): Meter[] {
