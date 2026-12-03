@@ -469,7 +469,7 @@ final class MemecoinPagingTests: XCTestCase {
             XCTAssertNil(try read(bad).next_before, "\(bad)")
         }
         XCTAssertTrue(Memecoin.isCursor(String(repeating: "x", count: 128)))
-        XCTAssertEqual(Memecoin.olderCandidatesPath(before: "c:1"), "/v1/trading/meme/candidates?limit=50&before=c%3A1")
+        XCTAssertEqual(Memecoin.olderCandidatesPath(before: "c:1"), "/v1/trading/meme/candidates?limit=100&before=c%3A1")
         XCTAssertNil(Memecoin.olderCandidatesPath(before: "a&limit=100"))
     }
 
@@ -598,5 +598,89 @@ final class MemecoinPagingTests: XCTestCase {
         XCTAssertEqual(Memecoin.updatedText(Date(timeIntervalSince1970: 1_793_520_300), calendar: calendar), "Updated 09:05")
         calendar.timeZone = TimeZone(identifier: "UTC")!
         XCTAssertEqual(Memecoin.updatedText(Date(timeIntervalSince1970: 1_793_520_300), calendar: calendar), "Updated 08:05")
+    }
+}
+
+/// Mirrors the chart tests in desktop/tests/memecoin.test.mjs.
+final class MemeChartsTests: XCTestCase {
+    private func trade(_ closedAt: String, _ net: String, _ exit: String = "take_profit") -> MemeTrade {
+        MemeTrade(mint: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", strategy_version: 3, tokens: "1000", cost_usd: "25",
+                  opened_at: "2026-10-31T10:00:00Z", closed_at: closedAt, usd_out: "25", exit_fees_usd: "0.02", net_pnl_usd: net, exit_reason: exit)
+    }
+
+    private func strategy(_ id: String, _ net: String) -> MemeStrategy {
+        MemeStrategy(id: id, family: nil, active_version: 1, enabled: true, disabled_by_owner: false, changed_at: "2026-11-01T10:00:00Z",
+                     changed_by: "seed", performance: .init(trades: 0, net_usd: net, costs_usd: "0", expectancy_usd: "0", win_rate_bps: 0,
+                                                            max_drawdown_usd: "0", profit_factor: nil))
+    }
+
+    func testEquitySeriesEmptyOneUnsortedAndTies() {
+        XCTAssertEqual(Memecoin.equitySeries([]), [])
+        XCTAssertEqual(Memecoin.maxDrawdown([]), "0")
+        XCTAssertEqual(Memecoin.equitySummary([]), "No closed paper trades yet.")
+
+        let one = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "2.5")])
+        XCTAssertEqual(one.map(\.total), ["2.5"])
+        XCTAssertEqual(Memecoin.equitySummary(one), "1 closed trade: net +$2.50, max drawdown $0.00")
+
+        // Core sends newest first; the curve runs oldest first.
+        let s = Memecoin.equitySeries([trade("2026-11-03T10:00:00Z", "0.2"), trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "-1")])
+        XCTAssertEqual(s.map(\.net), ["0.1", "-1", "0.2"])
+        XCTAssertEqual(s.map(\.total), ["0.1", "-0.9", "-0.7"])
+        XCTAssertEqual(Memecoin.maxDrawdown(s), "1")
+
+        // Ties keep Core's order and both count.
+        let tied = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "1", "stop_loss"), trade("2026-11-01T10:00:00Z", "2")])
+        XCTAssertEqual(tied.map(\.net), ["1", "2"])
+        XCTAssertEqual(tied.last?.total, "3")
+    }
+
+    func testMaxDrawdownOnNegativeCurveAndFromLaterPeak() {
+        let down = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "-5"), trade("2026-11-02T10:00:00Z", "-3")])
+        XCTAssertEqual(Memecoin.maxDrawdown(down), "8")
+        XCTAssertEqual(Memecoin.equitySummary(down), "2 closed trades: net −$8.00, max drawdown $8.00")
+        let peak = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "10"), trade("2026-11-02T10:00:00Z", "-4"),
+                                          trade("2026-11-03T10:00:00Z", "2"), trade("2026-11-04T10:00:00Z", "-6.5")])
+        XCTAssertEqual(Memecoin.maxDrawdown(peak), "8.5")
+    }
+
+    func testEquityTotalsAreExactAndRoundHalfAwayFromZeroForDisplay() {
+        XCTAssertEqual(Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.2")]).map(\.total), ["0.1", "0.3"])
+        let half = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "0.1"), trade("2026-11-02T10:00:00Z", "0.025")])
+        XCTAssertEqual(half.last?.total, "0.125")
+        XCTAssertEqual(Memecoin.equitySummary(half), "2 closed trades: net +$0.13, max drawdown $0.00")
+        let down = Memecoin.equitySeries([trade("2026-11-01T10:00:00Z", "-0.1"), trade("2026-11-02T10:00:00Z", "-0.025")])
+        XCTAssertEqual(Memecoin.equitySummary(down), "2 closed trades: net −$0.13, max drawdown $0.13")
+    }
+
+    func testChartedReadsAskForOneHundredRows() {
+        XCTAssertEqual(Memecoin.tradesPath, "/v1/trading/meme/trades?limit=100")
+        XCTAssertEqual(Memecoin.candidatesPath, "/v1/trading/meme/candidates?limit=100")
+        XCTAssertEqual(Memecoin.decisionsPath, "/v1/trading/meme/decisions?limit=50")
+    }
+
+    func testReasonCountsOrderUnknownCodesAndFlags() {
+        XCTAssertEqual(Memecoin.reasonCounts([], Memecoin.exitReasons, flags: Memecoin.exitFlags), [])
+        let rows = Memecoin.reasonCounts(["stop_loss", "rug_exit", "take_profit", "stop_loss", "future_exit", "leader_exit"],
+                                         Memecoin.exitReasons, flags: Memecoin.exitFlags)
+        XCTAssertEqual(rows.map(\.label), ["Stop loss", "Copied wallet sold", "Other (future_exit)", "Rug warning", "Take profit"])
+        XCTAssertEqual(rows.map(\.count), [2, 1, 1, 1, 1])
+        XCTAssertEqual(rows.map(\.flag), [nil, "Copy", nil, "Rug", nil])
+        let rejects = Memecoin.reasonCounts(["bundled_launch", "liquidity_too_low", "creator_selling", "bundled_launch"],
+                                            Memecoin.rejectReasons, flags: Memecoin.rejectFlags)
+        XCTAssertEqual(rejects.map(\.code), ["bundled_launch", "creator_selling", "liquidity_too_low"])
+        XCTAssertEqual(rejects.map(\.count), [2, 1, 1])
+        XCTAssertEqual(rejects.map(\.flag), ["Rug filter", "Rug filter", nil])
+    }
+
+    func testStrategyBarsBestFirstAroundZeroTiesById() {
+        XCTAssertTrue(Memecoin.strategyBars([]).isEmpty)
+        let zero = Memecoin.strategyBars([strategy("a", "0")])
+        XCTAssertEqual(zero.map(\.net), [0])
+        XCTAssertEqual(zero.map(\.share), [0])
+        let bars = Memecoin.strategyBars([strategy("c", "-4"), strategy("b", "2"), strategy("a", "2"), strategy("d", "8")])
+        XCTAssertEqual(bars.map(\.strategy.id), ["d", "a", "b", "c"])
+        XCTAssertEqual(bars.map(\.share), [1, 0.25, 0.25, -0.5])
+        XCTAssertEqual(Memecoin.strategyBars([strategy("x", "-3"), strategy("y", "-1.5")]).map(\.share), [-0.5, -1])
     }
 }

@@ -7,7 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getJsonAuth, postJsonAuth } from "./api";
 import { currentAuthStatus } from "./auth";
 import {
-  LIST_LIMIT, appendOlder, memeFailure, prependCandidates, readCandidatePage, settleRead, type CandidatePage, type MemeFailure,
+  CHART_LIMIT, LIST_LIMIT, appendOlder, memeFailure, prependCandidates, readCandidatePage, settleRead, type CandidatePage, type MemeFailure,
   type MemeRead,
 } from "./memecoin";
 import { memeHint, type EnableReview, type MemeHint } from "./memeStrategies";
@@ -22,9 +22,9 @@ export const memeApi = {
   overview: () => getJsonAuth<unknown>("/v1/trading/meme/overview"),
   /** `before` is a cursor Core sent (checked with isCursor). */
   candidates: (before?: string) => getJsonAuth<unknown>(
-    `/v1/trading/meme/candidates?limit=${LIST_LIMIT}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+    `/v1/trading/meme/candidates?limit=${CHART_LIMIT}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
   ),
-  trades: () => getJsonAuth<unknown>(`/v1/trading/meme/trades?limit=${LIST_LIMIT}`),
+  trades: () => getJsonAuth<unknown>(`/v1/trading/meme/trades?limit=${CHART_LIMIT}`),
   /** Tightening only: stops new paper entries. There is no resume route. */
   pause: async () => {
     // Dev data: "offline" and "worst" preview the failures, the rest succeed.

@@ -339,10 +339,10 @@ struct MemeAnswer: Decodable {
 }
 
 enum Memecoin {
-    /// Rows asked for per list; Core allows 1..100.
+    /// Rows asked for Claude's decisions; Core allows 1..100. The charted lists use `chartLimit`.
     static let listLimit = 50
     static let overviewPath = "/v1/trading/meme/overview"
-    static let candidatesPath = "/v1/trading/meme/candidates?limit=\(listLimit)"
+    static let candidatesPath = "/v1/trading/meme/candidates?limit=\(chartLimit)"
     /// The next older page; nil for anything that is not a cursor Core could have sent.
     static func olderCandidatesPath(before: String) -> String? {
         guard isCursor(before),
@@ -350,7 +350,7 @@ enum Memecoin {
         else { return nil }
         return "\(candidatesPath)&before=\(cursor)"
     }
-    static let tradesPath = "/v1/trading/meme/trades?limit=\(listLimit)"
+    static let tradesPath = "/v1/trading/meme/trades?limit=\(chartLimit)"
     static let strategiesPath = "/v1/trading/meme/strategies"
     static let decisionsPath = "/v1/trading/meme/decisions?limit=\(listLimit)"
 
@@ -907,4 +907,75 @@ enum Memecoin {
     }
 
     static func changedBy(_ by: String) -> String { by == "seed" ? "Seed" : by == "claude" ? "Claude" : "You" }
+
+    // MARK: Charts (desktop memecoin.ts). Paper money only: never added to net worth.
+
+    /// Rows the charts read (Core's maximum), so each chart covers a known window.
+    static let chartLimit = 100
+    static let equityNote = "Newest 100 closed trades · excludes AI and failed-transaction costs"
+
+    /// One closed trade on the curve; `total` is the exact running net. The curve itself
+    /// starts at 0, before the first trade.
+    struct EquityPoint: Equatable { let at: String; let net: String; let total: String }
+
+    private static func decimal(_ value: String) -> Decimal { Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")) ?? 0 }
+
+    /// Running sum of net_pnl_usd, oldest close first, summed exactly in `Decimal`. Trades
+    /// that closed at the same time keep the order Core sent them in (newest first; the
+    /// offset breaks the tie); Core breaks no such ties, so they may swap between reads,
+    /// which never changes the final total.
+    static func equitySeries(_ trades: [MemeTrade]) -> [EquityPoint] {
+        let closed = { (t: MemeTrade) in parseCoreDate(t.closed_at)?.timeIntervalSince1970 ?? 0 }
+        var sum = Decimal.zero
+        return trades.enumerated()
+            .sorted { closed($0.element) != closed($1.element) ? closed($0.element) < closed($1.element) : $0.offset < $1.offset }
+            .map { _, t in
+                sum += decimal(t.net_pnl_usd)
+                return EquityPoint(at: t.closed_at, net: t.net_pnl_usd, total: "\(sum)")
+            }
+    }
+
+    /// The largest fall from a running peak, exactly; the peak starts at 0.
+    static func maxDrawdown(_ points: [EquityPoint]) -> String {
+        var peak = Decimal.zero
+        var worst = Decimal.zero
+        for p in points {
+            let v = decimal(p.total)
+            peak = max(peak, v)
+            worst = max(worst, peak - v)
+        }
+        return "\(worst)"
+    }
+
+    /// "12 closed trades: net +$4.20, max drawdown $3.10".
+    static func equitySummary(_ points: [EquityPoint]) -> String {
+        guard let last = points.last else { return "No closed paper trades yet." }
+        return "\(points.count) closed \(points.count == 1 ? "trade" : "trades"): net \(usd(last.total, sign: true)), max drawdown \(usd(maxDrawdown(points)))"
+    }
+
+    /// Exit codes called out in text as well as colour.
+    static let exitFlags = ["rug_exit": "Rug", "leader_exit": "Copy"]
+    /// The rug filter's reject codes.
+    static let rejectFlags = ["creator_holds_too_much": "Rug filter", "bundled_launch": "Rug filter", "creator_selling": "Rug filter"]
+
+    struct ReasonCount: Equatable { let code: String; let label: String; let count: Int; let flag: String? }
+
+    /// Codes counted, most frequent first, then by label; unknown codes keep their code.
+    static func reasonCounts(_ codes: [String], _ labels: [String: String], flags: [String: String] = [:]) -> [ReasonCount] {
+        var counts: [String: Int] = [:]
+        for code in codes { counts[code, default: 0] += 1 }
+        return counts.map { ReasonCount(code: $0.key, label: reasonLabel(labels, $0.key), count: $0.value, flag: flags[$0.key]) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.label < $1.label }
+    }
+
+    /// Net result per strategy for bars around zero: `share` is -1...1 of the largest |net|.
+    struct StrategyBar { let strategy: MemeStrategy; let net: Double; let share: Double }
+
+    /// Best first, ties by id.
+    static func strategyBars(_ list: [MemeStrategy]) -> [StrategyBar] {
+        let nets = list.map { ($0, Trading.chartNumber($0.performance.net_usd) ?? 0) }
+        let top = nets.map { abs($0.1) }.max() ?? 0
+        return nets.map { StrategyBar(strategy: $0.0, net: $0.1, share: top > 0 ? $0.1 / top : 0) }
+            .sorted { $0.net != $1.net ? $0.net > $1.net : $0.strategy.id < $1.strategy.id }
+    }
 }

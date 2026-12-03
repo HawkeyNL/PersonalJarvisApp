@@ -438,14 +438,14 @@ class KtorJarvisApi(
         return jobCall({ requireNotNull(readCandidatePage(it)) }) {
             client.prepareGet(endpoint.url("/v1/trading/meme/candidates")) {
                 bearerAuth(token)
-                parameter("limit", MEME_LIST_LIMIT)
+                parameter("limit", MEME_CHART_LIMIT)
                 if (before != null) parameter("before", before)
             }
         }
     }
 
     override suspend fun memeTrades(endpoint: HomeNodeEndpoint, token: String) = jobCall({ requireNotNull(readTrades(it)) }) {
-        client.prepareGet(endpoint.url("/v1/trading/meme/trades")) { bearerAuth(token); parameter("limit", MEME_LIST_LIMIT) }
+        client.prepareGet(endpoint.url("/v1/trading/meme/trades")) { bearerAuth(token); parameter("limit", MEME_CHART_LIMIT) }
     }
 
     override suspend fun memePause(endpoint: HomeNodeEndpoint, token: String) = jobCall({ it }) {
