@@ -13,7 +13,7 @@
 // It is a simulation: no wallet, no signer, no execution path. The pause only
 // stops new paper entries; exits keep running. Resuming is configuration-only
 // on the Home Node, so this app has no resume action.
-import { STALE_AFTER_MS, chartNumber, decimalSign, formatMoney, type Decimal } from "./trading.ts";
+import { STALE_AFTER_MS, asOfText, chartNumber, decimalSign, formatMoney, type Decimal } from "./trading.ts";
 
 export type OpenPosition = {
   mint: string;
@@ -393,6 +393,67 @@ export function reportAge(o: MemeOverview, now: number): number | null {
 }
 
 export const stuckCount = (o: MemeOverview) => o.report?.open_positions.filter((p) => p.stuck).length ?? 0;
+
+/** The trading desk's memecoin pot card. Paper money: shown on its own and
+ *  never added to net worth. `figures` is null when there is nothing to show
+ *  (off, no report yet, or no answer); `quiet` then says why in one line. */
+export type MemePotSummary = {
+  /** The trader's state as text, e.g. "Running", "Paused", "Off" (the card's
+   *  badge already says paper). */
+  state: string;
+  tone: MemeStatus["tone"];
+  quiet: string | null;
+  figures: {
+    equity: string;
+    /** "Stake $250.00". */
+    stake: string;
+    /** "Net +$20.12": the sign is in the text; `netUsd` only picks a colour. */
+    net: string;
+    netUsd: Decimal;
+    /** "No open positions", "3 open positions · 1 stuck". */
+    positions: string;
+    /** "Gate passed · 34 closed trades", "Gate: 12 of 30 closed trades",
+     *  "Gate not passed · 34 of 30 closed trades" (another check is short). */
+    gate: string;
+    /** "as of 10:42" when the report is older than STALE_AFTER_MS; else null. */
+    asOf: string | null;
+  } | null;
+};
+
+/** Summary for the pot card; `o` null when the overview could not be read. */
+export function memePotSummary(o: MemeOverview | null, now = Date.now()): MemePotSummary {
+  if (!o) return { state: "Unavailable", tone: "neutral", quiet: "Paper trader status unavailable right now.", figures: null };
+  const status = memeStatus(o);
+  const state = status.kind === "running" ? "Running" : status.label;
+  const head = { state, tone: status.tone };
+  if (!o.enabled) return { ...head, quiet: "Paper trading is off.", figures: null };
+  const r = o.report;
+  // Keep the state: "Not running" or "Tick stopped" must not read as "Starting".
+  if (!r) return { ...head, quiet: `${state} · no paper report yet.`, figures: null };
+  const open = r.open_positions.length;
+  const stuck = stuckCount(o);
+  const g = r.gate;
+  return {
+    ...head,
+    quiet: null,
+    figures: {
+      equity: usd(r.equity_usd),
+      stake: `Stake ${usd(r.stake_usd)}`,
+      net: `Net ${usd(r.pnl.net_usd, { sign: true })}`,
+      netUsd: r.pnl.net_usd,
+      positions: (open === 0 ? "No open positions" : open === 1 ? "1 open position" : `${open} open positions`) + (stuck ? ` · ${stuck} stuck` : ""),
+      gate: g.passed
+        ? `Gate passed · ${g.closed_trades} closed trades`
+        : g.closed_trades === 0
+          ? `Gate: no closed trades yet, needs ${g.min_closed_trades}`
+          : g.closed_trades < g.min_closed_trades
+            ? `Gate: ${g.closed_trades} of ${g.min_closed_trades} closed trades`
+            // Enough trades, but time, trading days or expectancy still short.
+            : `Gate not passed · ${g.closed_trades} of ${g.min_closed_trades} closed trades`,
+      asOf: reportAge(o, now) === null ? null : `as of ${asOfText(r.as_of, now)}`,
+    },
+  };
+}
 
 export const RESUME_TEXT =
   "Resuming is configuration-only, on the Home Node: copy the paused-at time into JARVIS_MEMECOIN_PAPER_RESUME_PAUSED_AT in core.env and restart Core. This app cannot resume.";

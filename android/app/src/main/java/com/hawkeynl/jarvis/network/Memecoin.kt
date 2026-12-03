@@ -359,6 +359,47 @@ fun reportAge(o: MemeOverview, now: Long): Long? {
 
 fun stuckCount(o: MemeOverview): Int = o.report?.openPositions?.count { it.stuck } ?: 0
 
+/** The trading desk's memecoin pot card (desktop memePotSummary). Paper money: shown on its own
+ *  and never added to net worth. [state] is the trader's state as text ("Running", "Paused",
+ *  "Off"; the card's badge already says paper) with its [tone]. [figures] is null when there is
+ *  nothing to show (off, no report yet, or no answer); [quiet] then says why in one line. */
+data class MemePotSummary(val state: String, val tone: MemeTone, val quiet: String?, val figures: MemePotFigures?)
+
+/** [net] carries its sign as text ("Net +$20.12"); [netSign] only picks a colour. [asOf] is
+ *  "as of 10:42" when the report is older than STALE_AFTER_MS, else null. */
+data class MemePotFigures(
+    val equity: String, val stake: String, val net: String, val netSign: Int, val positions: String, val gate: String, val asOf: String?,
+)
+
+/** Summary for the pot card; [o] null when the overview could not be read. */
+fun memePotSummary(o: MemeOverview?, now: Long = System.currentTimeMillis()): MemePotSummary {
+    if (o == null) return MemePotSummary("Unavailable", MemeTone.NEUTRAL, "Paper trader status unavailable right now.", null)
+    val status = memeStatus(o)
+    val state = if (status.kind == MemeStatusKind.RUNNING) "Running" else status.label
+    if (!o.enabled) return MemePotSummary(state, status.tone, "Paper trading is off.", null)
+    // Keep the state: "Not running" or "Tick stopped" must not read as "Starting".
+    val r = o.report ?: return MemePotSummary(state, status.tone, "$state · no paper report yet.", null)
+    val open = r.openPositions.size
+    val stuck = stuckCount(o)
+    val g = r.gate
+    val positions = (if (open == 0) "No open positions" else if (open == 1) "1 open position" else "$open open positions") +
+        (if (stuck > 0) " · $stuck stuck" else "")
+    val gate = when {
+        g.passed -> "Gate passed · ${g.closedTrades} closed trades"
+        g.closedTrades == 0L -> "Gate: no closed trades yet, needs ${g.minClosedTrades}"
+        g.closedTrades < g.minClosedTrades -> "Gate: ${g.closedTrades} of ${g.minClosedTrades} closed trades"
+        // Enough trades, but time, trading days or expectancy still short.
+        else -> "Gate not passed · ${g.closedTrades} of ${g.minClosedTrades} closed trades"
+    }
+    return MemePotSummary(
+        state, status.tone, null,
+        MemePotFigures(
+            usd(r.equityUsd), "Stake ${usd(r.stakeUsd)}", "Net ${usd(r.pnl.netUsd, sign = true)}", decimalSign(r.pnl.netUsd) ?: 0,
+            positions, gate, reportAge(o, now)?.let { "as of ${asOfText(r.asOf, now)}" },
+        ),
+    )
+}
+
 const val RESUME_TEXT =
     "Resuming is configuration-only, on the Home Node: copy the paused-at time into JARVIS_MEMECOIN_PAPER_RESUME_PAUSED_AT in core.env and restart Core. This app cannot resume."
 

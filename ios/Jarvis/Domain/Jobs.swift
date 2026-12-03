@@ -493,7 +493,8 @@ enum Jobs {
         "It leaves your Home Node as a web search, so leave out personal or financial details and symbols you hold."
 
     static func jobPath(_ job: UUID) -> String { "/v1/jobs/\(job.uuidString.lowercased())" }
-    static func runsPath(_ job: UUID) -> String { "\(jobPath(job))/runs?limit=\(runsShown)" }
+    /// The `limit` newest runs (Core allows 1...50).
+    static func runsPath(_ job: UUID, limit: Int = runsShown) -> String { "\(jobPath(job))/runs?limit=\(min(max(limit, 1), 50))" }
     static func runPath(_ run: UUID) -> String { "/v1/jobs/runs/\(run.uuidString.lowercased())" }
 
     // MARK: Response checks: anything unexpected reads as failed (fail closed).

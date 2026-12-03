@@ -117,6 +117,8 @@ import com.hawkeynl.jarvis.network.isStock
 import com.hawkeynl.jarvis.network.JarvisApi
 import com.hawkeynl.jarvis.network.kindsAvailable
 import com.hawkeynl.jarvis.network.LinkTone
+import com.hawkeynl.jarvis.network.MemePotSummary
+import com.hawkeynl.jarvis.network.memePotSummary
 import com.hawkeynl.jarvis.network.NO_CHAINS
 import com.hawkeynl.jarvis.network.NO_PRICE
 import com.hawkeynl.jarvis.network.notConnectedText
@@ -291,9 +293,10 @@ private fun KpiRows(kpis: List<DeskKpi>) {
 }
 
 /** The desk's allocation bar: one segment per slice, sized by its share. Decorative; the
- *  list below it names every value, so colour is never the only key. */
+ *  list below it names every value, so colour is never the only key. [header] false: the
+ *  page shows its own heading. */
 @Composable
-private fun AllocationBar(slices: List<AllocationSlice>) {
+private fun AllocationBar(slices: List<AllocationSlice>, header: Boolean = true) {
     val c = JvTheme.colors
     // Positions get the accent at falling strength; crypto and the rest stay neutral.
     fun color(s: AllocationSlice, i: Int) = when (s.kind) {
@@ -303,9 +306,11 @@ private fun AllocationBar(slices: List<AllocationSlice>) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {
         // Stacked, so neither line is squeezed at large font scales.
-        Column(Modifier.semantics(mergeDescendants = true) {}) {
-            Text("Allocation", style = MaterialTheme.typography.bodySmall)
-            MutedText("Calculation from position weights")
+        if (header) {
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Text("Allocation", style = MaterialTheme.typography.bodySmall)
+                MutedText("Calculation from position weights")
+            }
         }
         Row(Modifier.fillMaxWidth().height(8.dp).clip(JvShapes.pill).background(c.bgSunken), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             slices.forEachIndexed { i, s -> Box(Modifier.weight(s.pct.toFloat().coerceAtLeast(0.5f)).fillMaxHeight().background(color(s, i))) }
@@ -342,6 +347,11 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
     LaunchedEffect(totalTick) {
         val result = actions.jobs { e, t -> portfolioTotal(e, t) } ?: return@LaunchedEffect
         total = deskTotal(result)
+    }
+    // The memecoin paper trader for its pot card; paper money, never added to a total.
+    var meme by remember { mutableStateOf<MemePotSummary?>(null) }
+    LaunchedEffect(totalTick) {
+        meme = memePotSummary((actions.jobs { e, t -> memeOverview(e, t) } as? ApiResult.Success)?.value)
     }
     val now = System.currentTimeMillis()
     Column(
@@ -442,11 +452,31 @@ fun TradingScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
         ListSection(null) {
             Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Memecoin", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    StatusBadge("Paper only")
+                    Text("Memecoin", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    StatusBadge("Paper")
                 }
                 MutedText("Solana · paper")
-                MutedText("A paper simulation on Solana market data, off by default. No wallet, no real money.")
+                val pot = meme
+                val figures = pot?.figures
+                when {
+                    pot == null -> MutedText("Loading…")
+                    figures == null -> MutedText(pot.quiet.orEmpty())
+                    else -> Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(JvSpace.xxs)) {
+                        Text(figures.equity, style = MaterialTheme.typography.titleMedium.tabular())
+                        Text(
+                            figures.net, style = MaterialTheme.typography.bodyMedium,
+                            color = when (figures.netSign) {
+                                1 -> JvTheme.colors.positiveText
+                                -1 -> JvTheme.colors.negativeText
+                                else -> JvTheme.colors.textSecondary
+                            },
+                        )
+                        StatusBadge(pot.state, tone = tone(pot.tone))
+                        MutedText(figures.stake + (figures.asOf?.let { " · $it" } ?: ""))
+                        MutedText(figures.positions)
+                        MutedText(figures.gate)
+                    }
+                }
                 GhostButton("Open memecoin", { onNavigate(Screen.MEMECOIN) })
             }
         }
@@ -521,13 +551,13 @@ private fun StocksContent(data: Portfolio, open: (Long) -> Unit) {
     }
 
     val allocation = data.allocation
-    ListSection(if (allocation.isNullOrEmpty()) null else "Allocation and your target") {
+    ListSection(if (allocation.isNullOrEmpty()) "Allocation" else "Allocation and your target") {
         Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.md)) {
+            StatusBadge("Calculation")
             if (allocation.isNullOrEmpty()) {
                 val slices = allocationSlices(data.positions)
-                if (slices.isEmpty()) MutedText("No position weights from Core yet.") else AllocationBar(slices)
+                if (slices.isEmpty()) MutedText("No position weights from Core yet.") else AllocationBar(slices, header = false)
             } else {
-                StatusBadge("Calculation")
                 allocation.forEach { a ->
                     val off = offTarget(a)
                     Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(JvSpace.xs)) {

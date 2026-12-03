@@ -106,8 +106,11 @@ const day = (iso: string) => {
                 </div>
                 <p class="td-note">The mark is your target. Computed by code from your IBKR positions; Jarvis never sells just to rebalance.</p>
               </template>
-              <AllocationBar v-else-if="allocationSlices(data.positions).length" id="stocks-alloc" :slices="allocationSlices(data.positions)" />
-              <p v-else id="stocks-alloc" class="t-sm t-2">No position weights from Core yet.</p>
+              <template v-else>
+                <div class="td-card-head"><h2 id="stocks-alloc">Allocation</h2><span class="badge acc">Calculation</span></div>
+                <AllocationBar v-if="allocationSlices(data.positions).length" id="stocks-alloc" :header="false" :slices="allocationSlices(data.positions)" />
+                <p v-else class="t-sm t-2">No position weights from Core yet.</p>
+              </template>
             </section>
 
             <section v-if="data.monthly_deposit" class="card td-col" aria-labelledby="stocks-deposit">

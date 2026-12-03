@@ -4,14 +4,15 @@ import { OTHER_SLICE_TEXT, type AllocationSlice } from "../../trading";
 // Allocation bar: one segment per slice, sized by its share. The bar is hidden
 // from assistive tech; the list below names every value, so colour is never
 // the only key. Positions get the accent at falling strength; crypto and the
-// rest stay neutral.
-defineProps<{ slices: AllocationSlice[]; id: string }>();
+// rest stay neutral. `header` false: the page shows its own heading, whose
+// id is `id`.
+withDefaults(defineProps<{ slices: AllocationSlice[]; id: string; header?: boolean }>(), { header: true });
 const sliceClass = (s: AllocationSlice, i: number) => (s.kind === "position" ? `s${i}` : s.kind);
 </script>
 
 <template>
   <div class="alloc-wrap">
-    <div class="td-card-head t-sm"><span :id="id">Allocation</span><span class="t-xs t-2">Calculation from position weights</span></div>
+    <div v-if="header" class="td-card-head t-sm"><span :id="id">Allocation</span><span class="t-xs t-2">Calculation from position weights</span></div>
     <div class="alloc-bar" aria-hidden="true">
       <i v-for="(s, i) in slices" :key="s.label + i" class="sw" :class="sliceClass(s, i)" :style="{ flexGrow: s.pct }"></i>
     </div>
