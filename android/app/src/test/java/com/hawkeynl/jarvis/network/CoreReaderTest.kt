@@ -68,6 +68,22 @@ class CoreReaderTest {
     }
 
     @Test
+    fun `a typed call goes through the api guards and maps failures like a read`() = runTest {
+        val body = """{"source":"Jarvis","as_of":"2026-12-03T10:00:00Z","base_currency":"EUR","total":"12.50","parts":[],"partial":false}"""
+        val (core, engine) = reader(body = body)
+        val result = core.call(endpoint) { e, t -> portfolioTotal(e, t) }
+        assertEquals("12.50", (result as Availability.Ok).value.total)
+        assertEquals("Bearer token", engine.requestHistory.single().headers[HttpHeaders.Authorization])
+        assertEquals(Availability.Failed(LoadFailure.UNAVAILABLE), reader(HttpStatusCode.ServiceUnavailable).first.call(endpoint) { e, t -> portfolioTotal(e, t) })
+        assertEquals(Availability.Unsupported, reader(HttpStatusCode.NotFound).first.call(endpoint) { e, t -> portfolioTotal(e, t) })
+        // An answer the guards refuse is a failure.
+        assertEquals(Availability.Failed(LoadFailure.FAILED), reader(body = "{}").first.call(endpoint) { e, t -> portfolioTotal(e, t) })
+        val (signedOut, none) = reader(token = null)
+        assertEquals(Availability.Failed(LoadFailure.SIGNIN), signedOut.call(endpoint) { e, t -> portfolioTotal(e, t) })
+        assertTrue(none.requestHistory.isEmpty())
+    }
+
+    @Test
     fun `an unreadable shape is a failure, not a crash`() = runTest {
         val (core, _) = reader(body = """{"agents":"not a list"}""")
         assertEquals(Availability.Failed(LoadFailure.FAILED), core.read(endpoint, "/v1/agents", AgentsResponse.serializer()))

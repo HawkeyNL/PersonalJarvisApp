@@ -26,6 +26,13 @@ class CoreReader(
         }
     }
 
+    /** One typed [JarvisApi] read (its guards included) with the session token, as an [Availability]. */
+    suspend fun <T> call(endpoint: HomeNodeEndpoint, call: suspend JarvisApi.(HomeNodeEndpoint, String) -> ApiResult<T>): Availability<T> {
+        val token = sessions.session().token ?: return Availability.Failed(LoadFailure.SIGNIN)
+        val result = api.call(endpoint, token)
+        return if (result is ApiResult.Success) Availability.Ok(result.value) else result.failure()
+    }
+
     /** GET /v1/trading/ibkr/status; 404/405 (an older Core) is [Availability.Unsupported]. */
     suspend fun ibkrStatus(endpoint: HomeNodeEndpoint): Availability<IbkrStatus> {
         val token = sessions.session().token ?: return Availability.Failed(LoadFailure.SIGNIN)

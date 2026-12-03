@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 /// Every screen reachable from the Core hub.
@@ -75,17 +76,33 @@ extension HubRoute {
     }
 }
 
-/// Jarvis tab (I-Home): what waits on you, the update notice and the Jarvis
-/// pages, with the ask bar at the bottom. Every number comes from Core.
+/// Jarvis tab (I-Home): what waits on you, the overview tiles, the update notice and the
+/// Jarvis pages, with the ask bar at the bottom. Every number comes from Core.
 struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject var model: JarvisAppModel
     let unlocks: [UnlockRequestItem]
     let openActivity: () -> Void
+    /// Opens a tab with these pages pushed (as a deep link does).
+    let openTab: (AppTab, [HubRoute]) -> Void
     @State private var pending: Availability<[PendingAction]> = .loading
     @State private var now = Date()
     /// Result of the last /readyz probe; nil until the first one returns.
     @State private var ready: Bool?
+    // The overview tiles' reads; each tile shows its own state.
+    @State private var total: Availability<PortfolioTotal> = .loading
+    @State private var history: Availability<PortfolioHistory> = .loading
+    @State private var meme: Availability<MemeOverview> = .loading
+    @State private var jobs: Availability<JobList> = .loading
+    @State private var morning: Availability<JobRun?> = .loading
+    @State private var usage: Availability<UsageSummary> = .loading
+    @State private var services: Availability<ServicesResponse> = .loading
+    @State private var registry: Availability<HomeNodeRegistry> = .loading
+    @State private var showMemecoin = false
+    /// GET /readyz for the Home Node tile: false when Core answered not ready, nil until checked
+    /// or without an answer (offline).
+    @State private var nodeReady: Bool?
 
     private var online: Bool? {
         switch model.connectionState {
@@ -100,6 +117,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 waitingCard
+                overview
                 UpdateNotice(model: model)
                 VStack(alignment: .leading, spacing: JV.Space.xs) {
                     Eyebrow(text: "Jarvis")
@@ -119,13 +137,94 @@ struct HomeView: View {
         .background(JV.bgPage)
         .safeAreaInset(edge: .bottom, spacing: 0) { askBar }
         .toolbar(.hidden, for: .navigationBar)
-        .refreshable { await load() }
+        .navigationDestination(isPresented: $showMemecoin) { MemecoinPage(model: model) }
+        .refreshable { await load(tiles: true) }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             await model.checkForAppUpdate()
+            // Everything on appear; then only the vitals (and approvals) every 30 s while shown.
+            var tiles = true
             while !Task.isCancelled {
-                await load()
+                await load(tiles: tiles)
+                tiles = false
                 try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    private enum Cell: Hashable { case meme, node, jobs, spend }
+
+    /// Net worth full width with IBKR's 1M line, then the memecoin paper pot, the Home Node,
+    /// jobs and AI spend two per row (one at accessibility sizes). A memecoin trader that is
+    /// off is one quiet line at the end.
+    @ViewBuilder private var overview: some View {
+        let memeTile = memeCard(meme, now: now)
+        let cells: [Cell] = (memeTile.quiet ? [] : [.meme]) + [.node, .jobs, .spend]
+        let columns = typeSize.isAccessibilitySize ? 1 : 2
+        VStack(alignment: .leading, spacing: JV.Space.xs) {
+            Eyebrow(text: "Overview")
+            TileCard(tile: netWorthCard(total, now: now), action: { openTab(.trading, []) }) {
+                if let spark = netWorthSpark(history) {
+                    Chart(Array(spark.values.enumerated()), id: \.offset) { point in
+                        LineMark(x: .value("Day", point.offset), y: .value("Value", point.element)).foregroundStyle(JV.chartAccent)
+                    }
+                    .chartXAxis(.hidden)
+                    .chartYAxis(.hidden)
+                    .chartYScale(domain: .automatic(includesZero: false))
+                    .frame(height: 32)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: spark.summary))
+                    Text(verbatim: spark.caption).font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                ForEach(Array(stride(from: 0, to: cells.count, by: columns)), id: \.self) { start in
+                    GridRow {
+                        ForEach(cells[start..<min(start + columns, cells.count)], id: \.self) { cell($0, meme: memeTile) }
+                        if start + columns > cells.count { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
+                    }
+                }
+            }
+            if memeTile.quiet {
+                Button { showMemecoin = true } label: {
+                    HStack(spacing: JV.Space.xs) {
+                        Text(verbatim: "\(memeTile.label): \(memeTile.context)").font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                        Spacer(minLength: 0)
+                        if let badge = memeTile.badge { Badge(text: badge, dot: false) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    @ViewBuilder private func cell(_ cell: Cell, meme memeTile: Tile) -> some View {
+        switch cell {
+        case .meme:
+            TileCard(tile: memeTile, action: { showMemecoin = true }) { EmptyView() }
+        case .node:
+            TileCard(tile: nodeCard(ready: nodeReady, services: services, registry: registry), action: { openTab(.settings, [.health]) }) { EmptyView() }
+        case .jobs:
+            TileCard(tile: jobsCard(jobs, morning: morning, now: now), action: {
+                let destination = tabDestination(.jobs)
+                openTab(destination.tab, destination.path)
+            }) { EmptyView() }
+        case .spend:
+            TileCard(tile: spendCard(usage), action: { openTab(.settings, [.healthUsage]) }) {
+                if let days = usage.value?.daily, !days.isEmpty {
+                    Chart(days, id: \.day) { day in
+                        BarMark(x: .value("Day", day.day), y: .value("Cost", day.spent_eur)).foregroundStyle(JV.chartAccent)
+                    }
+                    .chartXAxis(.hidden)
+                    .chartYAxis(.hidden)
+                    .frame(height: 28)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: dailyCostSummary(days)))
+                }
             }
         }
     }
@@ -215,16 +314,90 @@ struct HomeView: View {
         .overlay(alignment: .top) { Rectangle().fill(JV.separator).frame(height: 1) }
     }
 
-    private func load() async {
+    /// Approvals and the Home Node vitals; with `tiles` also the other tiles' reads, all in parallel.
+    private func load(tiles: Bool) async {
         async let pending = model.coreRead("/v1/agent/pending", as: PendingActionList.self)
-        async let probe = model.probe("/readyz")
+        async let probe = model.readiness()
+        async let services = model.coreRead("/v1/system/services", as: ServicesResponse.self)
+        async let registry = model.coreRead("/v1/system/registry", as: HomeNodeRegistry.self)
+        async let tilesRead: Void = loadTiles(tiles)
         let result = await pending
         let readiness = await probe
+        let vitals = (await services, await registry)
         // A cancelled load (page pushed, tab left, app inactive) keeps the last values.
+        if !Task.isCancelled {
+            self.pending = result.map(\.pending)
+            ready = readiness == true
+            nodeReady = readiness
+            self.services = vitals.0
+            self.registry = vitals.1
+            now = Date()
+        }
+        // Approvals and vitals show without waiting for the slower tile reads.
+        await tilesRead
+    }
+
+    private func loadTiles(_ wanted: Bool) async {
+        guard wanted else { return }
+        async let total = model.coreRead(Crypto.totalPath, as: PortfolioTotal.self).checked(Crypto.valid)
+        async let history = model.coreRead("/v1/trading/portfolio/history?range=\(netWorthRange)", as: PortfolioHistory.self).checked(Trading.valid)
+        async let meme = model.coreRead(Memecoin.overviewPath, as: MemeOverview.self).checked(Memecoin.valid)
+        async let usage = model.coreRead("/v1/system/usage", as: UsageSummary.self)
+        async let jobs = loadJobs()
+        let results = (await total, await history, await meme, await usage, await jobs)
         guard !Task.isCancelled else { return }
-        self.pending = result.map(\.pending)
-        ready = readiness != nil
-        now = Date()
+        self.total = results.0
+        self.history = results.1
+        self.meme = results.2
+        self.usage = results.3
+        self.jobs = results.4.0
+        morning = results.4.1
+    }
+
+    private func loadJobs() async -> (Availability<JobList>, Availability<JobRun?>) {
+        await jobsWithMorning(list: { await model.coreRead("/v1/jobs", as: JobList.self).checked(Jobs.valid) }) { id in
+            await model.coreRead(Jobs.runsPath(id, limit: 1), as: JobRunList.self).checked(Jobs.valid)
+        }
+    }
+}
+
+/// One overview tile: label (and badge), the big number, its context line, `extra` (a small
+/// chart), the note and the status as text with its tone. VoiceOver reads it as one button.
+private struct TileCard<Extra: View>: View {
+    let tile: Tile
+    let action: () -> Void
+    @ViewBuilder let extra: Extra
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: JV.Space.xxs) {
+                HStack(spacing: JV.Space.xs) {
+                    Text(verbatim: tile.label).font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                    Spacer(minLength: 0)
+                    if let badge = tile.badge { Badge(text: badge, dot: false) }
+                }
+                Text(verbatim: tile.value)
+                    .font(JV.number(22, .semibold, relativeTo: .title2))
+                    .foregroundStyle(JV.textPrimary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                Text(verbatim: tile.context)
+                    .font(JV.font(12, relativeTo: .caption))
+                    .foregroundStyle(JV.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                extra
+                if let note = tile.note {
+                    Text(verbatim: note).font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textPrimary).lineLimit(3)
+                }
+                Spacer(minLength: 0)
+                StatusLabel(tone: tile.tone, text: tile.status)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .jvCard(padding: JV.Space.md)
+            .contentShape(RoundedRectangle(cornerRadius: JV.Radius.lg, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
 }
 

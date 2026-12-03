@@ -202,19 +202,7 @@ internal data class BarPoint(val label: String, val value: Double, val text: Str
 internal fun BarChart(bars: List<BarPoint>, summary: String, height: Int = 160) {
     val c = JvTheme.colors
     var table by rememberSaveable { mutableStateOf(false) }
-    Canvas(Modifier.fillMaxWidth().height(height.dp).semantics { contentDescription = summary }) {
-        val top = maxOf(0.0, bars.maxOfOrNull { it.value } ?: 0.0)
-        val bottom = minOf(0.0, bars.minOfOrNull { it.value } ?: 0.0)
-        val span = top - bottom
-        fun y(v: Double) = if (span > 0) ((top - v) / span * size.height).toFloat() else size.height
-        val zero = y(0.0)
-        val slot = size.width / maxOf(1, bars.size)
-        bars.forEachIndexed { i, b ->
-            val y = y(b.value)
-            drawRect(if (b.value < 0) c.negativeSolid else c.chartAccent, Offset(slot * (i + 0.15f), minOf(y, zero)), Size(slot * 0.7f, abs(zero - y)))
-        }
-        drawLine(c.separator, Offset(0f, zero), Offset(size.width, zero), strokeWidth = 1f)
-    }
+    Bars(bars, summary, height)
     if (bars.isNotEmpty()) {
         // The summary and the values table already name the days.
         Row(Modifier.clearAndSetSemantics {}) {
@@ -232,5 +220,45 @@ internal fun BarChart(bars: List<BarPoint>, summary: String, height: Int = 160) 
                 )
             }
         }
+    }
+}
+
+/** The bars of a [BarChart] alone, for a tile; TalkBack reads [summary]. */
+@Composable
+internal fun Bars(bars: List<BarPoint>, summary: String, height: Int) {
+    val c = JvTheme.colors
+    Canvas(Modifier.fillMaxWidth().height(height.dp).semantics { contentDescription = summary }) {
+        val top = maxOf(0.0, bars.maxOfOrNull { it.value } ?: 0.0)
+        val bottom = minOf(0.0, bars.minOfOrNull { it.value } ?: 0.0)
+        val span = top - bottom
+        fun y(v: Double) = if (span > 0) ((top - v) / span * size.height).toFloat() else size.height
+        val zero = y(0.0)
+        val slot = size.width / maxOf(1, bars.size)
+        bars.forEachIndexed { i, b ->
+            val y = y(b.value)
+            drawRect(if (b.value < 0) c.negativeSolid else c.chartAccent, Offset(slot * (i + 0.15f), minOf(y, zero)), Size(slot * 0.7f, abs(zero - y)))
+        }
+        drawLine(c.separator, Offset(0f, zero), Offset(size.width, zero), strokeWidth = 1f)
+    }
+}
+
+/** A small line of [values] (oldest first) scaled to its own range, for a tile. TalkBack reads
+ *  [summary]; the page the tile opens has the full chart and its values table. */
+@Composable
+internal fun Sparkline(values: List<Double>, summary: String, height: Int = 32) {
+    val c = JvTheme.colors
+    Canvas(Modifier.fillMaxWidth().height(height.dp).semantics { contentDescription = summary }) {
+        if (values.size < 2) return@Canvas
+        val top = values.max()
+        val bottom = values.min()
+        val span = (top - bottom).takeIf { it > 0 } ?: 1.0
+        val stroke = 2.dp.toPx()
+        val line = Path()
+        values.forEachIndexed { i, v ->
+            val x = size.width * i / (values.size - 1)
+            val y = stroke + ((top - v) / span * (size.height - 2 * stroke)).toFloat()
+            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+        }
+        drawPath(line, c.chartAccent, style = Stroke(width = stroke))
     }
 }

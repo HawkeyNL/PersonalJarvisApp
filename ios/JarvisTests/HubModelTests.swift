@@ -548,4 +548,293 @@ final class HubModelTests: XCTestCase {
         short.observe(endY: 320, viewport: 600)
         XCTAssertTrue(short.reachedEnd)
     }
+
+    // MARK: - Overview tiles
+
+    private func status(_ tile: Tile) -> String { "\(tile.tone) \(tile.status)" }
+
+    private enum ReadState { case loading, unsupported, failed }
+
+    private func state<T>(_ read: ReadState) -> Availability<T> {
+        switch read {
+        case .loading: .loading
+        case .unsupported: .unsupported
+        case .failed: .error(.network)
+        }
+    }
+
+    func testEveryTileShowsLoadingAnOlderCoreAndAFailedReadAlike() {
+        let tiles: [(ReadState) -> Tile] = [
+            { netWorthCard(self.state($0), now: self.now) },
+            { memeCard(self.state($0), now: self.now) },
+            { jobsCard(self.state($0), morning: .loading, now: self.now) },
+            { spendCard(self.state($0)) },
+        ]
+        for tile in tiles {
+            XCTAssertEqual(status(tile(.loading)), "idle Loading")
+            XCTAssertEqual(tile(.unsupported).status, "Requires newer Core")
+            let failed = tile(.failed)
+            XCTAssertEqual(status(failed), "warn Unavailable")
+            XCTAssertEqual(failed.value, "—")
+            XCTAssertEqual(failed.context, "Check the connection to your Home Node.")
+        }
+        // Paper stays on the memecoin tile in every state.
+        XCTAssertEqual(memeCard(.error(.failed), now: now).badge, "Paper")
+    }
+
+    private func total(_ parts: [(String, String, TimeInterval)], partial: Bool = false, total: String = "1234.5") throws -> Availability<PortfolioTotal> {
+        let list = parts.map { #"{"source":"\#($0.0)","value":"\#($0.1)","as_of":"\#(iso($0.2))"}"# }.joined(separator: ",")
+        return .ok(try decode(PortfolioTotal.self, """
+        {"source":"Jarvis","as_of":"\(iso(60))","base_currency":"EUR","total":"\(total)","parts":[\(list)],"partial":\(partial)}
+        """))
+    }
+
+    func testNetWorthNamesThePartsAMissingPartAndAStalePart() throws {
+        let ibkr = ("IBKR", "1000", 120.0), crypto = ("crypto", "234.5", 1200.0)
+        let ok = netWorthCard(try total([ibkr, crypto]), now: now)
+        XCTAssertEqual(ok.value, "€1,234.50")
+        XCTAssertEqual(ok.context, "IBKR + Crypto · updated 1m ago")
+        XCTAssertEqual(status(ok), "ok Up to date")
+
+        let partial = netWorthCard(try total([ibkr], partial: true, total: "1000"), now: now)
+        XCTAssertEqual(partial.value, "€1,000.00")
+        XCTAssertEqual(partial.context, "Without Crypto: no value right now.")
+        XCTAssertEqual(status(partial), "warn Partial")
+        XCTAssertEqual(netWorthCard(try total([crypto], partial: true), now: now).context, "Without IBKR: no value right now.")
+        let nothing = netWorthCard(try total([], partial: true, total: "0"), now: now)
+        XCTAssertEqual([nothing.value, nothing.context], ["—", "No part has a value right now."])
+
+        let empty = netWorthCard(try total([], total: "0"), now: now)
+        XCTAssertEqual(status(empty), "idle Not set up")
+        XCTAssertEqual(empty.context, "Connect IBKR or add a crypto wallet.")
+
+        // IBKR is stale after 10 minutes, the wallets after an hour (Core's own limit).
+        let oldIbkr = netWorthCard(try total([("IBKR", "1000", 660), crypto]), now: now)
+        XCTAssertEqual(status(oldIbkr), "warn Stale")
+        XCTAssertEqual(oldIbkr.context, "IBKR value from 11m ago.")
+        XCTAssertEqual(netWorthCard(try total([ibkr, ("crypto", "234.5", 3660)]), now: now).status, "Stale")
+        let noTime = netWorthCard(.ok(try decode(PortfolioTotal.self, """
+        {"source":"Jarvis","as_of":"\(iso(60))","base_currency":"EUR","total":"1000","parts":[{"source":"IBKR","value":"1000","as_of":"soon"}],"partial":false}
+        """)), now: now)
+        XCTAssertEqual([noTime.status, noTime.context], ["Stale", "IBKR value has no time."])
+    }
+
+    func testTheNetWorthLineNeedsTwoReadablePointsAndSaysTheChange() throws {
+        func history(_ values: [String]) throws -> Availability<PortfolioHistory> {
+            let points = values.enumerated().map { #"{"t":"2026-09-0\#($0.offset + 1)T00:00:00Z","value":"\#($0.element)"}"# }
+            return .ok(try decode(PortfolioHistory.self, """
+            {"source":"IBKR","as_of":"\(iso(60))","range":"1M","base_currency":"EUR","points":[\(points.joined(separator: ","))]}
+            """))
+        }
+        let spark = try XCTUnwrap(netWorthSpark(try history(["1000", "x", "1048"])))
+        XCTAssertEqual(spark.values, [1000, 1048])
+        XCTAssertEqual(spark.caption, "IBKR, 1M")
+        XCTAssertEqual(spark.summary, "IBKR value over 1 month: €1,000.00 to €1,048.00, +4.80%")
+        XCTAssertNil(netWorthSpark(try history(["1000"])))
+        XCTAssertNil(netWorthSpark(.error(.unavailable)))
+    }
+
+    private func meme(enabled: Bool = true, running: Bool = true, paused: Bool = false, report: Bool = true, stuck: Bool = false,
+                      asOf: TimeInterval = 0, passed: Bool = false) throws -> Availability<MemeOverview> {
+        let position = """
+        {"mint":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","strategy_version":3,"tokens":"10","cost_usd":"20","value_usd":"21",
+         "opened_at":"\(iso(1800))","exit_failures":\(stuck ? 3 : 0),"stuck":\(stuck)}
+        """
+        let fields = !report ? "" : """
+        ,"strategy_version":3,"as_of":"\(iso(asOf))","stake_usd":"100","equity_usd":"103.2",
+         "pnl":{"realised_usd":"3","unrealised_usd":"1","failed_tx_fees_usd":"0.5","ai_cost_usd":"0.3","net_usd":"3.2"},
+         "open_positions":[\(position)],
+         "gate":{"closed_trades":12,"min_closed_trades":30,"duration_days":5,"min_duration_days":28,"trading_days":4,"min_trading_days":7,
+                 "net_result_usd":"3.2","net_expectancy_usd":"0.26","enough_trades":false,"enough_time":false,"enough_days":false,
+                 "positive_expectancy":true,"passed":\(passed)},
+         "goal":{"multiple_target":"2","multiple":null,"fraction_to_goal":null,"remaining_usd":null,"reached":null}
+        """
+        return .ok(try decode(MemeOverview.self, """
+        {"mode":"paper","enabled":\(enabled),"running":\(running),"paused":\(paused),"paused_at":null,"last_error":null,"resume":"x"\(fields)}
+        """))
+    }
+
+    func testTheMemecoinTileIsPaperMoneyWithItsGateAndOneQuietLineWhenOff() throws {
+        let ok = memeCard(try meme(), now: now)
+        XCTAssertEqual(ok.value, "$103.20")
+        XCTAssertEqual(ok.context, "Net +$3.20 on $100.00 · 12 of 30 trades")
+        XCTAssertEqual(status(ok), "ok Running")
+        XCTAssertEqual(ok.badge, "Paper")
+        XCTAssertFalse(ok.quiet)
+        XCTAssertEqual(memeCard(try meme(passed: true), now: now).context, "Net +$3.20 on $100.00 · gate passed")
+
+        let off = memeCard(try meme(enabled: false, running: false, report: false), now: now)
+        XCTAssertTrue(off.quiet)
+        XCTAssertEqual(off.context, "Paper trading is off.")
+        XCTAssertEqual(off.badge, "Paper")
+
+        XCTAssertEqual(status(memeCard(try meme(stuck: true), now: now)), "warn 1 stuck")
+        XCTAssertEqual(status(memeCard(try meme(paused: true, stuck: true), now: now)), "warn Paused")
+        XCTAssertEqual(status(memeCard(try meme(running: false), now: now)), "error Not running")
+        XCTAssertEqual(status(memeCard(try meme(asOf: 1800), now: now)), "warn Stale")
+        let starting = memeCard(try meme(report: false), now: now)
+        XCTAssertEqual([starting.value, starting.status, starting.context], ["—", "Starting", "No report yet. A tick runs every minute."])
+    }
+
+    private let gb: Int64 = 1_073_741_824
+
+    private func services(_ states: [String], used: Double? = 61) throws -> Availability<ServicesResponse> {
+        let list = states.enumerated().map { #"{"label":"Unit \#($0.offset)","unit":"u\#($0.offset).service","state":"\#($0.element)"}"# }
+        let disk = used.map { #"{"label":"system","state":"ok","total_bytes":\#(100 * gb),"free_bytes":\#(Int64((100 - $0) * Double(gb))),"used_percent":\#($0)}"# }
+            ?? #"{"label":"system","state":"unknown"}"#
+        return .ok(try decode(ServicesResponse.self, #"{"services":[\#(list.joined(separator: ","))],"disks":[\#(disk)]}"#))
+    }
+
+    private func registry(cpu: Double? = 12, memUsed: Int64 = 48, live: Bool = true) throws -> Availability<HomeNodeRegistry> {
+        let host = #""live_host":{"sampled_at":1,"cpu_percent":\#(cpu.map { "\($0)" } ?? "null"),"memory_total_bytes":\#(100 * gb),"memory_used_bytes":\#(memUsed * gb),"uptime_seconds":\#(3 * 86_400 + 2 * 3600)}"#
+        return .ok(try decode(HomeNodeRegistry.self, """
+        {"host":{"os":"Linux","arch":"x86_64","cpu":"Ryzen","cpu_cores":16,"mem_total_gb":32,"gpu":"Radeon"},"software":[]\(live ? "," + host : "")}
+        """))
+    }
+
+    func testTheHomeNodeTileTakesTheWorstFindingAndSaysWhatItIs() throws {
+        let ok = nodeCard(ready: true, services: try services(["active", "inactive"]), registry: try registry())
+        XCTAssertEqual(ok.value, "3d 2h")
+        XCTAssertEqual(ok.context, "Uptime · CPU 12% · Memory 48% · Disk 61%")
+        XCTAssertEqual(status(ok), "ok All OK")
+
+        XCTAssertEqual(status(nodeCard(ready: false, services: try services(["active"]), registry: try registry())), "error Core not ready")
+        XCTAssertEqual(status(nodeCard(ready: true, services: try services(["failed", "failed"]), registry: try registry())), "error 2 services failed")
+        XCTAssertEqual(status(nodeCard(ready: true, services: try services(["active"], used: 85), registry: try registry())), "warn Disk system filling up")
+        // The worst wins over an earlier, milder finding.
+        XCTAssertEqual(status(nodeCard(ready: true, services: try services(["active"], used: 85), registry: try registry(memUsed: 95))),
+                       "error Memory at 95%")
+        XCTAssertEqual(status(nodeCard(ready: true, services: try services(["active"]), registry: try registry(cpu: 81))), "warn CPU at 81%")
+
+        XCTAssertEqual(status(nodeCard(ready: nil, services: .loading, registry: .loading)), "idle Loading")
+        // One failed read keeps what the others say.
+        let partial = nodeCard(ready: true, services: .error(.failed), registry: try registry(cpu: nil))
+        XCTAssertEqual(status(partial), "warn Some readings unavailable")
+        XCTAssertEqual(partial.context, "Uptime · Memory 48%")
+        // No answer at all is the connection, not Core: an offline phone never reads "Core not ready".
+        for ready in [nil, false] as [Bool?] {
+            let unreachable = nodeCard(ready: ready, services: .error(.network), registry: .error(.network))
+            XCTAssertEqual(status(unreachable), "warn Home Node unreachable")
+            XCTAssertEqual(unreachable.context, "Check the connection to your Home Node.")
+        }
+        XCTAssertEqual(nodeCard(ready: true, services: .error(.network), registry: .error(.network)).status, "Some readings unavailable")
+        XCTAssertEqual(nodeCard(ready: false, services: .error(.network), registry: try registry()).status, "Core not ready")
+        // Only an HTTP answer says Core is not ready.
+        XCTAssertEqual(readyState(after: JarvisAPIError.rejected(status: 503, message: nil)), false)
+        XCTAssertEqual(readyState(after: JarvisAPIError.unauthorized), false)
+        XCTAssertNil(readyState(after: JarvisAPIError.unreachable))
+        XCTAssertNil(readyState(after: JarvisAPIError.timedOut))
+        XCTAssertNil(readyState(after: JarvisAPIError.invalidResponse))
+        let none = nodeCard(ready: true, services: .unsupported, registry: try registry(live: false))
+        XCTAssertEqual([none.value, none.context, none.status], ["—", "No live readings", "All OK"])
+    }
+
+    private let morningId = "0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c71"
+
+    private func job(_ id: String, _ kind: String, enabled: Bool = true, next: TimeInterval? = nil, failures: Int = 0,
+                     reason: String? = nil, title: String? = nil) -> String {
+        let params = title.map { #"{"title":"\#($0)"}"# } ?? "{}"
+        let nextRun = next.map { "\"\(ISO8601DateFormatter().string(from: now.addingTimeInterval($0)))\"" } ?? "null"
+        return """
+        {"id":"\(id)","kind":"\(kind)","cadence":"daily","at_minute":420,"enabled":\(enabled),"revision":1,"params":\(params),
+         "next_run_at":\(nextRun),"failure_count":\(failures),"paused_reason":\(reason.map { "\"\($0)\"" } ?? "null")}
+        """
+    }
+
+    private func jobs(_ list: [String], status: String = "ok") throws -> Availability<JobList> {
+        .ok(try decode(JobList.self, #"{"status":"\#(status)","time_zone":"Europe/Amsterdam","jobs":[\#(list.joined(separator: ","))]}"#))
+    }
+
+    private func morningRun(_ status: String, priorities: Int = 0, summary: String? = nil) throws -> Availability<JobRun?> {
+        let list = (0..<priorities).map { #"{"ref":"a\#($0)","rank":\#($0 + 1),"reason":"r"}"# }.joined(separator: ",")
+        let text = summary.map { "\"\($0)\"" } ?? "null"
+        return .ok(try decode(JobRunList.self, """
+        {"runs":[{"id":"0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c79","job_id":"\(morningId)","kind":"health_review","slot_at":"\(iso(7200))",
+         "trigger":"schedule","status":"\(status)","error_code":null,"summary":\(text),"summary_source":"deterministic",
+         "priorities":[\(list)],"started_at":"\(iso(7200))","finished_at":"\(iso(7140))"}]}
+        """).runs.first)
+    }
+
+    func testTheJobsTileSaysWhatRunsNextWhatIsPausedAndHowTheMorningCheckWent() throws {
+        let list = try jobs([
+            job(morningId, "health_review", next: 9 * 3600),
+            job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "reminder", next: 30 * 3600, title: "Bins"),
+            job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c73", "prompt", enabled: false, title: "News"),
+        ])
+        let ok = jobsCard(list, morning: try morningRun("ok", priorities: 3, summary: "Nothing   urgent."), now: now)
+        XCTAssertEqual(ok.value, "2")
+        XCTAssertEqual(ok.context, "Next: Morning check in 9h · 1 paused")
+        XCTAssertEqual(status(ok), "ok On schedule")
+        XCTAssertEqual(ok.note, "Morning check, 2h ago: OK · 3 priorities. Nothing urgent.")
+        let failed = jobsCard(list, morning: try morningRun("failed"), now: now)
+        XCTAssertEqual(failed.note, "Morning check, 2h ago: Failed")
+        XCTAssertEqual(status(failed), "warn Morning check failed")
+        XCTAssertNil(jobsCard(list, morning: .ok(nil), now: now).note)
+        XCTAssertEqual(jobsCard(list, morning: .error(.failed), now: now).note, "Morning check: latest run unavailable.")
+
+        let failing = try jobs([job(morningId, "reminder", failures: 1),
+                                job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "prompt", enabled: false, reason: "paused_after_failures")])
+        XCTAssertEqual(status(jobsCard(failing, morning: .ok(nil), now: now)), "warn 1 paused after failures")
+        XCTAssertEqual(jobsCard(failing, morning: .ok(nil), now: now).context, "Nothing scheduled · 1 paused")
+
+        let none = jobsCard(try jobs([]), morning: .ok(nil), now: now)
+        XCTAssertEqual([none.value, none.context], ["0", "No jobs yet."])
+        XCTAssertEqual(jobsCard(try jobs([], status: "not_configured"), morning: .ok(nil), now: now).status, "Not running")
+        // A long summary is cut at a word.
+        let long = try XCTUnwrap(jobsCard(list, morning: try morningRun("ok", summary: String(repeating: "word ", count: 60)), now: now).note)
+        XCTAssertTrue(long.hasSuffix("word…") && long.count < 200, long)
+    }
+
+    func testTheMorningCheckRunIsReadOnlyWhenThereIsAMorningCheck() async throws {
+        var asked: [UUID] = []
+        let runs = try decode(JobRunList.self, """
+        {"runs":[{"id":"0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c79","job_id":"\(morningId)","kind":"health_review","slot_at":"\(iso(7200))",
+         "trigger":"schedule","status":"ok","error_code":null,"summary":null,"priorities":[],"started_at":"\(iso(7200))","finished_at":null}]}
+        """)
+        let newest: (UUID) async -> Availability<JobRunList> = { id in
+            asked.append(id)
+            return .ok(runs)
+        }
+        let withCheck = try jobs([job(morningId, "health_review"), job("0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c72", "reminder")])
+        let found = await jobsWithMorning(list: { withCheck }, newestRuns: newest)
+        XCTAssertEqual(found.0.value?.jobs.count, 2)
+        XCTAssertEqual(found.1.value??.status, .ok)
+        XCTAssertEqual(asked, [try XCTUnwrap(UUID(uuidString: morningId))])
+
+        asked = []
+        let without = try jobs([job(morningId, "reminder")])
+        guard case .ok(nil) = await jobsWithMorning(list: { without }, newestRuns: newest).1 else { return XCTFail("expected ok(nil)") }
+        guard case .error(.network) = await jobsWithMorning(list: { .error(.network) }, newestRuns: newest).1 else {
+            return XCTFail("a failed list fails the run")
+        }
+        XCTAssertTrue(asked.isEmpty)
+        guard case .error(.failed) = await jobsWithMorning(list: { withCheck }, newestRuns: { _ in .error(.failed) }).1 else {
+            return XCTFail("a failed run read stays a failure")
+        }
+    }
+
+    func testRunsPathClampsTheLimitToCoresRange() throws {
+        let id = try XCTUnwrap(UUID(uuidString: morningId))
+        XCTAssertEqual(Jobs.runsPath(id), "/v1/jobs/\(morningId)/runs?limit=20")
+        XCTAssertEqual(Jobs.runsPath(id, limit: 1), "/v1/jobs/\(morningId)/runs?limit=1")
+        XCTAssertEqual(Jobs.runsPath(id, limit: 0), "/v1/jobs/\(morningId)/runs?limit=1")
+        XCTAssertEqual(Jobs.runsPath(id, limit: 500), "/v1/jobs/\(morningId)/runs?limit=50")
+    }
+
+    func testTheSpendTileComparesWithTheMonthlyBudget() throws {
+        func usage(_ json: String) throws -> Availability<UsageSummary> { .ok(try decode(UsageSummary.self, json)) }
+        let ok = spendCard(try usage(#"{"budget_eur":50,"spent_eur":12.4,"remaining_eur":37.6,"over_budget":false,"above_soft_budget":false}"#))
+        XCTAssertEqual(ok.value, "€12.40")
+        XCTAssertEqual(ok.context, "€37.60 left of €50.00 this month")
+        XCTAssertEqual(status(ok), "ok Within budget")
+        XCTAssertEqual(status(spendCard(try usage(#"{"budget_eur":50,"spent_eur":41,"remaining_eur":9,"over_budget":false,"above_soft_budget":true}"#))),
+                       "warn Above soft budget")
+        let over = spendCard(try usage(#"{"budget_eur":50,"spent_eur":52,"remaining_eur":-2,"over_budget":true,"above_soft_budget":true}"#))
+        XCTAssertEqual(status(over), "error Over budget")
+        XCTAssertEqual(over.context, "The €50.00 budget is used up.")
+        // A negative remainder never shows as money left.
+        XCTAssertEqual(spendCard(try usage(#"{"budget_eur":50,"spent_eur":50,"remaining_eur":-0.01,"over_budget":false}"#)).context,
+                       "€0.00 left of €50.00 this month")
+        XCTAssertEqual(status(spendCard(try usage(#"{"budget_eur":0,"spent_eur":1,"over_budget":false}"#))), "idle No budget")
+    }
 }
