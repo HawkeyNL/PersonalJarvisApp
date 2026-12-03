@@ -393,6 +393,9 @@ function sumDecimals(values: Parsed[]): Decimal {
   return `${neg ? "-" : ""}${digits.slice(0, cut)}${places ? `.${digits.slice(cut)}` : ""}`;
 }
 
+/** Exact sum of decimal strings; values that are not one are skipped. */
+export const addDecimals = (...values: unknown[]): Decimal => sumDecimals(values.map(parse).filter((p): p is Parsed => p !== null));
+
 /** "Today" shows only when Core sends a day result. Core does not yet, so the
  *  card stays hidden rather than showing "—". */
 export const showToday = (p: Pick<Portfolio, "day_pnl">): boolean => decimalSign(p.day_pnl) !== null;

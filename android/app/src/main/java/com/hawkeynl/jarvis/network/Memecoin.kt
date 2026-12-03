@@ -1,5 +1,7 @@
 package com.hawkeynl.jarvis.network
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -78,7 +80,7 @@ data class ClosedTrade(
     val usdOut: String, val exitFeesUsd: String, val netPnlUsd: String, val exitReason: String,
 )
 
-/** Rows asked for per list; Core allows 1..100. */
+/** Rows asked for Claude's decisions; Core allows 1..100. The charted lists use [MEME_CHART_LIMIT]. */
 const val MEME_LIST_LIMIT = 50
 
 object MemeLimits {
@@ -560,3 +562,71 @@ val COPY_WALLET_SOURCES = mapOf(
 
 /** A known code's label; an unknown one is shown as its code, marked as such. */
 fun reasonLabel(labels: Map<String, String>, code: String?): String = if (code == null) DASH else labels[code] ?: "Other ($code)"
+
+// ---- charts -------------------------------------------------------------------
+// Paper money only: never added to net worth or mixed with real amounts.
+
+/** Rows the charts read (Core's maximum), so each chart covers a known window. */
+const val MEME_CHART_LIMIT = 100
+const val EQUITY_NOTE = "Newest 100 closed trades · excludes AI and failed-transaction costs"
+
+/** One closed trade on the curve; [total] is the exact running net. The curve itself starts at
+ *  0, before the first trade. */
+data class EquityPoint(val at: String, val net: String, val total: String)
+
+/** Running sum of net_pnl_usd, oldest close first, summed exactly. Trades that closed at the
+ *  same time keep the order Core sent them in (newest first, sortedBy is stable); Core breaks no
+ *  such ties, so they may swap between reads, which never changes the final total. */
+fun equitySeries(trades: List<ClosedTrade>): List<EquityPoint> {
+    var sum = BigDecimal.ZERO
+    return trades.sortedBy { isoMillis(it.closedAt) ?: 0L }.map {
+        sum += it.netPnlUsd.trim().toBigDecimalOrNull() ?: BigDecimal.ZERO
+        EquityPoint(it.closedAt, it.netPnlUsd, sum.toPlainString())
+    }
+}
+
+/** The running net in cents for drawing, rounded half away from zero like [usd]. */
+fun equityCents(total: String): String = BigDecimal(total).setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+/** The largest fall from a running peak, exactly; the peak starts at 0. */
+fun maxDrawdown(points: List<EquityPoint>): String {
+    var peak = BigDecimal.ZERO
+    var worst = BigDecimal.ZERO
+    for (p in points) {
+        val v = BigDecimal(p.total)
+        peak = peak.max(v)
+        if (peak - v > worst) worst = peak - v
+    }
+    return worst.toPlainString()
+}
+
+/** "12 closed trades: net +$4.20, max drawdown $3.10". */
+fun equitySummary(points: List<EquityPoint>): String {
+    if (points.isEmpty()) return "No closed paper trades yet."
+    val n = points.size
+    return "$n closed ${if (n == 1) "trade" else "trades"}: net ${usd(points.last().total, sign = true)}, max drawdown ${usd(maxDrawdown(points))}"
+}
+
+/** Exit codes called out in text as well as colour. */
+val EXIT_FLAGS = mapOf("rug_exit" to "Rug", "leader_exit" to "Copy")
+
+/** The rug filter's reject codes. */
+val REJECT_FLAGS = mapOf("creator_holds_too_much" to "Rug filter", "bundled_launch" to "Rug filter", "creator_selling" to "Rug filter")
+
+data class ReasonCount(val code: String, val label: String, val count: Int, val flag: String?)
+
+/** Codes counted, most frequent first, then by label; unknown codes keep their code. */
+fun reasonCounts(codes: List<String>, labels: Map<String, String>, flags: Map<String, String> = emptyMap()): List<ReasonCount> =
+    codes.groupingBy { it }.eachCount().map { (code, count) -> ReasonCount(code, reasonLabel(labels, code), count, flags[code]) }
+        .sortedWith(compareByDescending<ReasonCount> { it.count }.thenBy { it.label })
+
+/** Net result per strategy for bars around zero: [share] is -1..1 of the largest |net|. */
+data class StrategyBar(val strategy: Strategy, val net: Double, val share: Double)
+
+/** Best first, ties by id. */
+fun strategyBars(list: List<Strategy>): List<StrategyBar> {
+    val nets = list.map { it to (chartNumber(it.performance.netUsd) ?: 0.0) }
+    val max = nets.maxOfOrNull { kotlin.math.abs(it.second) } ?: 0.0
+    return nets.map { (s, net) -> StrategyBar(s, net, if (max > 0) net / max else 0.0) }
+        .sortedWith(compareByDescending<StrategyBar> { it.net }.thenBy { it.strategy.id })
+}

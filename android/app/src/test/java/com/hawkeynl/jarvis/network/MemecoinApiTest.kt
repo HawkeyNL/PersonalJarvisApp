@@ -37,15 +37,15 @@ class MemecoinApiTest {
         assertEquals(ApiResult.Unauthorized, api(HttpStatusCode.Unauthorized).first.memeOverview(endpoint, "t"))
     }
 
-    @Test fun `lists ask for 50 rows`() = runTest {
+    @Test fun `charted lists ask for 100 rows, decisions for 50`() = runTest {
         val (candidates, cEngine) = api(body = """{"candidates":[]}""")
         assertEquals(ApiResult.Success(CandidatePage(emptyList(), null)), candidates.memeCandidates(endpoint, "t"))
         assertEquals("/v1/trading/meme/candidates", cEngine.requestHistory.single().url.encodedPath)
-        assertEquals("50", cEngine.requestHistory.single().url.parameters["limit"])
+        assertEquals("100", cEngine.requestHistory.single().url.parameters["limit"])
         assertEquals(null, cEngine.requestHistory.single().url.parameters["before"]) // only after a next_before
         val (trades, tEngine) = api(body = """{"trades":[]}""")
         assertEquals(ApiResult.Success(emptyList<ClosedTrade>()), trades.memeTrades(endpoint, "t"))
-        assertEquals("50", tEngine.requestHistory.single().url.parameters["limit"])
+        assertEquals("100", tEngine.requestHistory.single().url.parameters["limit"])
         val (decisions, dEngine) = api(body = """{"decisions":[]}""")
         assertEquals(ApiResult.Success(emptyList<Decision>()), decisions.memeDecisions(endpoint, "t"))
         assertEquals("/v1/trading/meme/decisions", dEngine.requestHistory.single().url.encodedPath)
@@ -57,7 +57,7 @@ class MemecoinApiTest {
         assertEquals(ApiResult.Success(CandidatePage(emptyList(), "c2")), meme.memeCandidates(endpoint, "t", "MjAy:Mw.~_-"))
         val url = engine.requestHistory.single().url
         assertEquals("MjAy:Mw.~_-", url.parameters["before"])
-        assertEquals("50", url.parameters["limit"])
+        assertEquals("100", url.parameters["limit"])
         for (bad in listOf("", "a b", "a&limit=1", "x".repeat(129))) {
             val (m, e) = api(body = """{"candidates":[]}""")
             assertTrue(bad, m.memeCandidates(endpoint, "t", bad) is ApiResult.InvalidResponse)
