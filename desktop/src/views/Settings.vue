@@ -10,6 +10,7 @@ import { configureHomeNode, homeNodeConfig, loadHomeNodeConfig } from "../homeNo
 import { lockEnabled, lockAvailable, lockMode, setLockEnabled } from "../lock";
 import { initPlatformCapabilities, platformCapabilities } from "../platform";
 import { useAppStore } from "../stores/app";
+import { formatDateTime } from "../timeFormat";
 import {
   voiceSupported,
   enrolled,
@@ -371,7 +372,7 @@ onMounted(async () => {
             </li>
             <li v-if="lastUpdateCheck !== null">
               <span class="k">Last check</span>
-              <span class="v">{{ new Date(lastUpdateCheck * 1000).toLocaleString() }}</span>
+              <span class="v">{{ formatDateTime(new Date(lastUpdateCheck * 1000)) }}</span>
             </li>
           </ul>
           <div v-if="updateState === 'downloading' || updateState === 'installing'" class="update-progress" aria-live="polite">

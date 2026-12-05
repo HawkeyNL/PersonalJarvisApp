@@ -261,15 +261,22 @@ const REASONS: Record<string, string> = {
   strategy_cap: "Strategy limit",
 };
 
+/** "fresh_high_breakout" -> "Fresh high breakout": a fallback label for a code this app does not know. */
+export function humanizeCode(code: string): string {
+  const words = code.split("_").filter(Boolean).join(" ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** A decision row for display. `skip` / `call_started` only marks that a call
  *  began (it counts toward the budget), so it reads as "Claude called" and is
- *  de-emphasised. Unknown kinds and codes stay visible as their code. */
+ *  de-emphasised. Unknown kinds stay visible as their code; unknown reason
+ *  codes read as words ("fresh_high_breakout" -> "Fresh high breakout"). */
 export function decisionView(d: Decision): { kind: string; reason: string; muted: boolean } {
   if (d.kind === "skip" && d.reason_code === "call_started") return { kind: "Claude called", reason: "", muted: true };
   const has = (map: Record<string, string>, key: string) => Object.prototype.hasOwnProperty.call(map, key);
   return {
     kind: has(KINDS, d.kind) ? KINDS[d.kind] : `Other (${d.kind})`,
-    reason: d.reason_code === null ? "" : has(REASONS, d.reason_code) ? REASONS[d.reason_code] : d.reason_code,
+    reason: d.reason_code === null ? "" : has(REASONS, d.reason_code) ? REASONS[d.reason_code] : humanizeCode(d.reason_code),
     muted: false,
   };
 }

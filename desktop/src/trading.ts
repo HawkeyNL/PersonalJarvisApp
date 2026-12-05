@@ -11,6 +11,7 @@
 // only to draw a chart (chartNumber).
 
 import { relativeTime, untilTime, type Availability, type Tone } from "./hubModel.ts";
+import { formatTime } from "./timeFormat.ts";
 
 /** Exact decimal as a string: optional "-", digits, optional "." + digits. */
 export type Decimal = string;
@@ -345,12 +346,12 @@ export function ibkrLinkState(state: TradingState<unknown>): [Tone, string] {
   }
 }
 
-/** "10:42" today, "5 Nov, 10:42" otherwise. */
+/** "10:42" today, "Nov 5, 10:42" otherwise. */
 export function asOfText(iso: string, now = Date.now()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "an unknown time";
   const today = new Date(now).toDateString() === d.toDateString();
-  return d.toLocaleString("en", today ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return formatTime(d, today ? {} : { day: "numeric", month: "short" });
 }
 
 /** Percent change from the first to the last value as a decimal string
@@ -689,8 +690,8 @@ export function ibkrStatusState(s: IbkrStatus): [Tone, string] {
 export type IbkrFact = { label: string; value: string; code?: string; at?: string };
 
 const ago = (iso: string, now: number) => relativeTime(iso, now) || "Unknown";
-/** Local short clock time ("14:05") in the device locale and timezone. */
-export const clockTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+/** Local 24-hour clock time ("14:05") in the device timezone. */
+export const clockTime = (iso: string) => formatTime(new Date(iso));
 
 /** The more recent error by `at`; one with a time beats one without; a tie
  *  goes to the sync error. */

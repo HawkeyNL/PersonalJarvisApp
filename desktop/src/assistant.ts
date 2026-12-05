@@ -21,6 +21,7 @@ import { addRoadmapCard, readRoadmapProposal, withRoadmapProposal, type RoadmapC
 import { roadmapApi } from "./roadmapsApi";
 import { isWebModel, startsWebSearch } from "./webAnswer";
 import { chatSession } from "./chatSession";
+import { formatTime } from "./timeFormat";
 import { currentAuthStatus } from "./auth";
 import { locked } from "./lock";
 import { postJsonAuth, getJsonAuth, ApiError } from "./api";
@@ -178,9 +179,7 @@ function receiveRealtime(event:RealtimeEvent) {
 }
 
 function stamp(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return formatTime(new Date());
 }
 
 function push(role: Role, text: string, spoken = false) {

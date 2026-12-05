@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
-  STRATEGY_LIMITS, bpsPct, decisionView, enableReview, familyLabel, isStrategyId, memeHint, readDecisions, readStrategies, readStrategy,
+  STRATEGY_LIMITS, bpsPct, decisionView, enableReview, familyLabel, humanizeCode, isStrategyId, memeHint, readDecisions, readStrategies, readStrategy,
   sendDisable, strategyState, versionOwner,
 } from "../src/memeStrategies.ts";
 import { agentStatus, readOverview } from "../src/memecoin.ts";
@@ -119,12 +119,21 @@ test("decision guard fails closed", () => {
 test("call_started rows read as a muted 'Claude called'", () => {
   const [started, enter] = readDecisions(decisionsFixture("demo"));
   assert.deepEqual(decisionView(started), { kind: "Claude called", reason: "", muted: true });
-  assert.deepEqual(decisionView(enter), { kind: "Enter", reason: "fresh_high_breakout", muted: false });
+  assert.deepEqual(decisionView(enter), { kind: "Enter", reason: "Fresh high breakout", muted: false });
   // Only skip/call_started is muted; other skips keep their reason.
   assert.deepEqual(decisionView({ ...enter, kind: "skip", reason_code: "no_slot" }), { kind: "Skipped", reason: "No free slot", muted: false });
   assert.equal(decisionView({ ...enter, kind: "a_new_kind" }).kind, "Other (a_new_kind)");
   assert.equal(decisionView({ ...enter, kind: "toString", reason_code: "constructor" }).kind, "Other (toString)");
-  assert.equal(decisionView({ ...enter, reason_code: "constructor" }).reason, "constructor");
+  assert.equal(decisionView({ ...enter, reason_code: "constructor" }).reason, "Constructor");
+});
+
+test("unknown reason codes read as words; known codes keep their label", () => {
+  assert.equal(humanizeCode("fresh_high_breakout"), "Fresh high breakout");
+  assert.equal(humanizeCode("a__b_"), "A b");
+  assert.equal(humanizeCode("x"), "X");
+  assert.equal(humanizeCode("v2_signal"), "V2 signal");
+  const [, enter] = readDecisions(decisionsFixture("demo"));
+  assert.equal(decisionView({ ...enter, reason_code: "no_price" }).reason, "No price");
 });
 
 test("display helpers", () => {

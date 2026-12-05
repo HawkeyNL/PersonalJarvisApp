@@ -4,6 +4,7 @@ import NavIcon from "../NavIcon.vue";
 import ActivityState from "./ActivityState.vue";
 import type { PendingAction } from "../../agentApprovals";
 import { relativeTime, type Availability } from "../../hubModel";
+import { formatDateTime } from "../../timeFormat";
 import type { CodingSessionRow } from "../../nodeModels";
 import { filterRuns, runBadge, runKpis, type AuditLog, type RunFilter } from "../../activity";
 
@@ -29,7 +30,7 @@ const rows = computed(() => filterRuns(list.value, filter.value));
 const NONE: Record<RunFilter, string> = { all: "No runs", running: "Nothing running", paused: "Nothing paused", finished: "No finished runs" };
 const when = (iso?: string) => {
   const d = iso ? new Date(iso) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" }) : undefined;
+  return d && !Number.isNaN(d.getTime()) ? formatDateTime(d) : undefined;
 };
 </script>
 
