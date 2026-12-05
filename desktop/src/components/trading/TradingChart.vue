@@ -6,6 +6,7 @@ import {
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { changePercent, chartNumber, formatDecimal, formatPrice, movingAverage, type Bar } from "../../trading";
 import { themeChartColors, type ChartColors } from "./chartColors";
+import { formatTime } from "../../timeFormat";
 
 // Price or value chart on chart.js. Candles are two floating-bar datasets
 // (wick low..high, body open..close), so no financial plugin is needed.
@@ -37,9 +38,8 @@ const long = computed(() => {
 function when(iso: string, full = false): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  const opts: Intl.DateTimeFormatOptions = intraday.value
-    ? { hour: "2-digit", minute: "2-digit", ...(full ? { day: "numeric", month: "short" } : {}) }
-    : long.value && !full ? { month: "short", year: "numeric" } : { day: "numeric", month: "short", ...(full ? { year: "numeric" } : {}) };
+  if (intraday.value) return formatTime(d, full ? { day: "numeric", month: "short" } : {});
+  const opts: Intl.DateTimeFormatOptions = long.value && !full ? { month: "short", year: "numeric" } : { day: "numeric", month: "short", ...(full ? { year: "numeric" } : {}) };
   return d.toLocaleString("en", opts);
 }
 

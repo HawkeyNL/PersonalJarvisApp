@@ -6,6 +6,7 @@ import RowList, { type Row } from "../components/RowList.vue";
 import ActivityState from "../components/activity/ActivityState.vue";
 import NavIcon from "../components/NavIcon.vue";
 import { loadOptional } from "../coreStatus";
+import { formatDateTime } from "../timeFormat";
 import { TONE_BADGE, type Availability, type Tone } from "../hubModel";
 import TradingStatus from "../components/trading/TradingStatus.vue";
 import { countOf } from "../nodeModels";
@@ -50,7 +51,7 @@ watch(locked, (isLocked) => {
 onMounted(loadIbkrStatus);
 const ibkrFallback = computed(() => ibkrStatus.value.state === "unsupported");
 const ibkrFacts = computed(() => (ibkrStatus.value.state === "ok" ? ibkrStatusFacts(ibkrStatus.value.value, statusNow.value) : []));
-const localTime = (iso: string) => new Date(iso).toLocaleString();
+const localTime = (iso: string) => formatDateTime(new Date(iso));
 const copied = ref<string | null>(null);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 async function copyCommand(key: string, command: string) {
