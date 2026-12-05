@@ -3,9 +3,10 @@ import Foundation
 // Memecoin PAPER trader (/v1/trading/meme/*), as in desktop memecoin.ts and
 // memeStrategies.ts: the reads, their checks, the status wording and the outcomes of the
 // two tightening actions (pause entries, disable a strategy), and the copy wallets (read
-// only). It is a simulation: no wallet, no signer, no execution path. Resuming and
-// enabling need the Home Node or a device signature on a Mac, so this app has neither.
-// Required fields are checked strictly and anything that is not "paper" fails closed.
+// only, apart from disabling a wallet and enabling it again with this device's signature).
+// It is a simulation: no wallet and no execution path. Resuming needs the Home Node and
+// enabling a strategy a signature on a Mac, so this app has neither. Required fields are
+// checked strictly and anything that is not "paper" fails closed.
 
 struct MemeOverview: Decodable {
     struct Agent: Decodable {
@@ -322,20 +323,32 @@ struct MemeDecision: Decodable {
 
 struct MemeDecisions: Decodable { let decisions: [MemeDecision] }
 
-/// Core's answer to the pause and the disable: only an exact confirmation counts.
+/// Core's answer to the pause and the disables and enables: only an exact confirmation counts.
 struct MemeAnswer: Decodable {
     let paused: Bool?
     let strategy_id: String?
     let enabled: Bool?
+    /// A copy wallet's disable or enable.
+    let address: String?
+    let disabled_by_owner: Bool?
 
-    private enum Keys: String, CodingKey { case paused, strategy_id, enabled }
+    private enum Keys: String, CodingKey { case paused, strategy_id, enabled, address, disabled_by_owner }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         paused = try? container.decodeIfPresent(Bool.self, forKey: .paused)
         strategy_id = try? container.decodeIfPresent(String.self, forKey: .strategy_id)
         enabled = try? container.decodeIfPresent(Bool.self, forKey: .enabled)
+        address = try? container.decodeIfPresent(String.self, forKey: .address)
+        disabled_by_owner = try? container.decodeIfPresent(Bool.self, forKey: .disabled_by_owner)
     }
+}
+
+/// Core's single-use challenge for enabling a copy wallet the owner disabled.
+struct MemeCopyEnableChallenge: Decodable {
+    let address: String
+    let nonce: String
+    let message: String
 }
 
 /// One copy wallet from GET /v1/trading/meme/copy/wallets. Codes Core may add later stay
@@ -1145,8 +1158,8 @@ extension Memecoin {
         case "claude": "Claude"
         case "profile": "Profile"
         case "harvest": "Discovery"
-        case "score": "Daily scoring"
-        default: UUID(uuidString: by) != nil ? "You" : by
+        case "seed": "Seed"
+        default: UUID(uuidString: by) != nil ? "You" : "Core"
         }
     }
 
@@ -1234,8 +1247,118 @@ extension Memecoin {
     }
 
     static let copyOffTitle = "Copy is off"
-    static let copyOffText = "The paper profile on the Home Node has no copy section, so no wallet is followed or copied. The list shows what Core stored."
+    static let copyOffText = "The paper profile on the Home Node has no copy section, so no wallet is followed or copied. The list shows what Core stored. You can still disable a wallet; enabling waits until copy is on."
     static let copyInsiderText = "The insider gate is not evaluated yet: it passes every wallet."
     static let copyEmptyText = "No copy wallets yet. With a copy section Core adds the owner's seed wallets and finds candidates once a day."
     static let copyNoWalletText = "Core has no copy wallet with this address, or this Core has no copy wallets yet. Update Core on your Home Node."
+
+    // MARK: Disable and enable
+
+    static let copyOffEnableText = "Copy is off: enabling waits until copy is on."
+    static let copyEnableMessageV1 = "meme-copy-wallet-enable-v1"
+
+    /// What the disable does, for its confirmation.
+    static let copyDisableText = """
+    Its copy entries stop at once. Its held copy positions keep exiting by their own rules. \
+    It stays disabled until you enable it again with your device's signature. Claude cannot enable it.
+    """
+
+    /// What enabling `w` does, for its confirmation. Enabling only clears the disable.
+    static func copyEnableNotes(_ w: MemeCopyWallet) -> [String] {
+        var notes: [String] = []
+        if w.changed_by == "claude" { notes.append("Claude paused this wallet. Only you can resume it, here, with your device's signature.") }
+        notes.append("Enabling clears your disable only; it never promotes a wallet.")
+        switch w.status {
+        case "followed", "probation":
+            notes.append("It starts probation again in shadow mode: its shadow count resets, and it is copied again only after it passes probation anew.")
+        case "candidate": notes.append("It stays a candidate.")
+        case "dropped": notes.append("It stays dropped: enabling never brings a dropped wallet back.")
+        default: notes.append("It keeps its status (\(copyWalletStatus(w).label)).")
+        }
+        return notes
+    }
+
+    /// The disable's outcome; every message says when and whether it holds.
+    static func copyDisableOutcome(_ address: String, _ result: Result<MemeAnswer, Error>, now: Date = Date()) -> Outcome {
+        let at = clock.string(from: now)
+        let unconfirmed = Outcome(ok: false, at: at, message: "Core answered at \(at), but did not confirm the disable. Reload to check it.")
+        switch result {
+        case let .success(answer):
+            return answer.address == address && answer.disabled_by_owner == true
+                ? Outcome(ok: true, at: at, message: "Disabled at \(at). None of its swaps are copied; its held copy positions keep exiting.")
+                : unconfirmed
+        case let .failure(error):
+            if let known = error as? JarvisAPIError, known == .invalidResponse || known == .responseTooLarge { return unconfirmed }
+            if Jobs.isNetwork(error) {
+                return Outcome(ok: false, at: at, message: "No answer from the Home Node at \(at). It is unknown whether the disable arrived; reload before trying again.")
+            }
+            switch Jobs.status(error) {
+            case 401?:
+                return Outcome(ok: false, at: at, message: "Disable refused at \(at) (HTTP 401): your session is not valid, so nothing changed. Sign in again from Settings.")
+            case 503?:
+                return Outcome(ok: false, at: at, message: "Disable not saved at \(at) (HTTP 503): Core stopped copying it, but a restart would undo it. Disable again until it is confirmed.", unsaved: true)
+            case 404?:
+                return Outcome(ok: false, at: at, message: "Core has no copy wallet \(shortMint(address)) (HTTP 404), so nothing changed.")
+            case 429?:
+                return Outcome(ok: false, at: at, message: "Too many copy wallet changes at \(at) (HTTP 429). Wait a minute, then try again.")
+            case let status?:
+                return Outcome(ok: false, at: at, message: "Disable failed at \(at) (HTTP \(status)). It is not confirmed; try again.")
+            case nil:
+                return Outcome(ok: false, at: at, message: "Disable not confirmed at \(at). Reload before trying again.")
+            }
+        }
+    }
+
+    /// Refuse a challenge for anything but the reviewed wallet, before any prompt.
+    static func checkCopyEnableChallenge(_ c: MemeCopyEnableChallenge, address: String) throws {
+        guard c.message == copyEnableMessageV1 else { throw JarvisAPIError.rejected(status: 426, message: "Requires newer Core. Nothing was signed.") }
+        guard c.address == address, isWalletAddress(address), let nonce = Data(strictHex: c.nonce), nonce.count == 32 else {
+            throw JarvisAPIError.rejected(status: 409, message: "Core sent a challenge for something else. Nothing was signed.")
+        }
+    }
+
+    /// A refused enable in words. `enabling`: the signed enable, else the challenge.
+    static func copyEnableRefusal(_ status: Int, enabling: Bool) -> String {
+        switch status {
+        case 503: enabling ? "Not enabled (HTTP 503): copy is off, or Core could not save it. Reload to check."
+            : "Copy is off, or Core cannot reach its database. Nothing was signed."
+        case 409: enabling ? "The challenge expired or was used up. Nothing changed; try again." : "This wallet is not disabled by you, so there is nothing to enable."
+        case 401: enabling ? "Core refused the signature. Nothing changed." : "Your session is not valid. Sign in again from Settings."
+        case 403: "This device may not approve a copy wallet enable."
+        case 404: "Core has no such copy wallet."
+        case 429: "Too many copy wallet changes. Wait a minute, then try again."
+        default: "Enable failed (HTTP \(status)). It is not confirmed; reload to check."
+        }
+    }
+
+    /// Any failure of the challenge or the enable call, as a refusal the page shows. A 401
+    /// never ends the session here: on the enable it is a refused signature.
+    static func copyEnableError(_ error: Error, enabling: Bool) -> Error {
+        if enabling, error is CancellationError {
+            return JarvisAPIError.rejected(status: 503, message: "Stopped while sending. It is unknown whether the enable arrived; reload before trying again.")
+        }
+        if Jobs.isNetwork(error) {
+            return JarvisAPIError.rejected(status: 503, message: enabling
+                ? "No answer from the Home Node. It is unknown whether the enable arrived; reload before trying again."
+                : "No answer from the Home Node. Nothing was signed.")
+        }
+        guard let status = Jobs.status(error) else {
+            return JarvisAPIError.rejected(status: 502, message: enabling
+                ? "Core answered, but did not confirm the enable. Reload to check it."
+                : "Core sent a challenge this app cannot read. Nothing was signed.")
+        }
+        return JarvisAPIError.rejected(status: status, message: copyEnableRefusal(status, enabling: enabling))
+    }
+
+    /// The enable's outcome for the page.
+    static func copyEnableOutcome(_ result: Result<Void, Error>, now: Date = Date()) -> Outcome {
+        let at = clock.string(from: now)
+        switch result {
+        case .success:
+            return Outcome(ok: true, at: at, message: "Enabled at \(at). Your disable is cleared; enabling never promotes the wallet.")
+        case let .failure(error):
+            let text = (error as? LocalizedError)?.errorDescription ?? "The enable was not confirmed."
+            return Outcome(ok: false, at: at, message: "\(text) Reload to see the current state.")
+        }
+    }
 }

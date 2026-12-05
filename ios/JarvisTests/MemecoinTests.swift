@@ -813,8 +813,10 @@ final class MemeChartsTests: XCTestCase {
         XCTAssertEqual(Memecoin.copyWalletHold(mine.wallets[0])?.label, "Disabled by you")
         XCTAssertEqual(Memecoin.copyChangedBy(device), "You")
         XCTAssertEqual(Memecoin.copyChangedBy("claude"), "Claude")
-        XCTAssertEqual(Memecoin.copyChangedBy("score"), "Daily scoring")
-        XCTAssertEqual(Memecoin.copyChangedBy("later"), "later")
+        XCTAssertEqual(Memecoin.copyChangedBy("profile"), "Profile")
+        XCTAssertEqual(Memecoin.copyChangedBy("harvest"), "Discovery")
+        XCTAssertEqual(Memecoin.copyChangedBy("seed"), "Seed")
+        XCTAssertEqual(Memecoin.copyChangedBy("score"), "Core")
 
         XCTAssertEqual(([nil, -1, 0, 59, 60, 90, 3599, 3600, 5400, 86_400, 129_600] as [Int?]).map(Memecoin.holdText),
                        ["—", "—", "0 s", "59 s", "1 min", "2 min", "60 min", "1 h", "1.5 h", "1 d", "1.5 d"])
@@ -837,5 +839,96 @@ final class MemeChartsTests: XCTestCase {
             ] as [String: Any]))
             XCTAssertEqual(event.type, "trading.meme.copy_wallet_changed")
         }
+    }
+
+    // MARK: Copy wallet disable and signed enable
+
+    private let copyAt = Date(timeIntervalSince1970: 1_793_529_738) // 2026-11-01T10:42:18Z
+
+    /// Same bytes as client-core `meme_copy_wallet_enable_v1_matches_golden_bytes`.
+    func testCopyWalletEnableMessageMatchesTheClientCoreVector() throws {
+        let device = try XCTUnwrap(UUID(uuidString: "ffeeddcc-bbaa-9988-7766-554433221100"))
+        let nonce = (0..<32).map { String(format: "%02x", $0) }.joined()
+        let message = try DeviceIdentityStore.memeCopyWalletEnableMessage(address: wallet, nonceHex: nonce, deviceId: device)
+        XCTAssertEqual(message.hexEncodedString(),
+            "6a61727669732d6d656d652d636f70792d77616c6c65742d656e61626c652d763100" + "2b"
+            + "536f3131313131313131313131313131313131313131313131313131313131313131313131313131313132"
+            + "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" + "ffeeddccbbaa99887766554433221100")
+        for (address, nonceHex) in [("", nonce), ("So1111111111111111111111111111111111111111O", nonce), ("So111111111111111111111111111", nonce),
+                                    (String(repeating: "1", count: 45), nonce), (wallet, String(nonce.dropLast(2))), (wallet, "+0" + String(nonce.dropFirst(2)))] {
+            XCTAssertThrowsError(try DeviceIdentityStore.memeCopyWalletEnableMessage(address: address, nonceHex: nonceHex, deviceId: device),
+                                 "\(address) \(nonceHex)")
+        }
+    }
+
+    func testACopyEnableChallengeIsCheckedBeforeAnyPrompt() throws {
+        let nonce = String(repeating: "ab", count: 32)
+        let good = try XCTUnwrap(decode(MemeCopyEnableChallenge.self, ["address": wallet, "nonce": nonce, "expires_at": "2026-11-01T10:47:00Z",
+                                                                       "message": "meme-copy-wallet-enable-v1"]))
+        XCTAssertNoThrow(try Memecoin.checkCopyEnableChallenge(good, address: wallet))
+        let refusals: [(MemeCopyEnableChallenge, String)] = [
+            (MemeCopyEnableChallenge(address: wallet, nonce: nonce, message: "meme-copy-wallet-enable-v2"), "Requires newer Core. Nothing was signed."),
+            (MemeCopyEnableChallenge(address: mint, nonce: nonce, message: "meme-copy-wallet-enable-v1"), "Core sent a challenge for something else. Nothing was signed."),
+            (MemeCopyEnableChallenge(address: wallet, nonce: "ab", message: "meme-copy-wallet-enable-v1"), "Core sent a challenge for something else. Nothing was signed."),
+        ]
+        for (challenge, text) in refusals {
+            XCTAssertThrowsError(try Memecoin.checkCopyEnableChallenge(challenge, address: wallet)) { error in
+                XCTAssertEqual((error as? LocalizedError)?.errorDescription, text)
+            }
+        }
+    }
+
+    func testCopyEnableRefusalsAreWordedPerStep() {
+        XCTAssertEqual(Memecoin.copyEnableRefusal(503, enabling: false), "Copy is off, or Core cannot reach its database. Nothing was signed.")
+        XCTAssertEqual(Memecoin.copyEnableRefusal(409, enabling: false), "This wallet is not disabled by you, so there is nothing to enable.")
+        XCTAssertEqual(Memecoin.copyEnableRefusal(409, enabling: true), "The challenge expired or was used up. Nothing changed; try again.")
+        XCTAssertEqual(Memecoin.copyEnableRefusal(401, enabling: true), "Core refused the signature. Nothing changed.")
+        XCTAssertEqual(Memecoin.copyEnableRefusal(403, enabling: false), "This device may not approve a copy wallet enable.")
+        XCTAssertEqual(Memecoin.copyEnableRefusal(429, enabling: true), "Too many copy wallet changes. Wait a minute, then try again.")
+        // A 401 never ends the session: it comes back as a worded refusal.
+        XCTAssertEqual(Memecoin.copyEnableError(JarvisAPIError.unauthorized, enabling: true) as? JarvisAPIError,
+                       JarvisAPIError.rejected(status: 401, message: "Core refused the signature. Nothing changed."))
+        XCTAssertEqual((Memecoin.copyEnableError(JarvisAPIError.unreachable, enabling: true) as? LocalizedError)?.errorDescription,
+                       "No answer from the Home Node. It is unknown whether the enable arrived; reload before trying again.")
+        XCTAssertEqual((Memecoin.copyEnableError(JarvisAPIError.invalidResponse, enabling: false) as? LocalizedError)?.errorDescription,
+                       "Core sent a challenge this app cannot read. Nothing was signed.")
+        XCTAssertTrue(Memecoin.copyEnableOutcome(.success(()), now: copyAt).ok)
+        let refused = Memecoin.copyEnableOutcome(.failure(Memecoin.copyEnableError(JarvisAPIError.rejected(status: 409, message: nil), enabling: true)), now: copyAt)
+        XCTAssertFalse(refused.ok)
+        XCTAssertEqual(refused.message, "The challenge expired or was used up. Nothing changed; try again. Reload to see the current state.")
+    }
+
+    func testCopyEnableNotesNeverPromiseAPromotion() throws {
+        func notes(_ overrides: [String: Any]) throws -> [String] {
+            let w = try XCTUnwrap(decode(MemeCopyWallet.self, merged(copyWallet, overrides)))
+            return Memecoin.copyEnableNotes(w)
+        }
+        let shadow = "It starts probation again in shadow mode: its shadow count resets, and it is copied again only after it passes probation anew."
+        let only = "Enabling clears your disable only; it never promotes a wallet."
+        XCTAssertEqual(try notes(["status": "followed"]), [only, shadow])
+        XCTAssertEqual(try notes(["status": "probation"]), [only, shadow])
+        XCTAssertEqual(try notes(["status": "candidate"]), [only, "It stays a candidate."])
+        XCTAssertEqual(try notes(["status": "dropped"]), [only, "It stays dropped: enabling never brings a dropped wallet back."])
+        XCTAssertEqual(try notes(["status": "retired"]), [only, "It keeps its status (Other (retired))."])
+        XCTAssertEqual(try notes(["status": "followed", "changed_by": "claude"]),
+                       ["Claude paused this wallet. Only you can resume it, here, with your device's signature.", only, shadow])
+    }
+
+    func testCopyDisableSucceedsOnlyOnConfirmationForThatWallet() throws {
+        func answer(_ object: [String: Any]) throws -> MemeAnswer { try XCTUnwrap(decode(MemeAnswer.self, object)) }
+        XCTAssertTrue(Memecoin.copyDisableOutcome(wallet, .success(try answer(["address": wallet, "disabled_by_owner": true])), now: copyAt).ok)
+        XCTAssertFalse(Memecoin.copyDisableOutcome(wallet, .success(try answer(["address": mint, "disabled_by_owner": true])), now: copyAt).ok)
+        XCTAssertFalse(Memecoin.copyDisableOutcome(wallet, .success(try answer(["address": wallet, "disabled_by_owner": false])), now: copyAt).ok)
+        XCTAssertFalse(Memecoin.copyDisableOutcome(wallet, .success(try answer(["strategy_id": "a", "enabled": false])), now: copyAt).ok)
+        let unsaved = Memecoin.copyDisableOutcome(wallet, .failure(JarvisAPIError.rejected(status: 503, message: nil)), now: copyAt)
+        XCTAssertTrue(unsaved.unsaved)
+        XCTAssertTrue(unsaved.message.contains("a restart would undo it"))
+        XCTAssertTrue(Memecoin.copyDisableOutcome(wallet, .failure(JarvisAPIError.rejected(status: 404, message: nil)), now: copyAt).message
+            .hasPrefix("Core has no copy wallet So11…1112"))
+        XCTAssertTrue(Memecoin.copyDisableOutcome(wallet, .failure(JarvisAPIError.rejected(status: 429, message: nil)), now: copyAt).message
+            .hasPrefix("Too many copy wallet changes"))
+        XCTAssertTrue(Memecoin.copyDisableOutcome(wallet, .failure(JarvisAPIError.unauthorized), now: copyAt).message.contains("HTTP 401"))
+        XCTAssertTrue(Memecoin.copyDisableOutcome(wallet, .failure(JarvisAPIError.unreachable), now: copyAt).message
+            .contains("unknown whether the disable arrived"))
     }
 }

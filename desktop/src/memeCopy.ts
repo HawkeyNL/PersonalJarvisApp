@@ -274,3 +274,59 @@ export const COPY_OFF_TEXT =
 export const INSIDER_GATE_TEXT = "The insider gate is not evaluated yet: it passes every wallet.";
 export const COPY_EMPTY_TEXT =
   "No copy wallets yet. With a copy section Core adds the owner's seed wallets and finds candidates once a day.";
+
+// ---- disable and enable -------------------------------------------------------
+
+/** Disable is never refused for copy being off: a kill switch always works. */
+export const canDisable = (w: CopyWallet) => !w.disabled_by_owner;
+
+/** What the owner reads before signing an enable. Enable clears only the
+ *  owner's disable; it never promotes a wallet. */
+export function copyEnableNotes(w: CopyWallet): string[] {
+  const notes = ["Enabling clears your disable only; it never promotes a wallet."];
+  if (w.status === "followed" || w.status === "probation") {
+    notes.push("It starts probation again in shadow mode: its shadow count resets, and it is copied again only after it passes probation anew.");
+  } else if (w.status === "candidate") {
+    notes.push("It stays a candidate.");
+  } else if (w.status === "dropped") {
+    notes.push("It stays dropped: enabling never brings a dropped wallet back.");
+  } else {
+    notes.push("It keeps the status Core gave it.");
+  }
+  if (w.changed_by === "claude") notes.push("Claude paused this wallet. Only you can resume it, here, with your device's signature.");
+  return notes;
+}
+
+export const COPY_OFF_ENABLE_TEXT = "Copy is off: enabling waits until copy is on. You can still disable a wallet.";
+
+export type CopyDisableOutcome = { ok: true; at: string } | { ok: false; at: string; message: string; status?: number };
+
+const clock = (d: Date) => `${d.toISOString().slice(11, 19)} UTC`;
+
+/** Send the disable and word the outcome; every message says when and whether
+ *  it holds (audit event memecoin.copy_wallet.disable). */
+export async function sendCopyDisable(address: string, post: () => Promise<unknown>, now: () => Date = () => new Date()): Promise<CopyDisableOutcome> {
+  let answer: unknown;
+  try {
+    answer = await post();
+  } catch (error) {
+    const at = clock(now());
+    const e = error as { name?: string; status?: number } | null;
+    if (e?.name === "NetworkError") {
+      return { ok: false, at, message: `No answer from the Home Node at ${at}. It is unknown whether the disable arrived; reload before trying again.` };
+    }
+    if (e?.name === "ApiError" && typeof e.status === "number") {
+      if (e.status === 401) return { ok: false, at, message: `Disable refused at ${at} (HTTP 401): your session is not valid, so nothing changed. Sign in again on the Core page.` };
+      if (e.status === 503) {
+        return { ok: false, at, status: 503, message: `Disable not saved at ${at} (HTTP 503): Core stopped copying this wallet, but a restart would undo it. Disable again until it is confirmed.` };
+      }
+      if (e.status === 404) return { ok: false, at, message: `Core has no copy wallet with this address (HTTP 404), so nothing changed.` };
+      if (e.status === 429) return { ok: false, at, message: `Too many copy wallet changes at ${at} (HTTP 429). Wait a minute, then try again.` };
+      return { ok: false, at, message: `Disable failed at ${at} (HTTP ${e.status}). It is not confirmed; try again.` };
+    }
+    return { ok: false, at, message: `Disable could not be sent at ${at}. It is not confirmed; try again.` };
+  }
+  const at = clock(now());
+  if (isObj(answer) && answer.address === address && answer.disabled_by_owner === true) return { ok: true, at };
+  return { ok: false, at, message: `Core answered at ${at}, but did not confirm the disable. Reload to check it.` };
+}

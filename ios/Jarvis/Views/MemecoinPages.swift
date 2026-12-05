@@ -5,7 +5,8 @@ import UIKit
 // Memecoin pot (desktop TradingMemecoin.vue, TradingMemeStrategies.vue,
 // TradingMemeStrategy.vue, TradingMemeCopy*.vue): Core's PAPER trader. Read-only apart from
 // two tightening actions, each behind a confirmation: pause new paper entries, and disable
-// one strategy. The copy wallet pages are read-only.
+// one strategy or one copy wallet. A copy wallet can also be enabled again, signed with this
+// device's key after Face ID or Touch ID.
 // It is a simulation with no wallet; nothing here may suggest real money. Claude's text is
 // shown as plain text, never as Markdown.
 
@@ -1132,6 +1133,10 @@ private struct MemeCopyWalletPage: View {
     @State private var list: Availability<MemeCopyWallets> = .loading
     @State private var now = Date()
     @State private var loads = 0
+    @State private var confirmingDisable = false
+    @State private var confirmingEnable = false
+    @State private var sending = false
+    @State private var outcome: Memecoin.Outcome?
 
     /// What each figure measures, shown under it.
     private static let notes = [
@@ -1153,6 +1158,8 @@ private struct MemeCopyWalletPage: View {
             }
             CopyAddressButton(address: address)
             if let l = list.value, !l.enabled { JobNotice(text: "\(Memecoin.copyOffTitle). \(Memecoin.copyOffText)") }
+            if let w, w.disabled_by_owner, list.value?.enabled == false { tradingNote(Memecoin.copyOffEnableText) }
+            if let outcome { JobNotice(text: outcome.message, style: outcome.ok ? .accent : .negative) }
             switch detail {
             case .loading:
                 LoadingState(label: "Loading the copy wallet", rows: 2)
@@ -1166,9 +1173,63 @@ private struct MemeCopyWalletPage: View {
                 content(value)
             }
         }
+        .toolbar {
+            // Disabling is never refused, also not while copy is off; enabling needs copy on.
+            if w?.disabled_by_owner == false {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Disable") { outcome = nil; confirmingDisable = true }.disabled(sending)
+                }
+            }
+            if w?.disabled_by_owner == true && list.value?.enabled == true {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Enable…") { outcome = nil; confirmingEnable = true }.disabled(sending)
+                }
+            }
+        }
+        .confirmationDialog("Stop copying \(Memecoin.shortMint(address))?", isPresented: $confirmingDisable, titleVisibility: .visible) {
+            Button("Disable now", role: .destructive) { Task { await disable() } }
+            Button("Keep copying", role: .cancel) {}
+        } message: {
+            Text(verbatim: Memecoin.copyDisableText)
+        }
+        .confirmationDialog("Enable copying \(Memecoin.shortMint(address))?", isPresented: $confirmingEnable, titleVisibility: .visible) {
+            Button("Enable with Face ID or Touch ID") { Task { await enable() } }
+            Button("Keep disabled", role: .cancel) {}
+        } message: {
+            Text(verbatim: (w.map(Memecoin.copyEnableNotes) ?? []).joined(separator: " ")
+                 + " Face ID or Touch ID signs the enable on this iPhone; the prompt names the wallet.")
+        }
         .refreshable { await load() }
         .task { await load() }
         .onChange(of: model.copyWalletHints) { _, _ in Task { await load() } }
+        .onChange(of: outcome) { _, outcome in
+            if let outcome { AccessibilityNotification.Announcement(outcome.message).post() }
+        }
+    }
+
+    private func disable() async {
+        guard !sending, detail.value?.wallet.disabled_by_owner == false else { return }
+        sending = true
+        let result: Result<MemeAnswer, Error>
+        do { result = .success(try await model.disableMemeCopyWallet(address)) } catch { result = .failure(error) }
+        outcome = Memecoin.copyDisableOutcome(address, result)
+        sending = false
+        await load()
+    }
+
+    private func enable() async {
+        guard !sending, detail.value?.wallet.disabled_by_owner == true else { return }
+        sending = true
+        let result: Result<Void, Error>
+        do {
+            try await model.enableMemeCopyWallet(address)
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        outcome = Memecoin.copyEnableOutcome(result)
+        sending = false
+        await load()
     }
 
     @ViewBuilder private func content(_ d: MemeCopyWalletDetail) -> some View {

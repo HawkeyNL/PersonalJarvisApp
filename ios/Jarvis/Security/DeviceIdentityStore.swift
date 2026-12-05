@@ -95,6 +95,17 @@ actor DeviceIdentityStore {
         return result
     }
 
+    /// Exact v1 client-core `meme_copy_wallet_enable_message`: domain, the base58 address
+    /// (32 to 44 characters) with a one-byte length prefix, 32-byte nonce, device id.
+    static func memeCopyWalletEnableMessage(address: String, nonceHex: String, deviceId: UUID) throws -> Data {
+        guard Memecoin.isWalletAddress(address), let nonce = Data(strictHex: nonceHex), nonce.count == 32 else {
+            throw DeviceIdentityError.invalidChallenge
+        }
+        var result = Data("jarvis-meme-copy-wallet-enable-v1\0".utf8)
+        result.append(UInt8(address.utf8.count)); result.append(Data(address.utf8)); result.append(nonce); result.append(deviceId.rawBytes)
+        return result
+    }
+
     private static func challengeMessage(_ domain: String, id: UUID, deviceId: UUID, nonceHex: String) throws -> Data {
         guard let nonce = Data(strictHex: nonceHex), nonce.count == 32 else {
             throw DeviceIdentityError.invalidChallenge
@@ -140,6 +151,10 @@ actor DeviceIdentityStore {
     func signAgentApproval(pendingId: UUID, nonceHex: String, actionSha256Hex: String, deviceId: UUID, context: LAContext) throws -> String {
         try sign(Self.agentApprovalMessage(pendingId: pendingId, nonceHex: nonceHex, actionSha256Hex: actionSha256Hex, deviceId: deviceId),
                  context: context)
+    }
+
+    func signMemeCopyWalletEnable(address: String, nonceHex: String, deviceId: UUID, context: LAContext) throws -> String {
+        try sign(Self.memeCopyWalletEnableMessage(address: address, nonceHex: nonceHex, deviceId: deviceId), context: context)
     }
 
     func signAccountApproval(_ approval: AccountApproval, context: LAContext) throws -> String {

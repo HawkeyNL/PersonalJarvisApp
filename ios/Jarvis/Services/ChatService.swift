@@ -249,6 +249,12 @@ actor ChatService {
         return try await api.disableMemeStrategy(id: id, token: token, expectedBinding: binding)
     }
 
+    func disableMemeCopyWallet(_ address: String) async throws -> MemeAnswer {
+        let binding = await api.binding()
+        let token = try await requiredToken()
+        return try await api.disableMemeCopyWallet(address: address, token: token, expectedBinding: binding)
+    }
+
     // Memory (Jarvis › Memory), bound like the job writes.
     func memories(before: String?) async throws -> MemoryFacts {
         let binding = await api.binding()

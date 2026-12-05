@@ -375,7 +375,7 @@ actor JarvisAPIClient {
                           expectedBinding: expectedBinding, limit: 64 * 1024, response: IbkrStatus.self)
     }
 
-    // Memecoin paper trader (desktop memecoinApi.ts): tightening only, no resume or enable.
+    // Memecoin paper trader (desktop memecoinApi.ts): tightening only, no resume or strategy enable.
     // Core's answer is read; only an exact confirmation counts.
     func pauseMemecoin(token: String, expectedBinding: UUID) async throws -> MemeAnswer {
         try await request(path: "/v1/trading/meme/pause", method: "POST", body: [String: String](), token: token,
@@ -385,6 +385,26 @@ actor JarvisAPIClient {
     func disableMemeStrategy(id: String, token: String, expectedBinding: UUID) async throws -> MemeAnswer {
         guard Memecoin.isStrategyId(id) else { throw JarvisAPIError.invalidConfiguration }
         return try await request(path: "/v1/trading/meme/strategies/\(id)/disable", method: "POST", body: [String: String](), token: token,
+                                 expectedBinding: expectedBinding, limit: 64 * 1024, response: MemeAnswer.self)
+    }
+
+    // Memecoin copy wallets: the disable needs only the session; the enable needs Core's
+    // challenge and this device's signature (AuthService.enableMemeCopyWallet).
+    func disableMemeCopyWallet(address: String, token: String, expectedBinding: UUID) async throws -> MemeAnswer {
+        guard let path = Memecoin.copyWalletPath(address) else { throw JarvisAPIError.invalidConfiguration }
+        return try await request(path: "\(path)/disable", method: "POST", body: [String: String](), token: token,
+                                 expectedBinding: expectedBinding, limit: 64 * 1024, response: MemeAnswer.self)
+    }
+
+    func memeCopyEnableChallenge(address: String, token: String, expectedBinding: UUID) async throws -> MemeCopyEnableChallenge {
+        guard let path = Memecoin.copyWalletPath(address) else { throw JarvisAPIError.invalidConfiguration }
+        return try await request(path: "\(path)/enable/challenge", method: "POST", body: [String: String](), token: token,
+                                 expectedBinding: expectedBinding, limit: 64 * 1024, response: MemeCopyEnableChallenge.self)
+    }
+
+    func enableMemeCopyWallet(address: String, signature: String, token: String, expectedBinding: UUID) async throws -> MemeAnswer {
+        guard let path = Memecoin.copyWalletPath(address) else { throw JarvisAPIError.invalidConfiguration }
+        return try await request(path: "\(path)/enable", method: "POST", body: ["signature": signature], token: token,
                                  expectedBinding: expectedBinding, limit: 64 * 1024, response: MemeAnswer.self)
     }
 
