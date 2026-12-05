@@ -200,8 +200,8 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
 .ms-failed { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .ms-id { overflow-wrap: anywhere; }
 .ms-sub { display: block; margin-top: 2px; }
-/* Reasons wrap between words; short atomic values (time, model) stay on one line. */
-.ms-reason { min-width: 140px; overflow-wrap: break-word; }
+/* Short atomic values (time, model) stay on one line. */
+.ms-reason { min-width: 140px; overflow-wrap: anywhere; }
 .ms-nowrap { white-space: nowrap; }
 .ms-text { min-width: 240px; max-width: 420px; overflow-wrap: anywhere; }
 .ms-bars { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }

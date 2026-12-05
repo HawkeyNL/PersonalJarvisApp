@@ -15,10 +15,12 @@ test("times are 24-hour with English wording", () => {
   assert.doesNotMatch(formatDateTime(pm), /AM|PM/);
 });
 
-test("trading and jobs use the shared 24-hour clock", () => {
+test("trading and jobs times are 24-hour", () => {
   const pm = new Date(2026, 10, 26, 15, 31);
   assert.equal(asOfText(pm.toISOString(), pm.getTime()), "15:31");
   assert.equal(asOfText(pm.toISOString(), pm.getTime() + 3 * 86_400_000), "Nov 26, 15:31");
   assert.equal(clockTime(pm.toISOString()), "15:31");
-  assert.equal(zonedText("2026-11-16T14:00:00Z"), "Mon, Nov 16, 15:00");
+  assert.equal(zonedText("2026-11-16T14:00:00Z"), "Mon 16 Nov, 15:00");
+  // Midnight in the schedule's zone reads 00:30, never 24:30.
+  assert.equal(zonedText("2026-11-16T23:30:00Z"), "Tue 17 Nov, 00:30");
 });

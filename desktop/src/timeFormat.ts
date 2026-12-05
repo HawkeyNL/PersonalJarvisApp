@@ -4,7 +4,7 @@
 
 /** "15:34"; `parts` adds date parts ("Nov 5, 15:34"), seconds or a time zone. */
 export function formatTime(d: Date, parts: Intl.DateTimeFormatOptions = {}): string {
-  return d.toLocaleString("en", { hour: "2-digit", minute: "2-digit", ...parts, hourCycle: "h23" });
+  return d.toLocaleString("en", { hour: "2-digit", minute: "2-digit", ...parts, hour12: undefined, hourCycle: "h23" });
 }
 
 /** "Nov 5, 2026, 15:34": a moment that may be on another day or year. */

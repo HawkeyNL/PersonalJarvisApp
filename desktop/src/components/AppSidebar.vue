@@ -124,6 +124,7 @@ a.entry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2
   .sidebar { width: 64px; padding: 16px 8px; }
   .entry, .status { justify-content: center; padding: 0; }
   .status { min-height: 40px; }
+  .text { display: contents; } /* no extra flex item beside the icon, so it stays centred */
   .label, .sub, .section {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap; border: 0;
