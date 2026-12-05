@@ -687,6 +687,13 @@ final class MemeChartsTests: XCTestCase {
     // MARK: Copy wallets (desktop meme-copy.test.mjs)
 
     private let wallet = "So11111111111111111111111111111111111111112"
+    private let mint = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
+
+    private func json(_ object: Any) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ object: Any) -> T? { try? JSONDecoder().decode(type, from: json(object)) }
+
+    private func merged(_ base: [String: Any], _ overrides: [String: Any]) -> [String: Any] { base.merging(overrides) { $1 } }
 
     private var copyWallet: [String: Any] {
         ["address": wallet, "source": "owner", "status": "probation", "disabled_by_owner": false, "drop_reason": NSNull(),
