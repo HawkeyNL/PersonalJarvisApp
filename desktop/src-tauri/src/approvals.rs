@@ -787,13 +787,10 @@ fn meme_copy_enable_approval(
     let nonce = hex32(&challenge.nonce).ok_or("invalid enable challenge")?;
     let message = jarvis_client_core::meme_copy_wallet_enable_message(address, &nonce, device)
         .map_err(|_| "invalid enable challenge")?;
-    // The address is base58 only (checked by the message builder above).
+    // The address is base58 only (checked by the message builder above) and
+    // shown in full: the prompt is the only display the webview cannot change.
     Ok(Approval {
-        prompt: format!(
-            "Enable paper copy wallet {}…{}",
-            &address[..4],
-            &address[address.len() - 4..]
-        ),
+        prompt: format!("Enable paper copy wallet {address}"),
         message,
         expires_at: Some(now + MEME_ENABLE_TTL_SECS),
     })
@@ -1057,7 +1054,10 @@ mod tests {
                 "ffeeddccbbaa99887766554433221100"
             )
         );
-        assert_eq!(approval.prompt, "Enable paper copy wallet So11…1112");
+        assert_eq!(
+            approval.prompt,
+            "Enable paper copy wallet So11111111111111111111111111111111111111112"
+        );
         assert_eq!(approval.expires_at, Some(1_000 + MEME_ENABLE_TTL_SECS));
     }
 

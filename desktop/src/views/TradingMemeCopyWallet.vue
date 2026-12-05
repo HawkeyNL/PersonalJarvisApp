@@ -201,7 +201,7 @@ watch([devDataSet, address], () => {
       <code class="mono cw-address t-sm">{{ w.address }}</code>
       <ul class="cw-list t-sm t-2">
         <li v-for="n in copyEnableNotes(w)" :key="n">{{ n }}</li>
-        <li>Touch ID signs the request on this Mac. The prompt names the wallet's first and last four characters.</li>
+        <li>Touch ID signs the request on this Mac. Check that the prompt shows this full address.</li>
       </ul>
       <div class="cw-actions">
         <button ref="keepDisabledBtn" type="button" class="btn btn-secondary" :disabled="enableStep === 'signing'" @click="enableStep = 'idle'">Keep disabled</button>

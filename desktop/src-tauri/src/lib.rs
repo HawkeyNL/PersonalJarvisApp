@@ -1389,6 +1389,11 @@ mod tests {
             "/v1/trading/meme/strategies/a-survivor-momentum",
             "/v1/trading/meme/strategies",
             "/v1/trading/meme/decisions",
+            // The copy wallet kill switch and reads stay proxied.
+            "/v1/trading/meme/copy/wallets/So11111111111111111111111111111111111111112/disable",
+            "/v1/trading/meme/copy/wallets/So11111111111111111111111111111111111111112",
+            "/v1/trading/meme/copy/wallets",
+            "/v1/trading/meme/copy/signals?limit=50",
         ] {
             assert!(!native_only_route(path), "{path}");
         }

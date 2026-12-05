@@ -109,7 +109,7 @@ class CopyWalletEnableService(
         }
         // Built once before prompting, so a malformed challenge never prompts.
         val message = MemeCopyWalletEnableMessage(address, copyEnableNonce(challenge, address), device).also { it.message() }
-        val signature = identity.sign(message, "Enable paper copy wallet ${shortMint(address)}")
+        val signature = identity.sign(message, "Enable paper copy wallet $address")
         currentCoroutineContext().ensureActive()
         check(unlocked() && endpoint() == origin && sessions.session() == session) { "Session changed or Jarvis locked; nothing was enabled." }
         when (val result = api.postAuthorizedJson(origin, token, path, JsonObject(mapOf("signature" to JsonPrimitive(signature))))) {

@@ -879,7 +879,7 @@ final class MemeChartsTests: XCTestCase {
     }
 
     func testCopyEnableRefusalsAreWordedPerStep() {
-        XCTAssertEqual(Memecoin.copyEnableRefusal(503, enabling: false), "Copy is off: enabling waits until copy is on.")
+        XCTAssertEqual(Memecoin.copyEnableRefusal(503, enabling: false), "Copy is off, or Core cannot reach its database. Nothing was signed.")
         XCTAssertEqual(Memecoin.copyEnableRefusal(409, enabling: false), "This wallet is not disabled by you, so there is nothing to enable.")
         XCTAssertEqual(Memecoin.copyEnableRefusal(409, enabling: true), "The challenge expired or was used up. Nothing changed; try again.")
         XCTAssertEqual(Memecoin.copyEnableRefusal(401, enabling: true), "Core refused the signature. Nothing changed.")

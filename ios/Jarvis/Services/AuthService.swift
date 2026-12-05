@@ -689,7 +689,7 @@ actor AuthService {
         try Memecoin.checkCopyEnableChallenge(challenge, address: address)
         // Built once before prompting, so a malformed challenge never prompts.
         _ = try DeviceIdentityStore.memeCopyWalletEnableMessage(address: address, nonceHex: challenge.nonce, deviceId: device)
-        let context = try await requireBiometric("Enable copying paper wallet \(Memecoin.shortMint(address))")
+        let context = try await requireBiometric("Enable copying paper wallet \(address)")
         defer { context.invalidate() }
         guard await unlocked(), await api.binding() == binding, try await credentials.session()?.token == token,
               try await credentials.deviceId() == device else {

@@ -255,18 +255,21 @@ internal fun CopyWalletPage(address: String, actions: JarvisViewModel, left: Unc
         val service = enabler ?: return
         if (enableStep != Step.CONFIRM) return
         enableStep = Step.SENDING
+        val sentAt = clock(System.currentTimeMillis())
         scope.launch {
-            enableNote = try {
-                service.enable(address)
-                true to "Enabled at ${clock(System.currentTimeMillis())}. Core shadows it on probation until it passes again."
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                // Messages are fixed text; Core's own words are shown sanitised and bounded.
-                false to PairingApproval.displayName(failure.message ?: "The enable was not confirmed.", 200) + " Reload to see the current state."
+            guardedWrite(left, sentAt, { enableStep == Step.SENDING }) {
+                enableNote = try {
+                    service.enable(address)
+                    true to "Enabled at ${clock(System.currentTimeMillis())}. Core shadows it on probation until it passes again."
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // Messages are fixed text; Core's own words are shown sanitised and bounded.
+                    false to PairingApproval.displayName(failure.message ?: "The enable was not confirmed.", 200) + " Reload to see the current state."
+                }
+                enableStep = Step.IDLE
+                detail.load()
             }
-            enableStep = Step.IDLE
-            detail.load()
         }
     }
 

@@ -74,7 +74,7 @@ class CopyWalletEnableTest {
         val fixture = Fixture()
         fixture.service.enable(ADDRESS)
         assertEquals(1, fixture.prompts)
-        assertEquals("Enable paper copy wallet So11…1112", fixture.reason)
+        assertEquals("Enable paper copy wallet So11111111111111111111111111111111111111112", fixture.reason)
         val base = "/v1/trading/meme/copy/wallets/$ADDRESS/enable"
         assertEquals(listOf("$base/challenge", base), fixture.paths)
         val signature = Json.parseToJsonElement(fixture.bodies.last()).jsonObject["signature"]!!.jsonPrimitive.content

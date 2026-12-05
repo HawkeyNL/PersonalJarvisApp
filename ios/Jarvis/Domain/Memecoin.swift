@@ -1320,7 +1320,8 @@ extension Memecoin {
     /// A refused enable in words. `enabling`: the signed enable, else the challenge.
     static func copyEnableRefusal(_ status: Int, enabling: Bool) -> String {
         switch status {
-        case 503: enabling ? "Not enabled (HTTP 503): copy is off, or Core could not save it. Reload to check." : copyOffEnableText
+        case 503: enabling ? "Not enabled (HTTP 503): copy is off, or Core could not save it. Reload to check."
+            : "Copy is off, or Core cannot reach its database. Nothing was signed."
         case 409: enabling ? "The challenge expired or was used up. Nothing changed; try again." : "This wallet is not disabled by you, so there is nothing to enable."
         case 401: enabling ? "Core refused the signature. Nothing changed." : "Your session is not valid. Sign in again from Settings."
         case 403: "This device may not approve a copy wallet enable."
@@ -1333,6 +1334,9 @@ extension Memecoin {
     /// Any failure of the challenge or the enable call, as a refusal the page shows. A 401
     /// never ends the session here: on the enable it is a refused signature.
     static func copyEnableError(_ error: Error, enabling: Bool) -> Error {
+        if enabling, error is CancellationError {
+            return JarvisAPIError.rejected(status: 503, message: "Stopped while sending. It is unknown whether the enable arrived; reload before trying again.")
+        }
         if Jobs.isNetwork(error) {
             return JarvisAPIError.rejected(status: 503, message: enabling
                 ? "No answer from the Home Node. It is unknown whether the enable arrived; reload before trying again."
