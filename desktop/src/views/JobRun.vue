@@ -42,7 +42,7 @@ const facts = computed(() => new Map(run.value?.facts.map((f) => [f.ref, f]) ?? 
 
 function openChat(conversation: string): void {
   setCurrent(conversation); // chat opens the remembered conversation
-  void router.push("/");
+  void router.push({ name: "home" });
 }
 </script>
 

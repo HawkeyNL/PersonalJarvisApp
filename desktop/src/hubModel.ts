@@ -160,8 +160,9 @@ export function originHost(origin: string | null): string {
 
 /** In-app route for a notification deep link; null for anything else. Links
  *  only navigate, never act. Pending pairings show on every page, so the
- *  pairing link opens the hub. The OS does not deliver these to the desktop
- *  app yet (no registered URL scheme); see README "Notification deep links". */
+ *  pairing link opens the landing page (Overview). The OS does not deliver
+ *  these to the desktop app yet (no registered URL scheme); see README
+ *  "Notification deep links". */
 export function deepLinkRoute(url: string): string | null {
   let parsed: URL;
   try { parsed = new URL(url); } catch { return null; }

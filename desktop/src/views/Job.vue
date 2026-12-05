@@ -101,7 +101,7 @@ function openChat(): void {
   const conversation = job.value?.conversation_id;
   if (!conversation) return;
   setCurrent(conversation); // chat opens the remembered conversation
-  void router.push("/");
+  void router.push({ name: "home" });
 }
 
 // ---- delete, after a confirm step -------------------------------------------

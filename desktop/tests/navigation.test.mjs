@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {readFile} from "node:fs/promises";
 import {createMemoryHistory, createRouter} from "vue-router";
 
 import {NAV, PAGES, REDIRECTS, ariaCurrent, buildRoutes} from "../src/navigation.ts";
 
-const VIEWS = ["home", "overview", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings", "soon"];
+const VIEWS = ["home", "overview", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings"];
 const stub = name => ({name, render: () => null});
 
 async function routerAt(path) {
@@ -17,15 +18,11 @@ test("sidebar follows the agreed sections and entries", () => {
   assert.deepEqual(NAV.map(s => [s.label ?? null, s.items.map(i => i.label)]), [
     [null, ["Overview"]],
     ["Jarvis", ["Chat", "Memory", "Roadmaps", "Jobs"]],
-    ["Trading", ["Dashboard", "Stocks", "Crypto", "Memecoin", "Futures", "Positions", "Autonomy"]],
-    ["Activity", ["Approvals", "Runs", "Notifications"]],
-    [null, ["Content"]],
+    ["Trading", ["Dashboard", "Stocks", "Crypto", "Memecoin", "Positions"]],
+    ["Activity", ["Approvals", "Runs"]],
     ["System", ["System health", "Settings", "Devices", "Core Admin"]],
   ]);
   const byId = Object.fromEntries(NAV.flatMap(s => s.items).map(i => [i.id, i]));
-  assert.equal(byId.futures.badge, "Later");
-  assert.equal(byId.content.disabled, true);
-  assert.equal(byId.content.path, undefined);
   // Core Admin is a separate app: a hint, never a link into this one.
   assert.equal(byId["core-admin"].path, undefined);
 });
@@ -41,8 +38,8 @@ test("every sidebar link opens a page that highlights that same entry", async ()
 
 test("pages map onto the existing views", async () => {
   const view = async path => (await routerAt(path)).matched[0].components.default.name;
-  assert.equal(await view("/"), "home");
-  assert.equal(await view("/overview"), "overview");
+  assert.equal(await view("/"), "overview");
+  assert.equal(await view("/chat"), "home");
   assert.equal(await view("/memory"), "memory");
   assert.equal(await view("/roadmaps"), "roadmaps");
   const detail = await routerAt("/roadmaps/0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b");
@@ -75,22 +72,11 @@ test("pages map onto the existing views", async () => {
 test("sub-paths and hub-only pages highlight their parent entry", async () => {
   assert.equal((await routerAt("/trading/ibkr")).meta.nav, "dashboard");
   assert.equal((await routerAt("/trading/holdings")).meta.nav, "dashboard");
-  // The old conversations page is the chat home now.
+  // The old conversations page is the chat page now.
   const conversations = await routerAt("/conversations?q=x#y");
-  assert.equal(conversations.path, "/");
+  assert.equal(conversations.path, "/chat");
   assert.equal(conversations.meta.nav, "chat");
   assert.equal((await routerAt("/agents")).meta.nav, undefined);
-});
-
-test("placeholders say what is missing and carry no sample data", () => {
-  const soon = PAGES.filter(p => p.view === "soon");
-  assert.deepEqual(soon.map(p => p.path).sort(), [
-    "/content", "/notifications", "/trading/autonomy", "/trading/futures",
-  ]);
-  for (const page of soon) {
-    assert.deepEqual(Object.keys(page.props).sort(), ["detail", "icon", "title"], page.path);
-    assert.ok(page.props.detail.length > 10, page.path);
-  }
 });
 
 test("old paths redirect to the new ones, keeping query and hash", async () => {
@@ -150,10 +136,35 @@ test("memecoin strategy pages open under Memecoin by Core's id rule", async () =
   assert.equal((await routerAt("/trading/memecoin/strategies/a_b")).matched.length, 0);
 });
 
-test("Overview is the first sidebar entry; Chat stays the landing page", async () => {
-  assert.deepEqual(NAV[0].items.map(i => [i.id, i.path]), [["overview", "/overview"]]);
-  const home = await routerAt("/");
-  assert.equal(home.matched[0].components.default.name, "home");
-  assert.equal(home.meta.nav, "chat");
-  assert.equal((await routerAt("/overview")).meta.nav, "overview");
+test("Overview is the landing page and first sidebar entry; Chat has its own path", async () => {
+  assert.deepEqual(NAV[0].items.map(i => [i.id, i.path]), [["overview", "/"]]);
+  const landing = await routerAt("/");
+  assert.equal(landing.matched[0].components.default.name, "overview");
+  assert.equal(landing.meta.nav, "overview");
+  // Overview's old path still opens it, keeping query and hash.
+  assert.equal((await routerAt("/overview?x=1#y")).fullPath, "/?x=1#y");
+  const chat = await routerAt("/chat");
+  assert.equal(chat.name, "home");
+  assert.equal(chat.meta.nav, "chat");
+});
+
+test("nothing in the sidebar is a placeholder for an unbuilt screen", () => {
+  assert.ok(NAV.flatMap(s => s.items).every(i => !i.badge || i.id === "core-admin"));
+  assert.ok(!PAGES.some(p => ["/trading/futures", "/trading/autonomy", "/notifications", "/content"].includes(p.path)));
+});
+
+test("chat callers open Chat by its route name, never the landing path", async () => {
+  const router = createRouter({history: createMemoryHistory(), routes: buildRoutes(Object.fromEntries(VIEWS.map(v => [v, stub(v)])))});
+  assert.equal(router.resolve({name: "home"}).path, "/chat");
+  const callers = {
+    "../src/App.vue": /if \(route\.name !== "home"\) void router\.push\(\{ name: "home" \}\);/,
+    "../src/views/Job.vue": /setCurrent\(conversation\);[^\n]*\n\s*void router\.push\(\{ name: "home" \}\);/,
+    "../src/views/JobRun.vue": /setCurrent\(conversation\);[^\n]*\n\s*void router\.push\(\{ name: "home" \}\);/,
+    "../src/components/activity/RunsBoard.vue": /<RouterLink :to="\{ name: 'home' \}"[^>]*>Ask Jarvis<\/RouterLink>/,
+  };
+  for (const [file, pattern] of Object.entries(callers)) {
+    const source = await readFile(new URL(file, import.meta.url), "utf8");
+    assert.match(source, pattern, file);
+    assert.doesNotMatch(source, /push\(["']\/["']\)|to="\/"/, file);
+  }
 });

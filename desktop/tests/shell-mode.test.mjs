@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 import {createMemoryHistory, createRouter} from "vue-router";
 
 import {PAGES, buildRoutes} from "../src/navigation.ts";
-import {latestWins, onboardingStep, shellGuard, shellMode} from "../src/shellMode.ts";
+import {SETUP_PATH, latestWins, onboardingStep, shellGuard, shellMode} from "../src/shellMode.ts";
 
-const VIEWS = ["home", "agents", "integrations", "health", "memory", "trading", "desk", "stocks", "stock", "positions", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings", "soon"];
+const VIEWS = ["home", "agents", "integrations", "health", "memory", "trading", "desk", "stocks", "stock", "positions", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings", "overview"];
 const stub = name => ({name, render: () => null});
 
 function guardedRouter(read) {
@@ -43,17 +43,17 @@ test("before sign-in every app route leads to the setup and sign-in screen", asy
   for (const state of states) {
     for (const page of PAGES) {
       const path = page.path.replace(":conid(\\d+)", "265598");
-      assert.equal(await landsOn(async () => state, path), "/", `${JSON.stringify(state)} ${path}`);
+      assert.equal(await landsOn(async () => state, path), "/chat", `${JSON.stringify(state)} ${path}`);
     }
     // Old paths, unknown paths and deep links with a query go there too.
-    for (const path of ["/status", "/nope", "/settings?section=Updates"]) {
-      assert.equal(await landsOn(async () => state, path), "/", path);
+    for (const path of ["/", "/overview", "/status", "/nope", "/settings?section=Updates"]) {
+      assert.equal(await landsOn(async () => state, path), "/chat", path);
     }
   }
 });
 
 test("an unreadable session counts as signed out", async () => {
-  assert.equal(await landsOn(async () => { throw new Error("ipc down"); }, "/settings"), "/");
+  assert.equal(await landsOn(async () => { throw new Error("ipc down"); }, "/settings"), "/chat");
 });
 
 test("a signed-in session reaches every app route", async () => {
@@ -61,11 +61,15 @@ test("a signed-in session reaches every app route", async () => {
   assert.equal(await landsOn(signedIn, "/settings"), "/settings");
   assert.equal(await landsOn(signedIn, "/trading/stocks/265598"), "/trading/stocks/265598");
   assert.equal(await landsOn(signedIn, "/status"), "/health");
+  // Overview is the landing page once signed in.
+  assert.equal(await landsOn(signedIn, "/"), "/");
 });
 
 test("the setup screen itself never waits on the session read", async () => {
   let reads = 0;
-  assert.equal(await landsOn(async () => { reads++; return null; }, "/"), "/");
+  // The setup and sign-in forms live in the Chat view.
+  assert.equal(SETUP_PATH, "/chat");
+  assert.equal(await landsOn(async () => { reads++; return null; }, "/chat"), "/chat");
   assert.equal(reads, 0);
 });
 
@@ -90,6 +94,9 @@ test("the shell renders navigation only in app mode and the router uses the guar
   const lock = await readFile(new URL("../src/lock.ts", import.meta.url), "utf8");
   assert.match(lock, /lockDecided\.value \? currentShellMode\.value : "signin"/);
   assert.match(app, /previous === "app"/);
+  // Sign-out goes to the sign-in screen; signing in from there lands on Overview.
+  assert.match(app, /void router\.replace\(SETUP_PATH\);/);
+  assert.match(app, /if \(route\.path === SETUP_PATH\) void router\.replace\("\/"\);/);
   // Core status and the update link live in the sidebar, which only app mode renders.
   const sidebar = await readFile(new URL("../src/components/AppSidebar.vue", import.meta.url), "utf8");
   assert.match(sidebar, /<RouterLink v-if="updateLabel" v-slot="\{ href, navigate \}" to="\/settings" custom>/);

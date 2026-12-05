@@ -193,7 +193,7 @@ Any other `jarvis://` link is ignored and the app opens as usual.
 
 | Link | iOS / Android | Desktop |
 |------|---------------|---------|
-| `jarvis://approvals/pairing` | Pairing requests (Context → Devices) | Hub, where pending pairing requests are shown |
+| `jarvis://approvals/pairing` | Pairing requests (Context → Devices) | Overview (`/`); pending pairing requests show on every page |
 | `jarvis://approvals/unlock` | Activity (iOS opens the request as a sheet; Android shows it above every tab) | Not routed: the unlock overlay shows on every page |
 | `jarvis://health/usage` | System Health → Usage | `/health?node=usage` |
 

@@ -12,8 +12,8 @@ export function shellMode(state: ShellState | null): ShellMode {
   return state.authenticated === true ? "app" : "signin";
 }
 
-/** The setup and sign-in forms live on the hub route. */
-export const SETUP_PATH = "/";
+/** The setup and sign-in forms live on the Chat route (Home.vue). */
+export const SETUP_PATH = "/chat";
 
 /** Router guard: until a session exists every route leads to the setup or
  *  sign-in screen. A failed read counts as no session. */

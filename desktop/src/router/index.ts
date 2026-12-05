@@ -22,7 +22,6 @@ import Roadmap from "../views/Roadmap.vue";
 import Jobs from "../views/Jobs.vue";
 import Job from "../views/Job.vue";
 import JobRun from "../views/JobRun.vue";
-import ComingSoon from "../views/ComingSoon.vue";
 import { buildRoutes } from "../navigation";
 import { currentAuthStatus } from "../auth";
 import { loadHomeNodeConfig } from "../homeNode";
@@ -34,7 +33,7 @@ export const router = createRouter({
   routes: buildRoutes({
     home: Home, overview: Overview, agents: Agents, integrations: Integrations, health: Health,
     memory: Memory, roadmaps: Roadmaps, roadmap: Roadmap, jobs: Jobs, job: Job, jobrun: JobRun, trading: Trading, desk: TradingDesk, stocks: TradingStocks, stock: TradingStock, positions: TradingPositions, crypto: TradingCrypto, memecoin: TradingMemecoin,
-    memestrategies: TradingMemeStrategies, memestrategy: TradingMemeStrategy, tasks: Tasks, context: Context, settings: Settings, soon: ComingSoon,
+    memestrategies: TradingMemeStrategies, memestrategy: TradingMemeStrategy, tasks: Tasks, context: Context, settings: Settings,
   }),
 });
 

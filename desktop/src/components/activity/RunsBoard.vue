@@ -75,7 +75,7 @@ const when = (iso?: string) => {
         <span class="tile acc" aria-hidden="true"><NavIcon name="runs" /></span>
         <h3>No runs yet</h3>
         <p class="t-sm rn-copy">A run starts when you ask Jarvis to work on code. Each one shows up here with its status.</p>
-        <RouterLink to="/" class="btn btn-secondary btn-sm">Ask Jarvis</RouterLink>
+        <RouterLink :to="{ name: 'home' }" class="btn btn-secondary btn-sm">Ask Jarvis</RouterLink>
       </div>
     </section>
   </ActivityState>
