@@ -131,6 +131,12 @@ class MemeCopyTest {
         assertNull(copyWalletHold(w))
         assertEquals("Disabled by you" to MemeTone.NEGATIVE, copyWalletHold(w.copy(disabledByOwner = true, changedBy = "0f5c3b1e-2a4d-4c6e-8f90-123456789abc")))
         assertEquals("Paused by Claude" to MemeTone.NEGATIVE, copyWalletHold(w.copy(disabledByOwner = true, changedBy = "claude")))
+        assertNull(copyWalletHoldNote(w))
+        assertNull(copyWalletHoldNote(w.copy(changedBy = "claude")))
+        assertEquals("You disabled this wallet. Nothing of it is copied until you enable it again.",
+            copyWalletHoldNote(w.copy(disabledByOwner = true, changedBy = "0f5c3b1e-2a4d-4c6e-8f90-123456789abc")))
+        assertEquals("Claude's daily review paused this wallet. Only you can resume it, with your device's signature.",
+            copyWalletHoldNote(w.copy(disabledByOwner = true, changedBy = "claude")))
         assertEquals("You", copyChangedBy("0f5c3b1e-2a4d-4c6e-8f90-123456789abc"))
         assertEquals("Claude", copyChangedBy("claude"))
         assertEquals(listOf("Daily scoring", "Profile", "Discovery", "Core", "Core", "Core"), listOf("copy-score", "profile", "harvest", "seed", "score", "").map(::copyChangedBy))

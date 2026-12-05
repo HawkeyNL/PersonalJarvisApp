@@ -147,6 +147,13 @@ fun copyWalletHold(w: CopyWallet): Pair<String, MemeTone>? = when {
     else -> "Disabled by you" to MemeTone.NEGATIVE
 }
 
+/** The detail page's explanation of [copyWalletHold]; null when the wallet is not held. */
+fun copyWalletHoldNote(w: CopyWallet): String? = when {
+    !w.disabledByOwner -> null
+    w.changedBy == "claude" -> "Claude's daily review paused this wallet. Only you can resume it, with your device's signature."
+    else -> "You disabled this wallet. Nothing of it is copied until you enable it again."
+}
+
 private fun oneDecimal(value: Long, unit: Long): String =
     BigDecimal(value).divide(BigDecimal(unit), 1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 

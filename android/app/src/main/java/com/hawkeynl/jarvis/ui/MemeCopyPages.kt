@@ -49,6 +49,7 @@ import com.hawkeynl.jarvis.network.copyChangedBy
 import com.hawkeynl.jarvis.network.copyFigures
 import com.hawkeynl.jarvis.network.copySignalView
 import com.hawkeynl.jarvis.network.copyWalletHold
+import com.hawkeynl.jarvis.network.copyWalletHoldNote
 import com.hawkeynl.jarvis.network.copyWalletStatus
 import com.hawkeynl.jarvis.network.formatDecimal
 import com.hawkeynl.jarvis.network.formatPrice
@@ -340,9 +341,7 @@ internal fun CopyWalletPage(address: String, actions: JarvisViewModel, left: Unc
             is MemeRead.Ok -> {
                 val wallet = state.data.wallet
                 detail.quiet?.let { StaleBanner(it, ::refresh) }
-                if (wallet.disabledByOwner && wallet.changedBy == "claude") {
-                    Banner("Claude's daily review paused this wallet. Only you can resume it, with your device's signature.")
-                }
+                copyWalletHoldNote(wallet)?.let { Banner(it, warn = true) }
                 ListSection("Key numbers · paper") {
                     Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
                         copyFigures(wallet, overall?.thresholds).forEach { f ->
