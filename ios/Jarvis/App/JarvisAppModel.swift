@@ -32,6 +32,9 @@ final class JarvisAppModel: ObservableObject {
     /// Bumped on Core's `memory.changed` hint and on every realtime (re)connect: the Memory
     /// page reloads. Core's list is the authority.
     @Published private(set) var memoryHints = 0
+    /// Bumped on Core's `trading.meme.copy_wallet_changed` hint and on every realtime
+    /// (re)connect: the copy wallet pages reload. Core's lists are the authority.
+    @Published private(set) var copyWalletHints = 0
     /// Each proposal (job or roadmap) shows once per session, also after a replayed event.
     private var seenProposals: Set<UUID> = []
     /// Photos in the composer, in order (ChatPhotos).
@@ -1098,6 +1101,7 @@ final class JarvisAppModel: ObservableObject {
         switch event.type {
         case "connection.ready":
             memoryHints &+= 1
+            copyWalletHints &+= 1
             do {
                 let origin = endpointStore.endpoint
                 let recovered = try await chat.recover(requests: pendingRequests.requests)
@@ -1122,6 +1126,8 @@ final class JarvisAppModel: ObservableObject {
             }
         case "memory.changed":
             memoryHints &+= 1
+        case "trading.meme.copy_wallet_changed":
+            copyWalletHints &+= 1
         case "conversation.created", "conversation.updated":
             if let id = payload.id, let title = payload.title, let at = payload.updated_at {
                 conversations.removeAll { $0.id == id }
