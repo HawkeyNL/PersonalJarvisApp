@@ -172,7 +172,7 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
           </thead>
           <tbody>
             <tr v-for="d in decisions.data" :key="d.key" :class="{ 'ms-muted': decisionView(d).muted }">
-              <td class="t-sm"><time :datetime="d.at">{{ asOfText(d.at, now) }}</time></td>
+              <td class="t-sm ms-nowrap"><time :datetime="d.at">{{ asOfText(d.at, now) }}</time></td>
               <td class="t-sm">{{ decisionView(d).kind }}</td>
               <td class="t-sm">
                 <template v-if="d.strategy_version !== null">
@@ -183,9 +183,9 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
               </td>
               <td><span v-if="d.mint" class="mono" :title="d.mint">{{ shortMint(d.mint) }}</span><template v-else>—</template></td>
               <td class="r">{{ d.size_bps === null ? "—" : bpsPct(d.size_bps) }}</td>
-              <td class="t-sm ms-reason">{{ decisionView(d).reason || "—" }}</td>
+              <td class="t-sm ms-reason" :title="d.reason_code ?? undefined">{{ decisionView(d).reason || "—" }}</td>
               <td class="t-sm ms-text">{{ d.rationale ?? "—" }}</td>
-              <td class="t-xs t-2 mono">{{ d.model ?? "—" }}</td>
+              <td class="t-xs t-2 mono ms-nowrap">{{ d.model ?? "—" }}</td>
             </tr>
           </tbody>
         </table>
@@ -200,7 +200,9 @@ const changedBy = (by: string) => (by === "seed" ? "Seed" : by === "claude" ? "C
 .ms-failed { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .ms-id { overflow-wrap: anywhere; }
 .ms-sub { display: block; margin-top: 2px; }
+/* Short atomic values (time, model) stay on one line. */
 .ms-reason { min-width: 140px; overflow-wrap: anywhere; }
+.ms-nowrap { white-space: nowrap; }
 .ms-text { min-width: 240px; max-width: 420px; overflow-wrap: anywhere; }
 .ms-bars { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; }
 .ms-bars li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

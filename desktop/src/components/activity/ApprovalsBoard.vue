@@ -4,6 +4,7 @@ import NavIcon from "../NavIcon.vue";
 import ActivityState from "./ActivityState.vue";
 import { approveAction, denyAction, type PendingAction } from "../../agentApprovals";
 import { relativeTime, type Availability } from "../../hubModel";
+import { formatDateTime } from "../../timeFormat";
 import { canSignApproval } from "../../nodeModels";
 import { platformCapabilities } from "../../platform";
 import { CLOSED_GATE, observeReview, outcomeBadge, reviewDone, reviewKey, type AuditLog } from "../../activity";
@@ -79,7 +80,7 @@ async function decide(id: string, approve: boolean) {
 
 const when = (iso: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "Unknown" : d.toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(d.getTime()) ? "Unknown" : formatDateTime(d);
 };
 const OFF = "Agent is turned off in Core.";
 </script>
