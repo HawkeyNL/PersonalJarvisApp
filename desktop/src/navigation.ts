@@ -8,19 +8,18 @@ export type NavItem = {
   id: string;
   label: string;
   icon: IconName;
-  /** Absent: the entry is not a link (disabled, or only a hint). */
+  /** Absent: the entry is not a link, only a hint. */
   path?: string;
   badge?: string;
-  disabled?: boolean;
   hint?: string;
 };
-/** A section without a label is a lone entry (Overview, Content). */
+/** A section without a label is a lone entry (Overview). */
 export type NavSection = { label?: string; items: NavItem[] };
 
 export const NAV: NavSection[] = [
-  { items: [{ id: "overview", label: "Overview", icon: "home", path: "/overview" }] },
+  { items: [{ id: "overview", label: "Overview", icon: "home", path: "/" }] },
   { label: "Jarvis", items: [
-    { id: "chat", label: "Chat", icon: "chat", path: "/" },
+    { id: "chat", label: "Chat", icon: "chat", path: "/chat" },
     { id: "memory", label: "Memory", icon: "memory", path: "/memory" },
     { id: "roadmaps", label: "Roadmaps", icon: "layers", path: "/roadmaps" },
     { id: "jobs", label: "Jobs", icon: "clock", path: "/jobs" },
@@ -30,16 +29,12 @@ export const NAV: NavSection[] = [
     { id: "stocks", label: "Stocks", icon: "stocks", path: "/trading/stocks" },
     { id: "crypto", label: "Crypto", icon: "wallet", path: "/trading/crypto" },
     { id: "memecoin", label: "Memecoin", icon: "coin", path: "/trading/memecoin" },
-    { id: "futures", label: "Futures", icon: "futures", path: "/trading/futures", badge: "Later" },
     { id: "positions", label: "Positions", icon: "orders", path: "/trading/positions" },
-    { id: "autonomy", label: "Autonomy", icon: "autonomy", path: "/trading/autonomy" },
   ] },
   { label: "Activity", items: [
     { id: "approvals", label: "Approvals", icon: "approve", path: "/approvals" },
     { id: "runs", label: "Runs", icon: "runs", path: "/runs" },
-    { id: "notifications", label: "Notifications", icon: "bell", path: "/notifications" },
   ] },
-  { items: [{ id: "content", label: "Content", icon: "content", badge: "Later", disabled: true }] },
   { label: "System", items: [
     { id: "health", label: "System health", icon: "health", path: "/health" },
     { id: "settings", label: "Settings", icon: "gear", path: "/settings" },
@@ -53,22 +48,16 @@ export const NAV: NavSection[] = [
 export type View =
   | "home" | "overview" | "agents" | "integrations" | "health" | "memory" | "roadmaps" | "roadmap" | "jobs" | "job" | "jobrun"
   | "trading" | "desk" | "stocks" | "stock" | "positions" | "crypto" | "memecoin" | "memestrategies" | "memestrategy"
-  | "tasks" | "context" | "settings" | "soon";
+  | "tasks" | "context" | "settings";
 
 /** One screen: its path, the view that renders it and the sidebar entry it highlights. */
 export type Page = { path: string; name: string; view: View; nav?: string; props?: Record<string, string> };
 
-const item = (id: string) => NAV.flatMap((s) => s.items).find((i) => i.id === id)!;
-/** Honest placeholder for an entry whose screen is not built yet. */
-const soon = (id: string, detail: string): Page => {
-  const { path, label, icon } = item(id);
-  return { path: path ?? `/${id}`, name: id, view: "soon", nav: id, props: { title: label, icon, detail } };
-};
-
 export const PAGES: Page[] = [
-  // Chat stays the landing page; Overview is its own entry until the owner decides.
-  { path: "/", name: "home", view: "home", nav: "chat" },
-  { path: "/overview", name: "overview", view: "overview", nav: "overview" },
+  // Overview is the landing page. Chat keeps its route name "home"; its view
+  // also holds the setup and sign-in forms (shellMode SETUP_PATH).
+  { path: "/", name: "overview", view: "overview", nav: "overview" },
+  { path: "/chat", name: "home", view: "home", nav: "chat" },
   { path: "/memory", name: "memory", view: "memory", nav: "memory" },
   // The owner's roadmaps (/v1/roadmaps); a roadmap opens on its own page.
   { path: "/roadmaps", name: "roadmaps", view: "roadmaps", nav: "roadmaps" },
@@ -93,21 +82,17 @@ export const PAGES: Page[] = [
   { path: "/trading/memecoin/strategies", name: "meme-strategies", view: "memestrategies", nav: "memecoin" },
   // Core's strategy id rule; the view checks it again (routes match case-insensitively).
   { path: "/trading/memecoin/strategies/:id([a-z0-9-]+)", name: "meme-strategy", view: "memestrategy", nav: "memecoin" },
-  soon("futures", "Futures through IBKR come later."),
-  soon("autonomy", "Setting what Jarvis may do per pot is not built yet."),
 
   // Activity: approvals and runs share the Tasks view, opened on a different node.
   { path: "/approvals", name: "approvals", view: "tasks", nav: "approvals", props: { node: "waiting" } },
   { path: "/runs", name: "runs", view: "tasks", nav: "runs" },
-  soon("notifications", "A history of notifications is not built yet."),
-  soon("content", "Trends, scripts and publishing proposals come after trading."),
 
   { path: "/health", name: "health", view: "health", nav: "health" },
   { path: "/settings", name: "settings", view: "settings", nav: "settings" },
   { path: "/devices", name: "devices", view: "context", nav: "devices",
     props: { title: "Devices", subtitle: "The apps linked to Jarvis" } },
 
-  // Reached from the system status on the chat home; not in the sidebar.
+  // Reached from the system status on the chat page; not in the sidebar.
   { path: "/agents", name: "agents", view: "agents" },
   { path: "/integrations", name: "integrations", view: "integrations" },
 ];
@@ -119,8 +104,10 @@ export const REDIRECTS: Record<string, string> = {
   "/broker": "/trading/ibkr",
   "/tasks": "/runs",
   "/context": "/devices",
-  // The chat home shows the conversation list.
-  "/conversations": "/",
+  // The chat page shows the conversation list.
+  "/conversations": "/chat",
+  // Overview's own path before it became the landing page.
+  "/overview": "/",
 };
 
 /** aria-current for a sidebar entry, given the route's meta.nav. */

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
+import { useRouter } from "vue-router";
 import { getJson, ApiError } from "../api";
 import { currentAuthStatus, currentShellMode, login, clearSession, listDevices, PairingPending, AccountPasswordRequired, AccountActivationRequired, bootstrapFirstDevice, ownKeyFingerprint } from "../auth";
 import { configureHomeNode, homeNodeConfig, loadHomeNodeConfig } from "../homeNode";
 import { locked, shownShellMode } from "../lock";
 import { composerFocus } from "../lockPolicy";
-import { onboardingStep } from "../shellMode";
+import { landsOnOverview, onboardingStep } from "../shellMode";
 import JarvisConsole from "../components/JarvisConsole.vue";
 import ConversationList from "../components/chat/ConversationList.vue";
 import NavIcon, { type IconName } from "../components/NavIcon.vue";
@@ -19,7 +20,7 @@ import {
   type Availability, type CardSummary, type CodingSession, type LiveHost, type SoftwareItem,
 } from "../hubModel";
 
-// The chat home (canvas D-Home): the conversation list with a compact system
+// The Chat page (canvas D-Home): the conversation list with a compact system
 // status, and the chat. Backend health and device-bound login run in the
 // background exactly as before, so the chat always has a valid session; the
 // onboarding forms take over the page until the device is connected and
@@ -55,6 +56,9 @@ const ownFingerprint = ref<string | null>(null);
 watch(auth, async (state) => {
   if (state === "wachten" && !ownFingerprint.value) ownFingerprint.value = await ownKeyFingerprint().catch(() => null);
 });
+// A sign-in the owner just did lands on Overview; see landsOnOverview.
+const router = useRouter();
+watch(auth, (next, previous) => { if (landsOnOverview(previous, next, false)) void router.replace("/"); });
 // Background sign-in errors that need owner action elsewhere.
 const authError = ref<string | null>(null);
 
@@ -70,7 +74,9 @@ async function submitAccount() {
     if (accountMode.value === "activate") await bootstrapFirstDevice(suppliedCode, suppliedPassword);
     else await login(undefined, suppliedPassword);
     accountMode.value = null;
+    const before = auth.value;
     await refreshAuth();
+    if (landsOnOverview(before, auth.value, true)) void router.replace("/");
   } catch (error) {
     if (error instanceof PairingPending) {
       accountMode.value = null;

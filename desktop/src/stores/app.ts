@@ -5,7 +5,7 @@ import { defineStore } from "pinia";
 export const useAppStore = defineStore("app", () => {
   const name = ref("Jarvis");
   const tagline = ref("Personal AI operating system");
-  /** A request to focus the chat composer (Ctrl/⌘K); the chat home clears it. */
+  /** A request to focus the chat composer (Ctrl/⌘K); the Chat page clears it. */
   const consoleOpen = ref(false);
   /** A message that must survive the move to the sign-in screen (unlinking). */
   const notice = ref<string | null>(null);

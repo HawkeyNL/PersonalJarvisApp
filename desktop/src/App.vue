@@ -14,6 +14,7 @@ import { clearPairing, restartPairingPolling, startPairingPolling, stopPairingPo
 import { maybeStartWake, stopWake } from "./voicewake";
 import { currentAuthStatus, currentShellMode } from "./auth";
 import { loadHomeNodeConfig } from "./homeNode";
+import { SETUP_PATH } from "./shellMode";
 import { scheduleAutomaticUpdateCheck, startUpdateSync } from "./updates";
 import { thinking } from "./assistant";
 import { busy as voiceCheckBusy } from "./voiceServer";
@@ -36,7 +37,7 @@ watch(currentShellMode, (value, previous) => {
     clearUnlocks();
     clearPairing();
     app.consoleOpen = false;
-    void router.replace("/");
+    void router.replace(SETUP_PATH);
   }
 });
 
@@ -56,14 +57,14 @@ watch(locked, (isLocked, was) => {
   }
 });
 
-// Ctrl/⌘K from anywhere: go to the chat home, which focuses the composer.
+// Ctrl/⌘K from anywhere: go to Chat, which focuses the composer.
 // Ignored behind the app lock.
 function onShortcut(event: KeyboardEvent) {
   if (!acceptsShortcuts(mode.value, locked.value)) return;
   if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
   event.preventDefault();
   app.consoleOpen = true;
-  if (route.path !== "/") void router.push("/");
+  if (route.name !== "home") void router.push({ name: "home" });
 }
 
 onMounted(async () => {

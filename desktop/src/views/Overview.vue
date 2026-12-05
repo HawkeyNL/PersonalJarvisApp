@@ -21,8 +21,8 @@ import {
 // own reads, so one failing read never blanks another tile. All reads run in
 // parallel on open and on Refresh. While the page is in view and the app is
 // unlocked, the Home Node vitals poll every 30 s and the other reads every
-// REST_REFRESH_MS; both reload on becoming visible or unlocked. Chat stays the
-// landing page (/); this is its own entry.
+// REST_REFRESH_MS; both reload on becoming visible or unlocked. This is the
+// landing page (/).
 
 const LOADING = { state: "loading" } as const;
 const total = ref<Availability<PortfolioTotal>>(LOADING);
@@ -99,12 +99,14 @@ async function refreshAll(): Promise<void> {
 }
 
 // Each runs while in view and unlocked, never two at once, and ticks again on
-// becoming active (back in view, unlocked).
-const poll = (loads: (() => Promise<void>)[], everyMs: number) => autoRefresher(async () => {
+// becoming active (back in view, unlocked). "Updated" is the age of the oldest
+// data, so only the slower poller (every read but the vitals) moves it.
+const poll = (loads: (() => Promise<void>)[], everyMs: number, stamps = false) => autoRefresher(async () => {
   await Promise.all(loads.map((load) => load()));
   now.value = Date.now();
+  if (stamps) updated.value = new Date();
 }, everyMs);
-const pollers = [poll(loadVitals, 30_000), poll(loadRest, REST_REFRESH_MS)];
+const pollers = [poll(loadVitals, 30_000), poll(loadRest, REST_REFRESH_MS, true)];
 const syncPolling = () => {
   const on = document.visibilityState === "visible" && !locked.value;
   for (const p of pollers) p.setActive(on);
@@ -209,11 +211,11 @@ const waitingName = computed(() =>
           <span class="badge ov-status" :class="TONE_BADGE[t.tile.tone]"><span class="dot" aria-hidden="true"></span>{{ t.tile.status }}</span>
         </RouterLink>
         <details v-if="t.chart === 'spark' && spark" class="ov-values">
-          <summary>Show values</summary>
+          <summary>Show net worth values</summary>
           <ul><li v-for="(row, i) in spark.rows" :key="i">{{ row.when }} · {{ row.text }}</li></ul>
         </details>
         <details v-if="t.chart === 'bars'" class="ov-values">
-          <summary>Show values</summary>
+          <summary>Show daily spend values</summary>
           <p>Only days with usage are listed.</p>
           <ul><li v-for="(b, i) in bars" :key="i">{{ b.day }} · {{ b.text }}</li></ul>
         </details>
