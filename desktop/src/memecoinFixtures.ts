@@ -215,3 +215,97 @@ export function decisionsFixture(set: FixtureSet): unknown {
     })),
   };
 }
+
+// ---- copy wallets -----------------------------------------------------------
+
+// Plausible base58 wallet addresses (not real wallets).
+const WALLETS = [
+  "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1",
+  "GThUX1Atko4tqhN2NaiTazWSeFWMuiUvfFnyJyUghFMJ",
+  "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+  "HN7cABqLq46Es1jh92dQQisAq662SmxELLLsHHe4YWrH",
+  "2ojv9BAiHUrvsm9gxDe7fJSzbNZSJcxZvf8dqmWGHG8S",
+  "3yFwqXBfZY4jBVUafQ1YEXw189y2dN3V5KQq9uzBDy1E",
+];
+
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+/** 200 distinct addresses for the worst case. */
+const nthWallet = (i: number) => WALLETS[i % WALLETS.length].slice(0, 42) + B58[Math.floor(i / 58)] + B58[i % 58];
+
+const copyWallet = (i: number, extra: Record<string, unknown> = {}) => ({
+  address: WALLETS[i % WALLETS.length], source: i === 0 ? "owner" : "discovered", status: "followed",
+  disabled_by_owner: false, drop_reason: null, score: "412.7", round_trips: 38, mints: 21, active_days: 12,
+  median_hold_secs: 2710, median_return_bps: 1840, median_lateness_bps: 260, shadow_signals: 14,
+  net_pnl_usd: "6.42", max_drawdown_usd: "11.3", profit_factor: "1.38", losing_streak: 1,
+  last_trade_at: ago(35 + i * 50), scored_at: ago(400), changed_at: ago(2000 + i * 300), changed_by: "scoring", ...extra,
+});
+
+const COPY_DEMO = [
+  copyWallet(0),
+  copyWallet(1, { status: "probation", shadow_signals: 6, net_pnl_usd: null, max_drawdown_usd: null, profit_factor: null, losing_streak: 0, median_lateness_bps: -45 }),
+  copyWallet(2, { status: "followed", disabled_by_owner: true, changed_by: "6f1c2a9e-0b7d-4f43-9d58-1a2b3c4d5e6f", net_pnl_usd: "-3.18", losing_streak: 3 }),
+  copyWallet(3, { status: "probation", disabled_by_owner: true, changed_by: "claude", shadow_signals: 9, net_pnl_usd: null, max_drawdown_usd: null }),
+  copyWallet(4, { status: "candidate", score: null, shadow_signals: 0, net_pnl_usd: null, max_drawdown_usd: null, profit_factor: null, median_lateness_bps: null, losing_streak: 0, scored_at: null }),
+  copyWallet(5, { status: "dropped", drop_reason: "losing_streak", net_pnl_usd: "-14.9", max_drawdown_usd: "18.75", losing_streak: 5 }),
+];
+
+const COPY_THRESHOLDS = {
+  min_leader_hold_secs: 120,
+  probation: { min_shadow_signals: 10, median_return_above_bps: 0, max_median_lateness_bps: 800 },
+  drop: {
+    drawdown_usd: "75", losing_streak: 5, rugged_mints: 2, front_runs: 3, front_run_window_secs: 30, too_fast_window_days: 7,
+    dormant_after_days: 14, inactive_after_days: 30, cluster_same_slot_buys: 3,
+  },
+};
+
+export function copyWalletsFixture(set: FixtureSet): unknown {
+  const off = set === "disabled";
+  const base = {
+    enabled: !off, insider_gate_evaluated: false,
+    budget: off ? null : { used: 4120, limit: 12000, throttled: false },
+    thresholds: off ? { ...COPY_THRESHOLDS, drop: { ...COPY_THRESHOLDS.drop, drawdown_usd: null } } : COPY_THRESHOLDS,
+  };
+  if (set === "empty") return { ...base, wallets: [] };
+  if (set === "worst") {
+    return {
+      ...base, budget: { used: 12000, limit: 12000, throttled: true },
+      wallets: Array.from({ length: 200 }, (_, i) => copyWallet(i, {
+        address: nthWallet(i), status: ["followed", "probation", "candidate", "dropped", "a_status_this_app_does_not_know"][i % 5],
+        drop_reason: i % 5 === 3 ? (i % 2 ? "front_runs_copiers" : "a_reason_this_app_does_not_know") : null,
+        disabled_by_owner: i % 7 === 0, changed_by: i % 14 === 0 ? "claude" : "seed",
+        round_trips: 999999, shadow_signals: 123456, median_hold_secs: i % 3 ? 31 : 9_999_999, median_lateness_bps: -999_999 + i,
+        net_pnl_usd: i % 2 ? "-999999.999999" : "0.000001", max_drawdown_usd: "123456789.12", losing_streak: 99,
+        source: i % 4 === 0 ? "a_source_this_app_does_not_know" : "discovered",
+      })),
+    };
+  }
+  return { ...base, wallets: COPY_DEMO };
+}
+
+function copySignalRows(set: FixtureSet, wallet?: string): unknown[] {
+  if (set === "empty") return [];
+  const n = set === "worst" ? (wallet ? 20 : 50) : 8;
+  const outcomes = [
+    { outcome: "entered", skip_reason: null, trip_id: "trip-01" },
+    { outcome: "shadow", skip_reason: null, trip_id: null },
+    { outcome: "skipped", skip_reason: "price_ran", trip_id: null },
+    { outcome: "skipped", skip_reason: "stale", trip_id: null },
+    { outcome: "skipped", skip_reason: set === "worst" ? "a_skip_this_app_does_not_know" : "caps", trip_id: null },
+  ];
+  return Array.from({ length: n }, (_, i) => ({
+    id: `sig-${i}`, wallet: wallet ?? WALLETS[i % 4], mint: MINTS[i % MINTS.length], side: i % 3 === 2 ? "sell" : "buy",
+    leader_at: ago(6 + i * 23), detected_at: ago(5.8 + i * 23), fill_at: i % 5 === 3 ? null : ago(5.5 + i * 23),
+    leader_price_usd: "0.0213", our_price_usd: i % 5 === 3 ? null : "0.02184", lateness_bps: i % 5 === 3 ? null : 253 - i * 40,
+    strategy_version: 1000006, ...outcomes[i % outcomes.length],
+  }));
+}
+
+export function copySignalsFixture(set: FixtureSet): unknown {
+  return { signals: copySignalRows(set) };
+}
+
+export function copyWalletFixture(set: FixtureSet, address: string): unknown {
+  const listed = (copyWalletsFixture(set) as { wallets: Record<string, unknown>[] }).wallets.find((w) => w.address === address);
+  if (!listed) throw { name: "ApiError", status: 404 };
+  return { ...listed, signals: copySignalRows(set, address) };
+}

@@ -11,6 +11,7 @@ import {
   type MemeRead,
 } from "./memecoin";
 import { memeHint, type EnableReview, type MemeHint } from "./memeStrategies";
+import { COPY_SIGNALS_LIMIT } from "./memeCopy";
 import { devDataSet, type FixtureSet } from "./tradingApi";
 
 async function signedIn(): Promise<void> {
@@ -40,6 +41,10 @@ export const memeApi = {
   /** `id` is checked with isStrategyId before it reaches a path. */
   strategy: (id: string) => getJsonAuth<unknown>(`/v1/trading/meme/strategies/${id}`),
   decisions: () => getJsonAuth<unknown>(`/v1/trading/meme/decisions?limit=${LIST_LIMIT}`),
+  copyWallets: () => getJsonAuth<unknown>("/v1/trading/meme/copy/wallets"),
+  /** `address` is checked with isAddress before it reaches a path. */
+  copyWallet: (address: string) => getJsonAuth<unknown>(`/v1/trading/meme/copy/wallets/${address}`),
+  copySignals: () => getJsonAuth<unknown>(`/v1/trading/meme/copy/signals?limit=${COPY_SIGNALS_LIMIT}`),
   /** Immediate and unsigned: it only stops this strategy's entries. */
   disable: async (id: string) => {
     if (import.meta.env.DEV && devDataSet.value !== "live") {
