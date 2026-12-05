@@ -326,8 +326,9 @@ export const runsText = (job: Pick<Job, "max_runs" | "run_count">): string | nul
 export function zonedText(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "an unknown time";
+  // en-GB day order, as on Android and iOS and in dayText; 24-hour like every desktop time.
   return d.toLocaleString("en-GB", {
-    timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+    timeZone: TIME_ZONE, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   });
 }
 

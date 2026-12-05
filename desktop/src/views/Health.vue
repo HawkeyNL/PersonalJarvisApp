@@ -12,6 +12,7 @@ import JvSegmented from "../components/jv/JvSegmented.vue";
 import RowList, { type Row } from "../components/RowList.vue";
 import ActivityState from "../components/activity/ActivityState.vue";
 import { loadOptional } from "../coreStatus";
+import { formatTime } from "../timeFormat";
 import { formatUptime, relativeTime, type Availability, type Tone } from "../hubModel";
 import {
   diskState, eur, formatMs, measuredCount, modelUsageRows, NOT_MEASURED, serviceState, servicesSummary, tokens, type Disk, type ModelUsage,
@@ -91,7 +92,7 @@ const reg = ref<Registry | null>(null);
 const usage = ref<Usage | null>(null);
 const regError = ref<string | null>(null);
 const regBusy = ref(false);
-const sampledAt = computed(() => reg.value?.live_host ? new Date(reg.value.live_host.sampled_at * 1000).toLocaleTimeString() : null);
+const sampledAt = computed(() => reg.value?.live_host ? formatTime(new Date(reg.value.live_host.sampled_at * 1000), { second: "2-digit" }) : null);
 function gib(bytes: number) { return (bytes / 1024 ** 3).toFixed(1) + " GiB"; }
 const budgetPct = computed(() => {
   const u = usage.value;
@@ -314,7 +315,7 @@ onUnmounted(() => {
           <div><dt>Ready · /readyz</dt><dd>{{ checkLabel(readyz) }}</dd></div>
           <div><dt>Server</dt><dd>{{ homeNodeConfig.origin ?? "Not configured" }}</dd></div>
           <div><dt>Environment</dt><dd>{{ environment ?? "Not reported" }}</dd></div>
-          <div><dt>Last check</dt><dd>{{ checkedAt ? checkedAt.toLocaleTimeString() : "Checking…" }}</dd></div>
+          <div><dt>Last check</dt><dd>{{ checkedAt ? formatTime(checkedAt, { second: "2-digit" }) : "Checking…" }}</dd></div>
           <div><dt>Last error</dt><dd>{{ error ?? "None" }}</dd></div>
         </dl>
         <ActivityState nested :state="audit" what="security events" @retry="loadAudit">

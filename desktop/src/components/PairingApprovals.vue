@@ -3,8 +3,9 @@ import { computed } from "vue";
 import { pairingError, pairingRequests, approvePairing, denyPairing } from "../pairingApprovals";
 import { displayHint, groupFingerprint } from "../pairingFingerprint";
 import { platformCapabilities } from "../platform";
+import { formatDateTime } from "../timeFormat";
 
-const time = (seconds: number) => new Date(seconds * 1000).toLocaleString();
+const time = (seconds: number) => formatDateTime(new Date(seconds * 1000));
 // Only a Mac approves here, behind Touch ID; other desktops can deny.
 const signer = computed(() => platformCapabilities.value.supportsBiometricSigning);
 </script>

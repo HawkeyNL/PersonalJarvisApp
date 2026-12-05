@@ -93,7 +93,10 @@ const times = (range: BarRange | HistoryRange, n: number) => {
 
 export function historyFixture(set: FixtureSet, range: HistoryRange): PortfolioHistory {
   const n = set === "empty" ? 0 : STEP[range][0];
-  const values = walk(n, 11, set === "worst" ? 1.2e11 : 21000, set === "worst" ? -0.004 : 0.0012);
+  const raw = walk(n, 11, set === "worst" ? 1.2e11 : 21000, set === "worst" ? -0.004 : 0.0012);
+  // Every range ends at the set's net liquidation, so the chart and the total agree.
+  const end = Number(portfolioFixture(set).net_liquidation);
+  const values = set === "worst" || !n ? raw : raw.map((v) => (v * end) / raw[n - 1]);
   const t = times(range, n);
   return { ...meta(set), range, base_currency: "EUR", points: values.map((v, i) => ({ t: t[i], value: v.toFixed(2) })) };
 }

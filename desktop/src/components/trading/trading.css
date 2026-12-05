@@ -26,7 +26,9 @@
 .td-tight > .td-card-head { padding: 18px 20px 6px; }
 .td-tight > .td-note, .td-tight > .td-inline { padding: 0 20px 12px; }
 .td-kpis, .td-grid { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
-.td-kpi { flex: 1 1 200px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.td-kpi { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The basis only in the KPI row: in a column it would become a 200px height. */
+.td-kpis > .td-kpi { flex: 1 1 200px; }
 .td-kpi .big { overflow-wrap: anywhere; }
 .td-grid > * { flex: 1 1 320px; }
 .td-grid > .td-wide { flex: 2 1 480px; }
