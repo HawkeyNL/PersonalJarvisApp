@@ -1158,7 +1158,6 @@ private struct MemeCopyWalletPage: View {
             }
             CopyAddressButton(address: address)
             if let l = list.value, !l.enabled { JobNotice(text: "\(Memecoin.copyOffTitle). \(Memecoin.copyOffText)") }
-            if let w, w.disabled_by_owner, list.value?.enabled == false { tradingNote(Memecoin.copyOffEnableText) }
             if let outcome { JobNotice(text: outcome.message, style: outcome.ok ? .accent : .negative) }
             switch detail {
             case .loading:

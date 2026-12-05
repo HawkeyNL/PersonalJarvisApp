@@ -473,6 +473,22 @@ async fn sign_after_touch_id(session: &Session, approval: Approval) -> Result<St
 /// Sign after Touch ID, then a native POST of the signature with the
 /// captured origin and bearer.
 async fn sign_and_post(session: Session, approval: Approval, path: String) -> Result<(), String> {
+    let response = sign_and_send(session, approval, path).await?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Home Node did not confirm the approval (HTTP {}); refresh",
+            response.status().as_u16()
+        ));
+    }
+    Ok(())
+}
+
+/// [`sign_and_post`] without reading Core's answer.
+async fn sign_and_send(
+    session: Session,
+    approval: Approval,
+    path: String,
+) -> Result<reqwest::Response, String> {
     let signature = sign_after_touch_id(&session, approval).await?;
     let Session {
         app,
@@ -487,20 +503,13 @@ async fn sign_and_post(session: Session, approval: Approval, path: String) -> Re
         let current = load_metadata(&app)?;
         validate_login_binding(*guard, epoch, current.home_node_origin.as_deref(), &origin)?;
     }
-    let response = client
+    client
         .post(api_url(Some(&origin), &path)?)
         .bearer_auth(token)
         .json(&serde_json::json!({ "signature": signature }))
         .send()
         .await
-        .map_err(|_| "Approval outcome unknown; refresh")?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Home Node did not confirm the approval (HTTP {}); refresh",
-            response.status().as_u16()
-        ));
-    }
-    Ok(())
+        .map_err(|_| "Approval outcome unknown; refresh".into())
 }
 
 #[tauri::command]
@@ -758,6 +767,32 @@ fn meme_copy_challenge_error(error: String) -> String {
     text.into()
 }
 
+/// Core's answer to a signed copy wallet enable.
+#[derive(Deserialize)]
+struct MemeCopyEnableReply {
+    address: String,
+    disabled_by_owner: bool,
+}
+
+/// The signed enable's outcome: only Core's confirmation for the reviewed
+/// wallet counts. A refusal is put in words; a 401 is a refused signature,
+/// never a reason to sign out. The challenge is used up either way.
+fn meme_copy_enable_outcome(status: u16, body: Option<&[u8]>, address: &str) -> Result<(), String> {
+    let text = match status {
+        200..=299 => match body.and_then(|b| serde_json::from_slice::<MemeCopyEnableReply>(b).ok()) {
+            Some(reply) if reply.address == address && !reply.disabled_by_owner => return Ok(()),
+            _ => "Core answered, but did not confirm the enable; the outcome is unknown. Reload to check it.",
+        },
+        401 => "Core refused the signature. Nothing changed.",
+        409 => "The challenge expired or was used up. Nothing changed; try again.",
+        404 => "Core has no such copy wallet.",
+        429 => "Too many copy wallet changes. Wait a minute, then try again.",
+        503 => "Not enabled (HTTP 503): copy is off, or Core could not save it. Reload to check.",
+        _ => return Err(format!("Enable failed (HTTP {status}). It is not confirmed; reload to check.")),
+    };
+    Err(text.into())
+}
+
 /// A base58 Solana address of 32 to 44 characters, as client-core signs it.
 fn meme_copy_address(address: &str) -> Result<&str, String> {
     let valid = (32..=44).contains(&address.len())
@@ -818,7 +853,10 @@ pub(super) async fn meme_enable_copy_wallet(app: AppHandle, address: String) -> 
     .map_err(meme_copy_challenge_error)?;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let approval = meme_copy_enable_approval(&challenge, address, device, now)?;
-    sign_and_post(session, approval, base).await
+    let response = sign_and_send(session, approval, base).await?;
+    let status = response.status().as_u16();
+    let body = native_response::bounded(response, 4096).await.ok();
+    meme_copy_enable_outcome(status, body.as_deref(), address)
 }
 
 #[derive(Deserialize)]
@@ -1111,6 +1149,32 @@ mod tests {
         assert!(meme_copy_challenge_error(refused(409)).contains("not disabled by you"));
         assert!(meme_copy_challenge_error(refused(503)).starts_with("Copy is off"));
         assert_eq!(meme_copy_challenge_error(refused(500)), refused(500));
+    }
+
+    #[test]
+    fn meme_copy_enable_counts_only_a_confirmation_for_the_wallet() {
+        let outcome = |status: u16, body: &str| {
+            meme_copy_enable_outcome(status, Some(body.as_bytes()), COPY_WALLET)
+        };
+        let ok = format!(r#"{{"address":"{COPY_WALLET}","disabled_by_owner":false}}"#);
+        assert_eq!(outcome(200, &ok), Ok(()));
+        let unknown = |r: Result<(), String>| r.unwrap_err().contains("outcome is unknown");
+        let still = format!(r#"{{"address":"{COPY_WALLET}","disabled_by_owner":true}}"#);
+        assert!(unknown(outcome(200, &still)));
+        let other = r#"{"address":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","disabled_by_owner":false}"#;
+        assert!(unknown(outcome(200, other)));
+        assert!(unknown(outcome(200, "{}")));
+        assert!(unknown(outcome(200, "not json")));
+        assert!(unknown(meme_copy_enable_outcome(200, None, COPY_WALLET)));
+        // A refused signature is reported, not a session to end.
+        assert_eq!(
+            outcome(401, &ok),
+            Err("Core refused the signature. Nothing changed.".into())
+        );
+        assert!(outcome(409, "")
+            .unwrap_err()
+            .starts_with("The challenge expired or was used up"));
+        assert!(outcome(500, "").unwrap_err().contains("HTTP 500"));
     }
 
     #[test]

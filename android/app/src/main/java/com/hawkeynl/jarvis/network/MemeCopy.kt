@@ -201,7 +201,7 @@ fun thresholdsText(t: CopyThresholds?): String? {
 
 private val DEVICE_ID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-private val CHANGERS = mapOf("claude" to "Claude", "profile" to "Profile", "harvest" to "Discovery", "seed" to "Seed")
+private val CHANGERS = mapOf("claude" to "Claude", "profile" to "Profile", "harvest" to "Discovery", "copy-score" to "Daily scoring")
 
 /** Who made the last status change: a device id is the owner; anything unknown is "Core". */
 fun copyChangedBy(by: String): String = if (DEVICE_ID.matches(by)) "You" else CHANGERS[by] ?: "Core"
@@ -230,6 +230,7 @@ const val COPY_EMPTY_TEXT =
 /** What the owner reads before signing an enable. Enable clears only the owner's disable; it
  *  never promotes a wallet. */
 fun copyEnableNotes(w: CopyWallet): List<String> = listOfNotNull(
+    "Claude paused this wallet. Only you can resume it, here, with your device's signature.".takeIf { w.changedBy == "claude" },
     "Enabling clears your disable only; it never promotes a wallet.",
     when (w.status) {
         "followed", "probation" ->
@@ -238,8 +239,17 @@ fun copyEnableNotes(w: CopyWallet): List<String> = listOfNotNull(
         "dropped" -> "It stays dropped: enabling never brings a dropped wallet back."
         else -> "It keeps the status Core gave it."
     },
-    "Claude paused this wallet. Only you can resume it, here, with your device's signature.".takeIf { w.changedBy == "claude" },
 )
+
+/** After an enable Core confirmed. Core starts probation over only for a followed or probation
+ *  wallet; any other status stays, so say neither. */
+const val COPY_ENABLED_TEXT = "Your disable is cleared; enabling never promotes the wallet."
+
+/** A refused or unconfirmed enable in words, pointing to a reload unless it already does. */
+fun copyEnableFailureText(message: String): String {
+    val text = if (message.endsWith(".")) message else "$message."
+    return if (text.contains("reload", ignoreCase = true)) text else "$text Reload to see the current state."
+}
 
 const val COPY_OFF_ENABLE_TEXT = "Copy is off: enabling waits until copy is on. You can still disable a wallet."
 

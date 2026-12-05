@@ -815,7 +815,8 @@ final class MemeChartsTests: XCTestCase {
         XCTAssertEqual(Memecoin.copyChangedBy("claude"), "Claude")
         XCTAssertEqual(Memecoin.copyChangedBy("profile"), "Profile")
         XCTAssertEqual(Memecoin.copyChangedBy("harvest"), "Discovery")
-        XCTAssertEqual(Memecoin.copyChangedBy("seed"), "Seed")
+        XCTAssertEqual(Memecoin.copyChangedBy("copy-score"), "Daily scoring")
+        XCTAssertEqual(Memecoin.copyChangedBy("seed"), "Core")
         XCTAssertEqual(Memecoin.copyChangedBy("score"), "Core")
 
         XCTAssertEqual(([nil, -1, 0, 59, 60, 90, 3599, 3600, 5400, 86_400, 129_600] as [Int?]).map(Memecoin.holdText),
@@ -896,6 +897,13 @@ final class MemeChartsTests: XCTestCase {
         let refused = Memecoin.copyEnableOutcome(.failure(Memecoin.copyEnableError(JarvisAPIError.rejected(status: 409, message: nil), enabling: true)), now: copyAt)
         XCTAssertFalse(refused.ok)
         XCTAssertEqual(refused.message, "The challenge expired or was used up. Nothing changed; try again. Reload to see the current state.")
+        // Enabling never changes the status: the success text claims no probation.
+        let enabled = Memecoin.copyEnableOutcome(.success(()), now: copyAt).message
+        XCTAssertTrue(enabled.hasSuffix("Your disable is cleared; enabling never promotes the wallet."))
+        XCTAssertFalse(enabled.localizedCaseInsensitiveContains("probation"))
+        // A refusal that already says to reload says it once.
+        let unknown = Memecoin.copyEnableOutcome(.failure(Memecoin.copyEnableError(JarvisAPIError.unreachable, enabling: true)), now: copyAt)
+        XCTAssertEqual(unknown.message, "No answer from the Home Node. It is unknown whether the enable arrived; reload before trying again.")
     }
 
     func testCopyEnableNotesNeverPromiseAPromotion() throws {

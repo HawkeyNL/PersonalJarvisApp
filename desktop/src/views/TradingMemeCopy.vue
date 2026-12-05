@@ -107,7 +107,7 @@ onUnmounted(() => clearTimeout(copyTimer));
           <thead>
             <tr>
               <th scope="col">Wallet</th><th scope="col">Status</th>
-              <th v-for="h in heads" :key="h.label" scope="col" class="r">{{ h.label }}<span v-if="h.limit" class="mcw-limit">{{ h.limit }}</span></th>
+              <th v-for="h in heads" :key="h.label" scope="col" class="r">{{ h.label }}<span v-if="h.limit" class="mcw-limit t-xs">{{ h.limit }}</span></th>
               <th scope="col">Last change</th>
             </tr>
           </thead>
@@ -181,6 +181,6 @@ onUnmounted(() => clearTimeout(copyTimer));
 .mcw-failed { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .mcw-addr { display: inline-flex; align-items: center; gap: 4px; }
 .mcw-badges { display: flex; flex-wrap: wrap; gap: 4px; }
-.mcw-limit { display: block; font-weight: 400; font-size: 11px; color: var(--text-secondary); }
+.mcw-limit { display: block; font-weight: 400; color: var(--text-secondary); }
 .mcw-reason { min-width: 160px; overflow-wrap: anywhere; }
 </style>

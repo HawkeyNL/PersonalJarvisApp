@@ -8,7 +8,7 @@ import "../components/trading/trading.css";
 import { asOfText, formatDecimal, signTone } from "../trading";
 import { COPY_DROP_REASONS, COPY_WALLET_SOURCES, failureText, reasonLabel, shortMint } from "../memecoin";
 import {
-  COPY_OFF_ENABLE_TEXT, COPY_OFF_TEXT, NO_THRESHOLDS, canDisable, copyChangedBy, copyEnableNotes, copyFigures, copySignalView, copyWalletHold,
+  COPY_ENABLED_TEXT, COPY_OFF_ENABLE_TEXT, COPY_OFF_TEXT, NO_THRESHOLDS, canDisable, copyChangedBy, copyEnableFailureText, copyEnableNotes, copyFigures, copySignalView, copyWalletHold,
   copyWalletStatus, isAddress, readCopyWallet, readCopyWallets, sendCopyDisable, signedBpsPct, type CopyDisableOutcome,
 } from "../memeCopy";
 import { ENABLE_ELSEWHERE } from "../memeStrategies";
@@ -71,8 +71,9 @@ const optTime = (t: string | null) => (t === null ? "—" : asOfText(t, now.valu
 
 void initPlatformCapabilities();
 const signer = computed(() => platformCapabilities.value.supportsBiometricSigning);
-/** Enabling needs copy on; until the list answers, Core's 503 says so. */
+/** Enabling needs copy on: offered only once the list says it is. */
 const copyOff = computed(() => list.value?.enabled === false);
+const copyOn = computed(() => list.value?.enabled === true);
 
 // ---- disable: confirm, send, then reload ------------------------------------
 const disableStep = ref<"idle" | "confirm" | "sending">("idle");
@@ -119,11 +120,10 @@ async function confirmEnable(): Promise<void> {
   enableStep.value = "signing";
   try {
     await memeApi.copyEnable(target);
-    enableNote.value = { ok: true, text: `Enabled ${shortMint(target)}. It is shadowed until it passes probation again; Core decides the rest.` };
+    enableNote.value = { ok: true, text: `Enabled ${shortMint(target)}. ${COPY_ENABLED_TEXT}` };
   } catch (error) {
     // Native errors are fixed strings without secrets.
-    const text = typeof error === "string" ? error.replace(/[^.]$/, "$&.") : "The enable was not confirmed.";
-    enableNote.value = { ok: false, text: `${text} Reload to see the current state.` };
+    enableNote.value = { ok: false, text: copyEnableFailureText(typeof error === "string" ? error : "The enable was not confirmed.") };
   }
   enableStep.value = "idle";
   await nextTick();
@@ -161,10 +161,10 @@ watch([devDataSet, address], () => {
       <template v-else-if="w">
         <span v-if="copyOff" class="t-sm t-2">Copy is off</span>
         <button
-          v-else-if="signer" type="button" class="btn btn-secondary"
+          v-else-if="signer && copyOn" type="button" class="btn btn-secondary"
           :aria-expanded="enableStep !== 'idle'" aria-controls="cw-enable" :disabled="enableStep === 'signing'" @click="askEnable"
         >Enable…</button>
-        <span v-else class="t-sm t-2">{{ ENABLE_ELSEWHERE }}</span>
+        <span v-else-if="!signer" class="t-sm t-2">{{ ENABLE_ELSEWHERE }}</span>
       </template>
     </template>
 
@@ -235,6 +235,10 @@ watch([devDataSet, address], () => {
       <div><button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button></div>
     </div>
     <template v-else-if="w">
+      <p v-if="hold" class="td-banner warn t-sm" role="note">
+        <span v-if="hold.label === 'Paused by Claude'">Claude's daily review paused this wallet. Nothing of it is copied until you enable it again, here; Claude cannot.</span>
+        <span v-else>You disabled this wallet. Nothing of it is copied until you enable it again.</span>
+      </p>
       <div class="td-kpis">
         <div v-for="f in figures" :key="f.label" class="card td-kpi">
           <span class="t-sm t-2">{{ f.label }}</span>
@@ -257,8 +261,6 @@ watch([devDataSet, address], () => {
           <div><dt>Last scored</dt><dd><time v-if="w.scored_at" :datetime="w.scored_at">{{ optTime(w.scored_at) }}</time><template v-else>Not yet</template></dd></div>
           <div><dt>Last change</dt><dd>{{ copyChangedBy(w.changed_by) }} · <time :datetime="w.changed_at">{{ optTime(w.changed_at) }}</time></dd></div>
         </dl>
-        <p v-if="hold?.label === 'Paused by Claude'" class="t-sm t-2">Claude's daily review paused this wallet. Nothing of it is copied until you enable it again, here; Claude cannot.</p>
-        <p v-else-if="hold" class="t-sm t-2">You disabled this wallet. Nothing of it is copied until you enable it again.</p>
       </section>
 
       <section class="card td-tight" aria-labelledby="cw-signals">

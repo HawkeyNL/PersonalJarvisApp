@@ -133,7 +133,7 @@ class MemeCopyTest {
         assertEquals("Paused by Claude" to MemeTone.NEGATIVE, copyWalletHold(w.copy(disabledByOwner = true, changedBy = "claude")))
         assertEquals("You", copyChangedBy("0f5c3b1e-2a4d-4c6e-8f90-123456789abc"))
         assertEquals("Claude", copyChangedBy("claude"))
-        assertEquals(listOf("Seed", "Profile", "Discovery", "Core", "Core"), listOf("seed", "profile", "harvest", "score", "").map(::copyChangedBy))
+        assertEquals(listOf("Daily scoring", "Profile", "Discovery", "Core", "Core", "Core"), listOf("copy-score", "profile", "harvest", "seed", "score", "").map(::copyChangedBy))
     }
 
     @Test fun `the copy hint and every reconnect ask for a reload`() {
@@ -154,9 +154,21 @@ class MemeCopyTest {
         assertEquals(listOf(never, "It stays dropped: enabling never brings a dropped wallet back."), copyEnableNotes(w.copy(status = "dropped")))
         assertEquals("It keeps the status Core gave it.", copyEnableNotes(w.copy(status = "watching"))[1])
         assertEquals(
-            "Claude paused this wallet. Only you can resume it, here, with your device's signature.",
-            copyEnableNotes(w.copy(disabledByOwner = true, changedBy = "claude")).last(),
+            listOf("Claude paused this wallet. Only you can resume it, here, with your device's signature.", never),
+            copyEnableNotes(w.copy(disabledByOwner = true, changedBy = "claude")).take(2),
         )
+    }
+
+    @Test fun `the enable outcome never claims a status change and says to reload once`() {
+        assertTrue(listOf("probation", "shadow", "followed", "candidate").none { COPY_ENABLED_TEXT.contains(it, ignoreCase = true) })
+        assertEquals(
+            "Core refused the signature, so nothing changed. Reload to see the current state.",
+            copyEnableFailureText("Core refused the signature, so nothing changed."),
+        )
+        assertEquals("App locked. Reload to see the current state.", copyEnableFailureText("App locked"))
+        val told = "The outcome is unknown. Reload to see whether the wallet was enabled."
+        assertEquals(told, copyEnableFailureText(told))
+        assertEquals("Core refused the enable (HTTP 500). Reload to check it.", copyEnableFailureText("Core refused the enable (HTTP 500). Reload to check it."))
     }
 
     @Test fun `a disable counts only when Core confirms it for this wallet`() {
