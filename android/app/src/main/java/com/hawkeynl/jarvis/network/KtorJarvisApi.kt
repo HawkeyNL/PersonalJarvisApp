@@ -473,6 +473,20 @@ class KtorJarvisApi(
         }
     }
 
+    override suspend fun memeCopyWallets(endpoint: HomeNodeEndpoint, token: String) =
+        jobCall({ requireNotNull(readCopyWallets(it)) }) { client.prepareGet(endpoint.url("/v1/trading/meme/copy/wallets")) { bearerAuth(token) } }
+
+    override suspend fun memeCopyWallet(endpoint: HomeNodeEndpoint, token: String, address: String): ApiResult<CopyWalletDetail> {
+        if (!isCopyWalletAddress(address)) return ApiResult.InvalidResponse("Invalid wallet address")
+        return jobCall({ requireNotNull(readCopyWallet(it, address)) }) {
+            client.prepareGet(endpoint.url("/v1/trading/meme/copy/wallets/$address")) { bearerAuth(token) }
+        }
+    }
+
+    override suspend fun memeCopySignals(endpoint: HomeNodeEndpoint, token: String) = jobCall({ requireNotNull(readCopySignals(it)) }) {
+        client.prepareGet(endpoint.url("/v1/trading/meme/copy/signals")) { bearerAuth(token); parameter("limit", COPY_SIGNALS_LIMIT) }
+    }
+
     override suspend fun jobs(endpoint: HomeNodeEndpoint, token: String) =
         jobCall({ requireNotNull(readJobList(it)) }) { client.prepareGet(endpoint.url("/v1/jobs")) { bearerAuth(token) } }
 

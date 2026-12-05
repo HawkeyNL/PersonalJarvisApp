@@ -112,20 +112,31 @@ import kotlinx.coroutines.launch
 fun MemecoinScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
     var strategies by rememberSaveable { mutableStateOf(false) }
     var strategyId by rememberSaveable { mutableStateOf<String?>(null) }
+    var copy by rememberSaveable { mutableStateOf(false) }
+    var copyAddress by rememberSaveable { mutableStateOf<String?>(null) }
     // A pause or disable still running when its page was left: said on the next page.
     var unconfirmed by rememberSaveable { mutableStateOf<String?>(null) }
     val left = Unconfirmed(unconfirmed) { unconfirmed = it }
     val id = strategyId
+    val address = copyAddress
     when {
         id != null -> {
             BackHandler { strategyId = null }
             key(id) { StrategyPage(id, actions, left) { strategyId = null } }
         }
+        address != null -> {
+            BackHandler { copyAddress = null }
+            key(address) { CopyWalletPage(address, actions) { copyAddress = null } }
+        }
         strategies -> {
             BackHandler { strategies = false }
             StrategiesPage(actions, left, { strategies = false }) { strategyId = it }
         }
-        else -> MemecoinPage(actions, left, { onNavigate(backOf(Screen.MEMECOIN)) }) { strategies = true }
+        copy -> {
+            BackHandler { copy = false }
+            CopyWalletsPage(actions, { copy = false }) { copyAddress = it }
+        }
+        else -> MemecoinPage(actions, left, { onNavigate(backOf(Screen.MEMECOIN)) }, { strategies = true }) { copy = true }
     }
 }
 
@@ -148,7 +159,7 @@ private suspend fun guardedWrite(left: Unconfirmed, sentAt: String, sending: () 
  *  With [keepShown], a failed reload keeps the shown data and only sets [quiet]. [refresh] is
  *  the background variant: it always keeps what is shown, merges with [merge] when given, and
  *  never replaces a read still running. */
-private class MemeLoader<T>(
+internal class MemeLoader<T>(
     private val actions: JarvisViewModel,
     private val keepShown: Boolean = false,
     private val merge: ((T, T) -> T)? = null,
@@ -223,7 +234,7 @@ private fun <T> rememberMeme(
 
 /** The clock, again every 30 seconds, so staleness and "until" times stay current. */
 @Composable
-private fun rememberNow(): Long = rememberClock().value
+internal fun rememberNow(): Long = rememberClock().value
 
 /** The same clock as state, so a row can read it without its parent passing the time. */
 @Composable
@@ -267,7 +278,7 @@ internal fun tone(t: MemeTone): Tone = when (t) {
 private fun plural(n: Long, one: String, many: String) = "${formatDecimal(n.toString())} ${if (n == 1L) one else many}"
 
 @Composable
-private fun AmountRow(label: String, value: String, color: Color = JvTheme.colors.textPrimary) {
+internal fun AmountRow(label: String, value: String, color: Color = JvTheme.colors.textPrimary) {
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Text(value, color = color, style = MaterialTheme.typography.bodyMedium.tabular())
@@ -275,7 +286,7 @@ private fun AmountRow(label: String, value: String, color: Color = JvTheme.color
 }
 
 @Composable
-private fun Mono(text: String, description: String? = null) {
+internal fun Mono(text: String, description: String? = null) {
     Text(
         text, if (description != null) Modifier.semantics { contentDescription = description } else Modifier,
         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -298,7 +309,7 @@ private fun ConfirmCard(title: String, points: List<String>, keep: String, go: S
 }
 
 @Composable
-private fun FailedLine(what: String, failure: MemeFailure, retry: () -> Unit) {
+internal fun FailedLine(what: String, failure: MemeFailure, retry: () -> Unit) {
     Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.sm)) {
         ErrorText("Could not load $what. ${memeFailureText(failure)}", live = false)
         GhostButton("Try again", retry)
@@ -320,7 +331,7 @@ private fun GateMeters(rows: List<Triple<String, Long, Long>>, met: List<Boolean
 // ---- the paper trader --------------------------------------------------------
 
 @Composable
-private fun MemecoinPage(actions: JarvisViewModel, left: Unconfirmed, back: () -> Unit, openStrategies: () -> Unit) {
+private fun MemecoinPage(actions: JarvisViewModel, left: Unconfirmed, back: () -> Unit, openStrategies: () -> Unit, openCopy: () -> Unit) {
     // A failed Refresh keeps what is shown and says so quietly, like the auto-refresh.
     val overview = rememberMeme(actions, keepShown = true) { e, t -> memeOverview(e, t) }
     val candidates = remember { CandidatesLoader(actions) }
@@ -479,6 +490,7 @@ private fun MemecoinPage(actions: JarvisViewModel, left: Unconfirmed, back: () -
                         StatusBadge(agent.label + (agent.until?.let { " until ${asOfText(it, now)}" } ?: ""), tone = tone(agent.tone))
                         MutedText(agent.detail)
                         GhostButton("Strategies and Claude's decisions", openStrategies)
+                        GhostButton("Copy wallets", openCopy)
                     }
                 }
                 data.report?.let { ReportSections(it, stuck, now) }
