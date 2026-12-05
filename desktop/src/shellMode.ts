@@ -15,6 +15,15 @@ export function shellMode(state: ShellState | null): ShellMode {
 /** The setup and sign-in forms live on the Chat route (Home.vue). */
 export const SETUP_PATH = "/chat";
 
+/** Whether the sign-in screen moves on to the landing page (Overview) when
+ *  Home's auth state goes from `previous` to `next`. Only a sign-in the owner
+ *  just did counts: the account form was `submitted`, or this device's
+ *  pairing was approved elsewhere. A reload, a renewed stale session or Core
+ *  coming back stays on Chat. */
+export function landsOnOverview(previous: string, next: string, submitted: boolean): boolean {
+  return next === "in" && previous !== "in" && (submitted || previous === "wachten");
+}
+
 /** Router guard: until a session exists every route leads to the setup or
  *  sign-in screen. A failed read counts as no session. */
 export function shellGuard(read: () => Promise<ShellState>) {

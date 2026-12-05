@@ -6,7 +6,7 @@ import { openConversation, startNewConversation } from "../../assistant";
 import { groupConversations } from "../../chatList";
 import { relativeTime } from "../../hubModel";
 
-// The chat home's conversation list (canvas D-Home): new, title search and the
+// The Chat page's conversation list (canvas D-Home): new, title search and the
 // threads grouped by day. Opening one loads it into the chat pane; `new` lets
 // the page move focus to the composer.
 const props = defineProps<{ loading: boolean; error: string | null; now: number }>();

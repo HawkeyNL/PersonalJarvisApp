@@ -1,4 +1,4 @@
-// Conversation list of the chat home: title search and local-day groups.
+// Conversation list of the Chat page: title search and local-day groups.
 // Pure, so tests can load this file directly.
 import { filterConversations } from "./nodeModels.ts";
 

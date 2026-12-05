@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import {createMemoryHistory, createRouter} from "vue-router";
 
 import {PAGES, buildRoutes} from "../src/navigation.ts";
-import {SETUP_PATH, latestWins, onboardingStep, shellGuard, shellMode} from "../src/shellMode.ts";
+import {SETUP_PATH, landsOnOverview, latestWins, onboardingStep, shellGuard, shellMode} from "../src/shellMode.ts";
 
 const VIEWS = ["home", "agents", "integrations", "health", "memory", "trading", "desk", "stocks", "stock", "positions", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings", "overview"];
 const stub = name => ({name, render: () => null});
@@ -94,9 +94,10 @@ test("the shell renders navigation only in app mode and the router uses the guar
   const lock = await readFile(new URL("../src/lock.ts", import.meta.url), "utf8");
   assert.match(lock, /lockDecided\.value \? currentShellMode\.value : "signin"/);
   assert.match(app, /previous === "app"/);
-  // Sign-out goes to the sign-in screen; signing in from there lands on Overview.
+  // Sign-out goes to the sign-in screen. Entering the app (a reload, a
+  // renewed session) never moves the page; only Home's sign-in does.
   assert.match(app, /void router\.replace\(SETUP_PATH\);/);
-  assert.match(app, /if \(route\.path === SETUP_PATH\) void router\.replace\("\/"\);/);
+  assert.doesNotMatch(app, /router\.(replace|push)\("\/"\)/);
   // Core status and the update link live in the sidebar, which only app mode renders.
   const sidebar = await readFile(new URL("../src/components/AppSidebar.vue", import.meta.url), "utf8");
   assert.match(sidebar, /<RouterLink v-if="updateLabel" v-slot="\{ href, navigate \}" to="\/settings" custom>/);
@@ -120,4 +121,19 @@ test("onboarding step: the forms win, then the approval wait; otherwise no step"
   assert.equal(onboardingStep({...base, auth: "wachten", backend: "fout"}), 2);
   for (const auth of ["checking", "in", "uit", "fout"]) assert.equal(onboardingStep({...base, auth}), null, auth);
   assert.equal(onboardingStep({...base, backend: "fout", auth: "fout"}), null);
+});
+
+test("only a sign-in the owner just did lands on Overview", async () => {
+  // Submitted account form (login or activation) that signed in.
+  for (const before of ["checking", "uit", "fout"]) assert.equal(landsOnOverview(before, "in", true), true, before);
+  // This device's pairing approved on another device.
+  assert.equal(landsOnOverview("wachten", "in", false), true);
+  // A reload (checking → in), Core coming back or a renewed stale token stays on Chat.
+  for (const before of ["checking", "uit", "fout"]) assert.equal(landsOnOverview(before, "in", false), false, before);
+  assert.equal(landsOnOverview("in", "in", true), false);
+  // A sign-in that failed or now waits for approval does not move.
+  for (const next of ["uit", "fout", "wachten", "checking"]) assert.equal(landsOnOverview("uit", next, true), false, next);
+  const home = await readFile(new URL("../src/views/Home.vue", import.meta.url), "utf8");
+  assert.match(home, /const before = auth\.value;\n\s*await refreshAuth\(\);\n\s*if \(landsOnOverview\(before, auth\.value, true\)\) void router\.replace\("\/"\);/);
+  assert.match(home, /watch\(auth, \(next, previous\) => \{ if \(landsOnOverview\(previous, next, false\)\) void router\.replace\("\/"\); \}\);/);
 });

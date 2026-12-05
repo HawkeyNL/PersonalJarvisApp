@@ -24,16 +24,14 @@ const router = useRouter();
 const app = useAppStore();
 
 // Before a Home Node is set and a session exists, only the setup/sign-in
-// screen shows. Leaving the app (sign-out, expired session) returns there;
-// signing in from there lands on Overview. Approval lists belong to one
-// session: cleared on leaving, read at once on entering.
+// screen shows. Leaving the app (sign-out, expired session) returns there.
+// Approval lists belong to one session: cleared on leaving, read at once on entering.
 watch(currentShellMode, (value, previous) => {
   if (value === "app") {
     app.notice = null;
     if (previous && previous !== "app") {
       void refreshPending();
       restartPairingPolling();
-      if (route.path === SETUP_PATH) void router.replace("/");
     }
   } else if (previous === "app") {
     clearUnlocks();
