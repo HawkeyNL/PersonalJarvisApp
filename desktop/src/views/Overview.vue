@@ -244,7 +244,8 @@ const waitingName = computed(() =>
 @media (hover: hover) and (pointer: fine) {
   .ov-tile:hover { box-shadow: var(--shadow-border-hover); }
 }
-.ov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+/* Badge height (components.css .badge), so a tile with a badge keeps its label and value in line with its neighbours. */
+.ov-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 24px; }
 .ov-title { font-weight: 600; }
 .ov-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-value { min-width: 0; }

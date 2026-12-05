@@ -3,6 +3,7 @@ import { nextTick, ref, watch } from "vue";
 import NavIcon from "../components/NavIcon.vue";
 import PageShell from "../components/PageShell.vue";
 import { relativeTime } from "../hubModel";
+import { formatDateTime } from "../timeFormat";
 import { locked } from "../lock";
 import {
   DELETED, DELETE_CONFIRM, EMPTY_TEXT, LIMITS, NO_API_DETAIL, NO_API_TITLE, OFF_DETAIL, OFF_TITLE, PRIVATE_NOTE, SAVED, appendFacts, authorText,
@@ -137,7 +138,7 @@ watch(locked, (isLocked) => {
 });
 
 const updatedText = (f: Fact) => `Updated ${relativeTime(f.updated_at, now.value) || "at an unknown time"}`;
-const when = (iso: string) => new Date(iso).toLocaleString();
+const when = (iso: string) => formatDateTime(new Date(iso));
 const SENSITIVITIES = Array.from({ length: LIMITS.max }, (_, i) => i + 1);
 </script>
 

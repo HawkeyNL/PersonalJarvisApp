@@ -43,14 +43,12 @@ const updateLabel = computed(() =>
             <a :href="href" class="entry" :title="tip(item.label, item.badge)"
               :aria-current="ariaCurrent(item.id, current)" @click="navigate">
               <NavIcon :name="item.icon" />
-              <span class="label">{{ item.label }}</span>
-              <span v-if="item.badge" class="badge">{{ item.badge }}</span>
+              <span class="text"><span class="label">{{ item.label }}</span><span v-if="item.badge" class="sub">{{ item.badge }}</span></span>
             </a>
           </RouterLink>
           <span v-else class="entry static" :title="item.hint ?? tip(item.label, item.badge)">
             <NavIcon :name="item.icon" />
-            <span class="label">{{ item.label }}</span>
-            <span v-if="item.badge" class="badge">{{ item.badge }}</span>
+            <span class="text"><span class="label">{{ item.label }}</span><span v-if="item.badge" class="sub">{{ item.badge }}</span></span>
             <span v-if="item.hint" class="sr-only">{{ item.hint }}</span>
           </span>
         </li>
@@ -66,7 +64,7 @@ const updateLabel = computed(() =>
       </RouterLink>
       <p class="status" :title="footLabel">
         <span class="dot" :class="core.tone" aria-hidden="true"></span>
-        <span class="label"><span role="status">{{ core.label }}</span><template v-if="currentAppVersion"> · v{{ currentAppVersion }}</template></span>
+        <span class="label"><span role="status">{{ core.label }}</span><span v-if="currentAppVersion" class="ver"><span class="sr-only"> · </span>v{{ currentAppVersion }}</span></span>
       </p>
     </div>
   </nav>
@@ -94,11 +92,9 @@ ul + ul { margin-top: 2px; }
 .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry[aria-current="page"] { background: var(--bg-selected); color: var(--accent-text); font-weight: 600; }
 .static { color: var(--text-secondary); cursor: default; }
-.badge {
-  margin-left: auto; flex: none; height: 20px; padding: 0 7px; display: inline-flex; align-items: center;
-  border-radius: var(--r-pill); background: var(--bg-sunken); color: var(--text-secondary);
-  font-size: 12px; font-weight: 500; white-space: nowrap;
-}
+/* Label with an optional badge on the line below, so neither is clipped at the sidebar width. */
+.text { display: flex; flex-direction: column; min-width: 0; }
+.sub { font-size: 12px; line-height: 1.3; color: var(--text-secondary); white-space: nowrap; }
 
 @media (hover: hover) and (pointer: fine) {
   a.entry:hover:not([aria-current="page"]) { background: var(--bg-hover); }
@@ -112,6 +108,8 @@ a.entry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2
 .foot { margin-top: auto; padding-top: 12px; display: flex; flex-direction: column; gap: 2px; }
 .update { color: var(--accent-text); font-size: 13px; }
 .status { margin: 0; padding: 12px; display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.4; color: var(--text-secondary); }
+/* The version gets its own line so "Home Node connected" is never cut off. */
+.ver { display: block; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: var(--r-pill); background: var(--text-disabled); }
 .dot.ok { background: var(--positive-solid); }
 .dot.error { background: var(--danger-solid); }
@@ -126,7 +124,8 @@ a.entry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2
   .sidebar { width: 64px; padding: 16px 8px; }
   .entry, .status { justify-content: center; padding: 0; }
   .status { min-height: 40px; }
-  .label, .badge, .section {
+  .text { display: contents; } /* no extra flex item beside the icon, so it stays centred */
+  .label, .sub, .section {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap; border: 0;
   }

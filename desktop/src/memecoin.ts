@@ -14,6 +14,7 @@
 // stops new paper entries; exits keep running. Resuming is configuration-only
 // on the Home Node, so this app has no resume action.
 import { STALE_AFTER_MS, addDecimals, asOfText, chartNumber, decimalSign, formatMoney, type Decimal } from "./trading.ts";
+import { formatTime } from "./timeFormat.ts";
 
 export type OpenPosition = {
   mint: string;
@@ -307,9 +308,8 @@ export function autoRefresher(
   };
 }
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
 /** "Updated 14:05", in local time. */
-export const updatedText = (d: Date) => `Updated ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+export const updatedText = (d: Date) => `Updated ${formatTime(d)}`;
 
 const isTrade = (t: unknown) =>
   isObj(t) && isMint(t.mint) && isCount(t.strategy_version) && isTime(t.opened_at) && isTime(t.closed_at)
