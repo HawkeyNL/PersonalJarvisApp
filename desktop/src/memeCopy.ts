@@ -247,7 +247,7 @@ export function thresholdsText(t: CopyThresholds): string {
   ].filter(Boolean).join(" ");
 }
 
-const CHANGERS: Record<string, string> = { claude: "Claude", profile: "Profile", harvest: "Discovery", seed: "Seed" };
+const CHANGERS: Record<string, string> = { claude: "Claude", profile: "Profile", harvest: "Discovery", "copy-score": "Daily scoring" };
 
 /** Who made the last status change: a device id is the owner. */
 export function copyChangedBy(by: string): string {
@@ -283,7 +283,8 @@ export const canDisable = (w: CopyWallet) => !w.disabled_by_owner;
 /** What the owner reads before signing an enable. Enable clears only the
  *  owner's disable; it never promotes a wallet. */
 export function copyEnableNotes(w: CopyWallet): string[] {
-  const notes = ["Enabling clears your disable only; it never promotes a wallet."];
+  const notes = w.changed_by === "claude" ? ["Claude paused this wallet. Only you can resume it, here, with your device's signature."] : [];
+  notes.push("Enabling clears your disable only; it never promotes a wallet.");
   if (w.status === "followed" || w.status === "probation") {
     notes.push("It starts probation again in shadow mode: its shadow count resets, and it is copied again only after it passes probation anew.");
   } else if (w.status === "candidate") {
@@ -293,8 +294,18 @@ export function copyEnableNotes(w: CopyWallet): string[] {
   } else {
     notes.push("It keeps the status Core gave it.");
   }
-  if (w.changed_by === "claude") notes.push("Claude paused this wallet. Only you can resume it, here, with your device's signature.");
   return notes;
+}
+
+/** After an enable Core confirmed. Core starts probation over only for a
+ *  followed or probation wallet; any other status stays, so say neither. */
+export const COPY_ENABLED_TEXT = "Your disable is cleared; enabling never promotes the wallet.";
+
+/** A refused or unconfirmed enable in words, pointing to a reload unless it
+ *  already does. */
+export function copyEnableFailureText(message: string): string {
+  const text = message.replace(/[^.]$/, "$&.");
+  return /reload/i.test(text) ? text : `${text} Reload to see the current state.`;
 }
 
 export const COPY_OFF_ENABLE_TEXT = "Copy is off: enabling waits until copy is on. You can still disable a wallet.";

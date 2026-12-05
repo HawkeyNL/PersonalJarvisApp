@@ -1158,7 +1158,7 @@ extension Memecoin {
         case "claude": "Claude"
         case "profile": "Profile"
         case "harvest": "Discovery"
-        case "seed": "Seed"
+        case "copy-score": "Daily scoring"
         default: UUID(uuidString: by) != nil ? "You" : "Core"
         }
     }
@@ -1254,7 +1254,6 @@ extension Memecoin {
 
     // MARK: Disable and enable
 
-    static let copyOffEnableText = "Copy is off: enabling waits until copy is on."
     static let copyEnableMessageV1 = "meme-copy-wallet-enable-v1"
 
     /// What the disable does, for its confirmation.
@@ -1350,15 +1349,20 @@ extension Memecoin {
         return JarvisAPIError.rejected(status: status, message: copyEnableRefusal(status, enabling: enabling))
     }
 
+    /// After an enable Core confirmed. Core starts probation over only for a followed or
+    /// probation wallet; any other status stays, so say neither.
+    static let copyEnabledText = "Your disable is cleared; enabling never promotes the wallet."
+
     /// The enable's outcome for the page.
     static func copyEnableOutcome(_ result: Result<Void, Error>, now: Date = Date()) -> Outcome {
         let at = clock.string(from: now)
         switch result {
         case .success:
-            return Outcome(ok: true, at: at, message: "Enabled at \(at). Your disable is cleared; enabling never promotes the wallet.")
+            return Outcome(ok: true, at: at, message: "Enabled at \(at). \(copyEnabledText)")
         case let .failure(error):
             let text = (error as? LocalizedError)?.errorDescription ?? "The enable was not confirmed."
-            return Outcome(ok: false, at: at, message: "\(text) Reload to see the current state.")
+            // Most refusals already say to reload; say it once.
+            return Outcome(ok: false, at: at, message: text.localizedCaseInsensitiveContains("reload") ? text : "\(text) Reload to see the current state.")
         }
     }
 }

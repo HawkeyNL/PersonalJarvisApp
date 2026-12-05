@@ -237,7 +237,7 @@ const copyWallet = (i: number, extra: Record<string, unknown> = {}) => ({
   disabled_by_owner: false, drop_reason: null, score: "412.7", round_trips: 38, mints: 21, active_days: 12,
   median_hold_secs: 2710, median_return_bps: 1840, median_lateness_bps: 260, shadow_signals: 14,
   net_pnl_usd: "6.42", max_drawdown_usd: "11.3", profit_factor: "1.38", losing_streak: 1,
-  last_trade_at: ago(35 + i * 50), scored_at: ago(400), changed_at: ago(2000 + i * 300), changed_by: "scoring", ...extra,
+  last_trade_at: ago(35 + i * 50), scored_at: ago(400), changed_at: ago(2000 + i * 300), changed_by: "copy-score", ...extra,
 });
 
 const COPY_DEMO = [

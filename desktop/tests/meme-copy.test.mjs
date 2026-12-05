@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  COPY_LIMITS, NO_THRESHOLDS, budgetText, canDisable, copyEnableNotes, sendCopyDisable, copyChangedBy, copyFigures, copySignalView, copyWalletHold, copyWalletStatus, holdText, isAddress,
+  COPY_ENABLED_TEXT, COPY_LIMITS, NO_THRESHOLDS, copyEnableFailureText, budgetText, canDisable, copyEnableNotes, sendCopyDisable, copyChangedBy, copyFigures, copySignalView, copyWalletHold, copyWalletStatus, holdText, isAddress,
   readCopySignals, readCopyWallet, readCopyWallets, signedBpsPct, thresholdsText,
 } from "../src/memeCopy.ts";
 import { memeHint } from "../src/memeStrategies.ts";
@@ -140,6 +140,9 @@ test("status and hold read in words, Claude's pause apart from the owner's disab
   assert.equal(copyChangedBy("6F1C2A9E-0B7D-4F43-9D58-1A2B3C4D5E6F"), "You");
   assert.equal(copyChangedBy("claude"), "Claude");
   assert.equal(copyChangedBy("harvest"), "Discovery");
+  assert.equal(copyChangedBy("profile"), "Profile");
+  assert.equal(copyChangedBy("copy-score"), "Daily scoring");
+  assert.equal(copyChangedBy("seed"), "Core");
   assert.equal(copyChangedBy("<script>"), "Core");
 });
 
@@ -213,7 +216,17 @@ test("the enable card says enable never promotes, and who paused it", () => {
   assert.match(copyEnableNotes(read({ status: "dropped", drop_reason: "inactive" }))[1], /never brings a dropped wallet back/);
   assert.match(copyEnableNotes(read({ status: "graduated" }))[1], /keeps the status/);
   const paused = copyEnableNotes(read({ status: "probation", changed_by: "claude" }));
-  assert.match(paused[2], /Claude paused this wallet\. Only you can resume it, here/);
+  assert.match(paused[0], /Claude paused this wallet\. Only you can resume it, here/);
+  assert.match(paused[1], /never promotes/);
+});
+
+test("the enable outcome never claims a status change, and says to reload once", () => {
+  assert.doesNotMatch(COPY_ENABLED_TEXT, /probation|shadow|followed|candidate/i);
+  assert.equal(copyEnableFailureText("Core refused the signature. Nothing changed."), "Core refused the signature. Nothing changed. Reload to see the current state.");
+  assert.equal(copyEnableFailureText("Home Node is unreachable"), "Home Node is unreachable. Reload to see the current state.");
+  const told = "Core answered, but did not confirm the enable; the outcome is unknown. Reload to check it.";
+  assert.equal(copyEnableFailureText(told), told);
+  assert.equal(copyEnableFailureText("Enable failed (HTTP 500). It is not confirmed; reload to check."), "Enable failed (HTTP 500). It is not confirmed; reload to check.");
 });
 
 test("disable outcomes say when, and whether it holds", async () => {

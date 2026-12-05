@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hawkeynl.jarvis.network.COPY_DROP_REASONS
 import com.hawkeynl.jarvis.network.COPY_EMPTY_TEXT
+import com.hawkeynl.jarvis.network.COPY_ENABLED_TEXT
 import com.hawkeynl.jarvis.network.COPY_OFF_ENABLE_TEXT
 import com.hawkeynl.jarvis.network.COPY_OFF_TEXT
 import com.hawkeynl.jarvis.network.COPY_WALLET_SOURCES
@@ -42,6 +43,7 @@ import com.hawkeynl.jarvis.network.asOfText
 import com.hawkeynl.jarvis.network.budgetText
 import com.hawkeynl.jarvis.network.clock
 import com.hawkeynl.jarvis.network.copyDisableOutcome
+import com.hawkeynl.jarvis.network.copyEnableFailureText
 import com.hawkeynl.jarvis.network.copyEnableNotes
 import com.hawkeynl.jarvis.network.copyChangedBy
 import com.hawkeynl.jarvis.network.copyFigures
@@ -260,12 +262,12 @@ internal fun CopyWalletPage(address: String, actions: JarvisViewModel, left: Unc
             guardedWrite(left, sentAt, { enableStep == Step.SENDING }) {
                 enableNote = try {
                     service.enable(address)
-                    true to "Enabled at ${clock(System.currentTimeMillis())}. Core shadows it on probation until it passes again."
+                    true to "Enabled at ${clock(System.currentTimeMillis())}. $COPY_ENABLED_TEXT"
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
                     // Messages are fixed text; Core's own words are shown sanitised and bounded.
-                    false to PairingApproval.displayName(failure.message ?: "The enable was not confirmed.", 200) + " Reload to see the current state."
+                    false to copyEnableFailureText(PairingApproval.displayName(failure.message ?: "The enable was not confirmed.", 200))
                 }
                 enableStep = Step.IDLE
                 detail.load()
