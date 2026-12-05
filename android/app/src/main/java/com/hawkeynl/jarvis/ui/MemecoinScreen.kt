@@ -96,6 +96,7 @@ import com.hawkeynl.jarvis.network.unconfirmedOutcome
 import com.hawkeynl.jarvis.network.updatedText
 import com.hawkeynl.jarvis.network.usd
 import com.hawkeynl.jarvis.network.versionOwner
+import com.hawkeynl.jarvis.security.CopyWalletEnableService
 import kotlin.math.roundToInt
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -106,10 +107,11 @@ import kotlinx.coroutines.launch
 // Core's PAPER trader, read-only apart from the pause, its strategies (read-only apart from
 // disable) and Claude's decisions. It is a simulation with no wallet; nothing here may suggest
 // real money or live trading. Pause and disable each sit behind a confirmation and count only
-// once Core confirms them. There is no resume and no enable here.
+// once Core confirms them. There is no resume, and no strategy enable; a copy wallet's enable
+// is signed with this phone's device key (MemeCopyPages.kt).
 
 @Composable
-fun MemecoinScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
+fun MemecoinScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit, copyEnable: CopyWalletEnableService? = null) {
     var strategies by rememberSaveable { mutableStateOf(false) }
     var strategyId by rememberSaveable { mutableStateOf<String?>(null) }
     var copy by rememberSaveable { mutableStateOf(false) }
@@ -126,7 +128,7 @@ fun MemecoinScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
         }
         address != null -> {
             BackHandler { copyAddress = null }
-            key(address) { CopyWalletPage(address, actions) { copyAddress = null } }
+            key(address) { CopyWalletPage(address, actions, left, copyEnable) { copyAddress = null } }
         }
         strategies -> {
             BackHandler { strategies = false }
@@ -141,11 +143,11 @@ fun MemecoinScreen(actions: JarvisViewModel, onNavigate: (Screen) -> Unit) {
 }
 
 /** The note of a write whose page was left before Core answered, and how to set or clear it. */
-private class Unconfirmed(val note: String?, val set: (String?) -> Unit)
+internal class Unconfirmed(val note: String?, val set: (String?) -> Unit)
 
 /** Run a pause or disable; when it is cancelled before its outcome (the page was left), keep
  *  the unconfirmed note for the next page. */
-private suspend fun guardedWrite(left: Unconfirmed, sentAt: String, sending: () -> Boolean, block: suspend () -> Unit) {
+internal suspend fun guardedWrite(left: Unconfirmed, sentAt: String, sending: () -> Boolean, block: suspend () -> Unit) {
     try {
         block()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -267,7 +269,7 @@ private fun CandidateRow(c: Candidate, clock: State<Long>) {
 @Composable
 private fun Seen(at: String, clock: State<Long>) = MutedText(asOfText(at, clock.value))
 
-private enum class Step { IDLE, CONFIRM, SENDING }
+internal enum class Step { IDLE, CONFIRM, SENDING }
 
 internal fun tone(t: MemeTone): Tone = when (t) {
     MemeTone.NEUTRAL -> Tone.IDLE
@@ -295,7 +297,7 @@ internal fun Mono(text: String, description: String? = null) {
 
 /** A confirmation card (desktop's confirm group): what happens, then keep or go. */
 @Composable
-private fun ConfirmCard(title: String, points: List<String>, keep: String, go: String, sending: String, step: Step, onKeep: () -> Unit, onGo: () -> Unit) {
+internal fun ConfirmCard(title: String, points: List<String>, keep: String, go: String, sending: String, step: Step, onKeep: () -> Unit, onGo: () -> Unit) {
     ListSection(null) {
         Column(Modifier.padding(JvSpace.lg), verticalArrangement = Arrangement.spacedBy(JvSpace.md)) {
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)

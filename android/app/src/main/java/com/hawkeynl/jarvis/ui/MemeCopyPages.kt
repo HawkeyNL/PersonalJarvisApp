@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hawkeynl.jarvis.network.COPY_DROP_REASONS
 import com.hawkeynl.jarvis.network.COPY_EMPTY_TEXT
+import com.hawkeynl.jarvis.network.COPY_OFF_ENABLE_TEXT
 import com.hawkeynl.jarvis.network.COPY_OFF_TEXT
 import com.hawkeynl.jarvis.network.COPY_WALLET_SOURCES
 import com.hawkeynl.jarvis.network.CopySignal
@@ -36,8 +37,12 @@ import com.hawkeynl.jarvis.network.DASH
 import com.hawkeynl.jarvis.network.INSIDER_GATE_TEXT
 import com.hawkeynl.jarvis.network.MemeFailure
 import com.hawkeynl.jarvis.network.MemeRead
+import com.hawkeynl.jarvis.network.WriteOutcome
 import com.hawkeynl.jarvis.network.asOfText
 import com.hawkeynl.jarvis.network.budgetText
+import com.hawkeynl.jarvis.network.clock
+import com.hawkeynl.jarvis.network.copyDisableOutcome
+import com.hawkeynl.jarvis.network.copyEnableNotes
 import com.hawkeynl.jarvis.network.copyChangedBy
 import com.hawkeynl.jarvis.network.copyFigures
 import com.hawkeynl.jarvis.network.copySignalView
@@ -50,8 +55,12 @@ import com.hawkeynl.jarvis.network.reasonLabel
 import com.hawkeynl.jarvis.network.shortMint
 import com.hawkeynl.jarvis.network.signedBpsPct
 import com.hawkeynl.jarvis.network.thresholdsText
+import com.hawkeynl.jarvis.network.unconfirmedOutcome
 import com.hawkeynl.jarvis.network.updatedText
 import com.hawkeynl.jarvis.network.usd
+import com.hawkeynl.jarvis.security.CopyWalletEnableService
+import com.hawkeynl.jarvis.security.PairingApproval
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 // Copy wallets (as on desktop and iOS): the wallets Core
@@ -200,9 +209,11 @@ private fun copyFailureText(f: MemeFailure): String =
     if (f == MemeFailure.NO_API) "This Core has no copy wallets yet. Update Core on your Home Node." else memeFailureText(f)
 
 /** One copy wallet: its numbers against Core's thresholds, what Core knows of it, and its
- *  newest copy signals with the reason each skip was skipped. Read-only. */
+ *  newest copy signals with the reason each skip was skipped. Disable is immediate, works also
+ *  while copy is off and is confirmed first; enable is signed with the device key by
+ *  [enabler] behind the strong-biometric prompt, only while copy is on. */
 @Composable
-internal fun CopyWalletPage(address: String, actions: JarvisViewModel, back: () -> Unit) {
+internal fun CopyWalletPage(address: String, actions: JarvisViewModel, left: Unconfirmed, enabler: CopyWalletEnableService?, back: () -> Unit) {
     val detail = remember { MemeLoader(actions, keepShown = true) { e, t -> memeCopyWallet(e, t, address) } }
     // The list carries the thresholds and whether copy is on.
     val list = remember { MemeLoader(actions, keepShown = true) { e, t -> memeCopyWallets(e, t) } }
@@ -214,12 +225,61 @@ internal fun CopyWalletPage(address: String, actions: JarvisViewModel, back: () 
     val w = (detail.state as? MemeRead.Ok)?.data?.wallet
     val overall = (list.state as? MemeRead.Ok)?.data
 
+    var disableStep by remember { mutableStateOf(Step.IDLE) }
+    var disableNote by remember { mutableStateOf<WriteOutcome?>(null) }
+    var enableStep by remember { mutableStateOf(Step.IDLE) }
+    var enableNote by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    val short = shortMint(address)
+
     fun refresh() {
+        left.set(null)
         scope.launch { detail.load() }
         scope.launch { list.load() }
     }
 
-    PushedPage(shortMint(address), "Copy wallet · paper simulation", back, trailing = { GhostButton("Refresh", ::refresh) }) {
+    fun confirmDisable() {
+        if (disableStep != Step.CONFIRM) return
+        disableStep = Step.SENDING
+        val sentAt = clock(System.currentTimeMillis())
+        scope.launch {
+            guardedWrite(left, sentAt, { disableStep == Step.SENDING }) {
+                val result = actions.jobs { e, t -> memeCopyDisable(e, t, address) }
+                disableNote = if (result == null) unconfirmedOutcome(sentAt) else copyDisableOutcome(address, result, clock(System.currentTimeMillis()))
+                disableStep = Step.IDLE
+                detail.load()
+            }
+        }
+    }
+
+    fun confirmEnable() {
+        val service = enabler ?: return
+        if (enableStep != Step.CONFIRM) return
+        enableStep = Step.SENDING
+        val sentAt = clock(System.currentTimeMillis())
+        scope.launch {
+            guardedWrite(left, sentAt, { enableStep == Step.SENDING }) {
+                enableNote = try {
+                    service.enable(address)
+                    true to "Enabled at ${clock(System.currentTimeMillis())}. Core shadows it on probation until it passes again."
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // Messages are fixed text; Core's own words are shown sanitised and bounded.
+                    false to PairingApproval.displayName(failure.message ?: "The enable was not confirmed.", 200) + " Reload to see the current state."
+                }
+                enableStep = Step.IDLE
+                detail.load()
+            }
+        }
+    }
+
+    // Enabled or disabled elsewhere while a card is open: close it, so the owner reviews again.
+    LaunchedEffect(w?.disabledByOwner) {
+        if (enableStep == Step.CONFIRM && w?.disabledByOwner != true) enableStep = Step.IDLE
+        if (disableStep == Step.CONFIRM && w?.disabledByOwner != false) disableStep = Step.IDLE
+    }
+
+    PushedPage(short, "Copy wallet · paper simulation", back, trailing = { GhostButton("Refresh", ::refresh) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 address, Modifier.weight(1f).semantics { contentDescription = "Wallet address $address" },
@@ -233,6 +293,36 @@ internal fun CopyWalletPage(address: String, actions: JarvisViewModel, back: () 
             StatusBadge("Paper")
         }
         if (overall?.enabled == false) Banner("Copy is off. $COPY_OFF_TEXT", warn = true)
+        left.note?.let { Banner(it, warn = true) }
+        when {
+            w == null -> {}
+            // A kill switch: never refused for copy being off.
+            !w.disabledByOwner -> GhostButton("Disable", { disableNote = null; enableStep = Step.IDLE; disableStep = Step.CONFIRM }, enabled = disableStep != Step.SENDING)
+            overall?.enabled == false -> MutedText(COPY_OFF_ENABLE_TEXT)
+            overall?.enabled == true && enabler != null ->
+                GhostButton("Enable…", { enableNote = null; disableStep = Step.IDLE; enableStep = Step.CONFIRM }, enabled = enableStep != Step.SENDING)
+        }
+        if (disableStep != Step.IDLE) {
+            ConfirmCard(
+                "Stop copying $short?",
+                listOf(
+                    "Its copy entries stop at once.",
+                    "Its held copy positions keep exiting by their own rules.",
+                    "It stays disabled until you enable it again with your device's signature. Claude cannot enable it.",
+                ),
+                "Keep copying", "Disable now", "Disabling…", disableStep, { if (disableStep != Step.SENDING) disableStep = Step.IDLE }, ::confirmDisable,
+            )
+        }
+        disableNote?.let { Banner(if (it.ok) "Disabled at ${it.at}. Copying stopped; held copy positions keep exiting." else it.message.orEmpty(), warn = !it.ok) }
+        if (enableStep != Step.IDLE && w != null) {
+            ConfirmCard(
+                "Enable $short again?",
+                copyEnableNotes(w) + "Your fingerprint or face signs the request with this phone's device key; Core checks the signature.",
+                "Keep disabled", "Enable with biometrics", "Waiting for the prompt…", enableStep,
+                { if (enableStep != Step.SENDING) enableStep = Step.IDLE }, ::confirmEnable,
+            )
+        }
+        enableNote?.let { (ok, text) -> Banner(text, warn = !ok) }
 
         when (val state = detail.state) {
             MemeRead.Loading -> Skeleton("Loading the wallet…")

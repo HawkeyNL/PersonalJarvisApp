@@ -127,6 +127,9 @@ interface JarvisApi {
     suspend fun memeCopyWallet(endpoint: HomeNodeEndpoint, token: String, address: String): ApiResult<CopyWalletDetail> =
         ApiResult.InvalidResponse("Not supported")
     suspend fun memeCopySignals(endpoint: HomeNodeEndpoint, token: String): ApiResult<List<CopySignal>> = ApiResult.InvalidResponse("Not supported")
+    /** Immediate and unsigned, also while copy is off: it only stops copying this wallet. */
+    suspend fun memeCopyDisable(endpoint: HomeNodeEndpoint, token: String, address: String): ApiResult<kotlinx.serialization.json.JsonElement> =
+        ApiResult.InvalidResponse("Not supported")
 
     /** Scheduled jobs (desktop jobsApi.ts); answers pass the guards in Jobs.kt. */
     suspend fun jobs(endpoint: HomeNodeEndpoint, token: String): ApiResult<JobList> = ApiResult.InvalidResponse("Not supported")

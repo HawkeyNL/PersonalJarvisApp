@@ -36,6 +36,7 @@ import com.hawkeynl.jarvis.network.ConnectionState
 import com.hawkeynl.jarvis.security.ModelControlService
 import com.hawkeynl.jarvis.security.PairingApprovalService
 import com.hawkeynl.jarvis.security.AgentApprovalService
+import com.hawkeynl.jarvis.security.CopyWalletEnableService
 import com.hawkeynl.jarvis.security.UnlockApprovalService
 
 /** What the root shows. The shell, with its tabs, needs an unlocked app, a
@@ -59,6 +60,7 @@ fun JarvisApp(
     pairingApprovals: PairingApprovalService? = null,
     unlockApprovals: UnlockApprovalService? = null,
     agentApprovals: AgentApprovalService? = null,
+    copyWalletEnable: CopyWalletEnableService? = null,
 ) {
     val root = rootFor(state)
     val signedIn = root == Root.SHELL
@@ -77,7 +79,7 @@ fun JarvisApp(
                     onReset = actions::resetDevice,
                 )
                 Root.ONBOARDING -> OnboardingScreen(state, actions)
-                Root.SHELL -> AuthenticatedShell(state, actions, core, onInstallUpdate, modelControls, pairingApprovals, unlockApprovals, agentApprovals, pickPhotos)
+                Root.SHELL -> AuthenticatedShell(state, actions, core, onInstallUpdate, modelControls, pairingApprovals, unlockApprovals, agentApprovals, copyWalletEnable, pickPhotos)
             }
         }
     }
@@ -112,6 +114,7 @@ private fun AuthenticatedShell(
     pairingApprovals: PairingApprovalService?,
     unlockApprovals: UnlockApprovalService?,
     agentApprovals: AgentApprovalService?,
+    copyWalletEnable: CopyWalletEnableService?,
     pickPhotos: () -> Unit,
 ) {
     val data by core.state.collectAsStateWithLifecycle()
@@ -132,7 +135,7 @@ private fun AuthenticatedShell(
                 Screen.TRADING -> TradingScreen(actions, navigate)
                 Screen.STOCKS -> StocksScreen(actions, navigate)
                 Screen.CRYPTO -> CryptoScreen(actions, navigate)
-                Screen.MEMECOIN -> MemecoinScreen(actions, navigate)
+                Screen.MEMECOIN -> MemecoinScreen(actions, navigate, copyWalletEnable)
                 Screen.POSITIONS -> PositionsScreen(actions, navigate)
                 Screen.HOLDINGS -> HoldingsScreen(actions, navigate)
                 Screen.ACTIVITY -> ActivityScreen(data, navigate, { core.refreshActivity(); core.refreshPairingIfStale() }, agentApprovals)

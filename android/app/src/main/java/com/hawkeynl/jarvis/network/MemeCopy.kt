@@ -201,12 +201,10 @@ fun thresholdsText(t: CopyThresholds?): String? {
 
 private val DEVICE_ID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-/** Who changed the wallet last: "Claude", "You" (an owner device's id) or Core's own word. */
-fun copyChangedBy(by: String): String = when {
-    by == "claude" -> "Claude"
-    DEVICE_ID.matches(by) -> "You"
-    else -> plain(by) ?: DASH
-}
+private val CHANGERS = mapOf("claude" to "Claude", "profile" to "Profile", "harvest" to "Discovery", "seed" to "Seed")
+
+/** Who made the last status change: a device id is the owner; anything unknown is "Core". */
+fun copyChangedBy(by: String): String = if (DEVICE_ID.matches(by)) "You" else CHANGERS[by] ?: "Core"
 
 data class CopySignalView(val side: String, val outcome: String, val reason: String)
 
@@ -226,3 +224,48 @@ const val INSIDER_GATE_TEXT = "The insider gate is not evaluated yet: it passes 
 
 const val COPY_EMPTY_TEXT =
     "No copy wallets yet. With a copy section Core adds the owner's seed wallets and finds candidates once a day."
+
+// ---- disable and enable -------------------------------------------------------
+
+/** What the owner reads before signing an enable. Enable clears only the owner's disable; it
+ *  never promotes a wallet. */
+fun copyEnableNotes(w: CopyWallet): List<String> = listOfNotNull(
+    "Enabling clears your disable only; it never promotes a wallet.",
+    when (w.status) {
+        "followed", "probation" ->
+            "It starts probation again in shadow mode: its shadow count resets, and it is copied again only after it passes probation anew."
+        "candidate" -> "It stays a candidate."
+        "dropped" -> "It stays dropped: enabling never brings a dropped wallet back."
+        else -> "It keeps the status Core gave it."
+    },
+    "Claude paused this wallet. Only you can resume it, here, with your device's signature.".takeIf { w.changedBy == "claude" },
+)
+
+const val COPY_OFF_ENABLE_TEXT = "Copy is off: enabling waits until copy is on. You can still disable a wallet."
+
+/** Word the disable's outcome; every message says when and whether it holds (audit event
+ *  memecoin.copy_wallet.disable). It succeeds only on Core's confirmation for that wallet. */
+fun copyDisableOutcome(address: String, result: ApiResult<JsonElement>, at: String): WriteOutcome = when (result) {
+    is ApiResult.Success -> {
+        val answer = result.value as? JsonObject
+        if (answer?.get("address") == JsonPrimitive(address) && answer["disabled_by_owner"] == JsonPrimitive(true)) WriteOutcome(true, at)
+        else WriteOutcome(false, at, "Core answered at $at, but did not confirm the disable. Reload to check it.")
+    }
+    is ApiResult.Unreachable ->
+        WriteOutcome(false, at, "No answer from the Home Node at $at. It is unknown whether the disable arrived; reload before trying again.")
+    ApiResult.Unauthorized ->
+        WriteOutcome(false, at, "Disable refused at $at (HTTP 401): your session is not valid, so nothing changed. Sign this device in again.")
+    is ApiResult.HttpError -> when (result.status) {
+        401 -> WriteOutcome(false, at, "Disable refused at $at (HTTP 401): your session is not valid, so nothing changed. Sign this device in again.")
+        503 -> WriteOutcome(
+            false, at,
+            "Disable not saved at $at (HTTP 503): Core stopped copying this wallet, but a restart would undo it. Disable again until it is confirmed.",
+            503,
+        )
+        404 -> WriteOutcome(false, at, "Core has no copy wallet with this address (HTTP 404), so nothing changed.")
+        429 -> WriteOutcome(false, at, "Too many copy wallet changes at $at (HTTP 429). Wait a minute, then try again.")
+        else -> WriteOutcome(false, at, "Disable failed at $at (HTTP ${result.status}). It is not confirmed; try again.")
+    }
+    // A 2xx whose answer is oversized or unreadable: the disable may have landed.
+    is ApiResult.InvalidResponse -> unconfirmedOutcome(at)
+}

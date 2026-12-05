@@ -731,6 +731,96 @@ pub(super) async fn meme_enable_strategy(
     sign_and_post(session, approval, base).await
 }
 
+/// Core's answer to
+/// `POST /v1/trading/meme/copy/wallets/{address}/enable/challenge`.
+/// `expires_at` is not read, as for strategies.
+#[derive(Deserialize)]
+struct MemeCopyEnableChallenge {
+    address: String,
+    nonce: String,
+    message: String,
+}
+
+/// Core's refusals of a copy wallet enable challenge, in words.
+fn meme_copy_challenge_error(error: String) -> String {
+    let text = match error {
+        e if e == refused(403) => "This device may not approve a copy wallet enable.",
+        e if e == refused(404) => "Core has no such copy wallet.",
+        e if e == refused(409) => {
+            "This wallet is not disabled by you, so there is nothing to enable."
+        }
+        e if e == refused(429) => "Too many copy wallet changes. Wait a minute, then try again.",
+        e if e == refused(503) => {
+            "Copy is off, or Core cannot reach its database. Nothing was enabled."
+        }
+        e => return e,
+    };
+    text.into()
+}
+
+/// A base58 Solana address of 32 to 44 characters, as client-core signs it.
+fn meme_copy_address(address: &str) -> Result<&str, String> {
+    let valid = (32..=44).contains(&address.len())
+        && address
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() && !b"0OIl".contains(&b));
+    valid
+        .then_some(address)
+        .ok_or_else(|| "invalid wallet address".into())
+}
+
+/// The signed bytes and Touch ID prompt for enabling the copy wallet the
+/// owner reviewed, from Core's challenge. A challenge for another wallet or
+/// format is refused before any prompt.
+fn meme_copy_enable_approval(
+    challenge: &MemeCopyEnableChallenge,
+    address: &str,
+    device: uuid::Uuid,
+    now: i64,
+) -> Result<Approval, String> {
+    if challenge.message != jarvis_client_core::MEME_COPY_WALLET_ENABLE_MESSAGE_V1 {
+        return Err("Requires newer Core".into());
+    }
+    if challenge.address != address {
+        return Err("invalid enable challenge".into());
+    }
+    let nonce = hex32(&challenge.nonce).ok_or("invalid enable challenge")?;
+    let message = jarvis_client_core::meme_copy_wallet_enable_message(address, &nonce, device)
+        .map_err(|_| "invalid enable challenge")?;
+    // The address is base58 only (checked by the message builder above) and
+    // shown in full: the prompt is the only display the webview cannot change.
+    Ok(Approval {
+        prompt: format!("Enable paper copy wallet {address}"),
+        message,
+        expires_at: Some(now + MEME_ENABLE_TTL_SECS),
+    })
+}
+
+/// Clear the owner's disable of a memecoin paper copy wallet: fetch Core's
+/// challenge natively, check it is for the wallet the owner reviewed, sign
+/// `meme_copy_wallet_enable_message` after Touch ID and post the signature.
+/// Only macOS signs; the challenge is not even requested elsewhere.
+#[tauri::command]
+pub(super) async fn meme_enable_copy_wallet(app: AppHandle, address: String) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Enable from your Mac or phone".into());
+    }
+    let address = meme_copy_address(&address)?;
+    let session = Session::load(app)?;
+    let device = session_device(&session)?;
+    let base = format!("/v1/trading/meme/copy/wallets/{address}/enable");
+    let challenge: MemeCopyEnableChallenge = request(
+        &session,
+        reqwest::Method::POST,
+        &format!("{base}/challenge"),
+    )
+    .await
+    .map_err(meme_copy_challenge_error)?;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let approval = meme_copy_enable_approval(&challenge, address, device, now)?;
+    sign_and_post(session, approval, base).await
+}
+
 #[derive(Deserialize)]
 struct DeviceList {
     devices: Vec<DeviceItem>,
@@ -936,6 +1026,91 @@ mod tests {
             meme_challenge_error("Home Node is unreachable".into()),
             "Home Node is unreachable"
         );
+    }
+
+    const COPY_WALLET: &str = "So11111111111111111111111111111111111111112";
+
+    fn copy_challenge() -> MemeCopyEnableChallenge {
+        MemeCopyEnableChallenge {
+            address: COPY_WALLET.into(),
+            nonce: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f".into(),
+            message: "meme-copy-wallet-enable-v1".into(),
+        }
+    }
+
+    /// client-core's `meme_copy_wallet_enable_v1_matches_golden_bytes` vector.
+    #[test]
+    fn meme_copy_enable_signs_the_client_core_golden_bytes() {
+        let device = uuid::Uuid::parse_str("ffeeddcc-bbaa-9988-7766-554433221100").unwrap();
+        let approval =
+            meme_copy_enable_approval(&copy_challenge(), COPY_WALLET, device, 1_000).unwrap();
+        assert_eq!(
+            hex::encode(&approval.message),
+            concat!(
+                "6a61727669732d6d656d652d636f70792d77616c6c65742d656e61626c652d763100",
+                "2b",
+                "536f3131313131313131313131313131313131313131313131313131313131313131313131313131313132",
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+                "ffeeddccbbaa99887766554433221100"
+            )
+        );
+        assert_eq!(
+            approval.prompt,
+            "Enable paper copy wallet So11111111111111111111111111111111111111112"
+        );
+        assert_eq!(approval.expires_at, Some(1_000 + MEME_ENABLE_TTL_SECS));
+    }
+
+    #[test]
+    fn meme_copy_enable_refuses_a_challenge_it_did_not_ask_for() {
+        let device = uuid::Uuid::from_u128(7);
+        let refused = |challenge: MemeCopyEnableChallenge| {
+            meme_copy_enable_approval(&challenge, COPY_WALLET, device, 0).unwrap_err()
+        };
+        let other = MemeCopyEnableChallenge {
+            address: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU".into(),
+            ..copy_challenge()
+        };
+        assert_eq!(refused(other), "invalid enable challenge");
+        let short_nonce = MemeCopyEnableChallenge {
+            nonce: "00".repeat(31),
+            ..copy_challenge()
+        };
+        assert_eq!(refused(short_nonce), "invalid enable challenge");
+        let older = MemeCopyEnableChallenge {
+            message: "meme-copy-wallet-enable-v0".into(),
+            ..copy_challenge()
+        };
+        assert_eq!(refused(older), "Requires newer Core");
+        // A strategy challenge never signs a copy wallet enable.
+        let strategy = MemeCopyEnableChallenge {
+            message: "meme-strategy-enable-v1".into(),
+            ..copy_challenge()
+        };
+        assert_eq!(refused(strategy), "Requires newer Core");
+    }
+
+    #[test]
+    fn meme_copy_addresses_are_checked_before_any_request() {
+        assert_eq!(meme_copy_address(COPY_WALLET), Ok(COPY_WALLET));
+        let long = "1".repeat(45);
+        for bad in [
+            "",
+            "So1111111111111111111111111111111111111111O",
+            "So111111111111111111111111111",
+            long.as_str(),
+            "So11111111111111111111111111111111111111/12",
+            "../../v1/auth/pairing/requests/x/approve11",
+        ] {
+            assert!(meme_copy_address(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn meme_copy_challenge_refusals_read_as_words() {
+        assert!(meme_copy_challenge_error(refused(409)).contains("not disabled by you"));
+        assert!(meme_copy_challenge_error(refused(503)).starts_with("Copy is off"));
+        assert_eq!(meme_copy_challenge_error(refused(500)), refused(500));
     }
 
     #[test]

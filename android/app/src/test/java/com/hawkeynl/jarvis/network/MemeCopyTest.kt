@@ -133,13 +133,46 @@ class MemeCopyTest {
         assertEquals("Paused by Claude" to MemeTone.NEGATIVE, copyWalletHold(w.copy(disabledByOwner = true, changedBy = "claude")))
         assertEquals("You", copyChangedBy("0f5c3b1e-2a4d-4c6e-8f90-123456789abc"))
         assertEquals("Claude", copyChangedBy("claude"))
-        assertEquals("seed", copyChangedBy("seed"))
+        assertEquals(listOf("Seed", "Profile", "Discovery", "Core", "Core"), listOf("seed", "profile", "harvest", "score", "").map(::copyChangedBy))
     }
 
     @Test fun `the copy hint and every reconnect ask for a reload`() {
         assertTrue(isCopyWalletHint("trading.meme.copy_wallet_changed"))
         assertTrue(isCopyWalletHint("connection.ready"))
         assertTrue(!isCopyWalletHint("trading.meme.strategy_changed"))
+    }
+
+    @Test fun `enable notes never promise a promotion`() {
+        val w = readCopyWallets(json(list))!!.wallets.single()
+        val never = "Enabling clears your disable only; it never promotes a wallet."
+        val probation = copyEnableNotes(w.copy(disabledByOwner = true, changedBy = "0f5c3b1e-2a4d-4c6e-8f90-123456789abc"))
+        assertEquals(never, probation.first())
+        assertTrue(probation[1].startsWith("It starts probation again in shadow mode"))
+        assertEquals(2, probation.size)
+        assertEquals(probation, copyEnableNotes(w.copy(status = "followed", disabledByOwner = true, changedBy = "0f5c3b1e-2a4d-4c6e-8f90-123456789abc")))
+        assertEquals(listOf(never, "It stays a candidate."), copyEnableNotes(w.copy(status = "candidate")))
+        assertEquals(listOf(never, "It stays dropped: enabling never brings a dropped wallet back."), copyEnableNotes(w.copy(status = "dropped")))
+        assertEquals("It keeps the status Core gave it.", copyEnableNotes(w.copy(status = "watching"))[1])
+        assertEquals(
+            "Claude paused this wallet. Only you can resume it, here, with your device's signature.",
+            copyEnableNotes(w.copy(disabledByOwner = true, changedBy = "claude")).last(),
+        )
+    }
+
+    @Test fun `a disable counts only when Core confirms it for this wallet`() {
+        val at = "10:42:18 UTC"
+        val ok = ApiResult.Success(json("""{"address":"$address","disabled_by_owner":true}"""))
+        assertEquals(WriteOutcome(true, at), copyDisableOutcome(address, ok, at))
+        val other = ApiResult.Success(json("""{"address":"So11111111111111111111111111111111111111113","disabled_by_owner":true}"""))
+        assertTrue(copyDisableOutcome(address, other, at).message!!.contains("did not confirm"))
+        val notSaved = copyDisableOutcome(address, ApiResult.HttpError(503, null), at)
+        assertEquals(503, notSaved.status)
+        assertTrue(notSaved.message!!.contains("a restart would undo it"))
+        assertTrue(copyDisableOutcome(address, ApiResult.HttpError(404, null), at).message!!.contains("HTTP 404"))
+        assertTrue(copyDisableOutcome(address, ApiResult.HttpError(429, null), at).message!!.startsWith("Too many"))
+        assertTrue(copyDisableOutcome(address, ApiResult.Unauthorized, at).message!!.contains("HTTP 401"))
+        assertTrue(copyDisableOutcome(address, ApiResult.Unreachable(UnreachableReason.TIMEOUT), at).message!!.contains("unknown whether"))
+        assertTrue(!copyDisableOutcome(address, ApiResult.InvalidResponse("x"), at).ok)
     }
 
     private val endpoint = (HomeNodeEndpoint.parse("https://jarvis.test") as EndpointValidation.Valid).endpoint
@@ -166,6 +199,12 @@ class MemeCopyTest {
         assertEquals(1, (signals.memeCopySignals(endpoint, "t") as ApiResult.Success).value.size)
         assertEquals("/v1/trading/meme/copy/signals", sEngine.requestHistory.single().url.encodedPath)
         assertEquals("50", sEngine.requestHistory.single().url.parameters["limit"])
+        val (disable, xEngine) = api("""{"address":"$address","disabled_by_owner":true}""")
+        assertTrue(disable.memeCopyDisable(endpoint, "t", address) is ApiResult.Success)
+        assertEquals(HttpMethod.Post, xEngine.requestHistory.single().method)
+        assertEquals("/v1/trading/meme/copy/wallets/$address/disable", xEngine.requestHistory.single().url.encodedPath)
+        assertTrue(disable.memeCopyDisable(endpoint, "t", "../x") is ApiResult.InvalidResponse)
+        assertEquals(1, xEngine.requestHistory.size)
         // A malformed answer is a failed read.
         assertTrue(api("""{"enabled":"yes","wallets":[]}""").first.memeCopyWallets(endpoint, "t") is ApiResult.InvalidResponse)
     }
