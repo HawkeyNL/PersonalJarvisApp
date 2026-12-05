@@ -5,7 +5,7 @@ import {createMemoryHistory, createRouter} from "vue-router";
 
 import {NAV, PAGES, REDIRECTS, ariaCurrent, buildRoutes} from "../src/navigation.ts";
 
-const VIEWS = ["home", "overview", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings"];
+const VIEWS = ["home", "overview", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "memecopy", "memecopywallet", "tasks", "context", "settings"];
 const stub = name => ({name, render: () => null});
 
 async function routerAt(path) {
@@ -103,7 +103,8 @@ test("exactly one sidebar entry is aria-current on every sidebar page", async ()
   const items = NAV.flatMap(s => s.items);
   for (const page of PAGES.filter(p => p.nav)) {
     // A lowercase UUID fits both the roadmap and the strategy id patterns.
-    const nav = (await routerAt(page.path.replace(/:conid\(.*\)/, "265598").replace(/:id\(.*\)/, "0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b"))).meta.nav;
+    const nav = (await routerAt(page.path.replace(/:conid\(.*\)/, "265598").replace(/:id\(.*\)/, "0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b")
+      .replace(/:address\(.*\)/, "So11111111111111111111111111111111111111112"))).meta.nav;
     const current = items.filter(i => ariaCurrent(i.id, nav) === "page").map(i => i.id);
     assert.deepEqual(current, [page.nav], page.path);
   }
@@ -134,6 +135,21 @@ test("memecoin strategy pages open under Memecoin by Core's id rule", async () =
   assert.equal(one.meta.nav, "memecoin");
   assert.equal(one.params.id, "a-survivor-momentum");
   assert.equal((await routerAt("/trading/memecoin/strategies/a_b")).matched.length, 0);
+});
+
+test("copy wallet pages open under Memecoin by a base58 address", async () => {
+  const list = await routerAt("/trading/memecoin/copy");
+  assert.equal(list.matched[0].components.default.name, "memecopy");
+  assert.equal(list.meta.nav, "memecoin");
+  const address = "So11111111111111111111111111111111111111112";
+  const one = await routerAt(`/trading/memecoin/copy/${address}`);
+  assert.equal(one.matched[0].components.default.name, "memecopywallet");
+  assert.equal(one.meta.nav, "memecoin");
+  assert.equal(one.params.address, address);
+  // Routes match case-insensitively, so the view checks the address again (isAddress).
+  for (const bad of ["short", `${address}x`.repeat(2), `${address.slice(0, 40)}/abc`]) {
+    assert.equal((await routerAt(`/trading/memecoin/copy/${bad}`)).matched.length, 0, bad);
+  }
 });
 
 test("Overview is the landing page and first sidebar entry; Chat has its own path", async () => {

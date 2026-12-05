@@ -2,10 +2,10 @@ import Foundation
 
 // Memecoin PAPER trader (/v1/trading/meme/*), as in desktop memecoin.ts and
 // memeStrategies.ts: the reads, their checks, the status wording and the outcomes of the
-// two tightening actions (pause entries, disable a strategy). It is a simulation: no
-// wallet, no signer, no execution path. Resuming and enabling need the Home Node or a
-// device signature on a Mac, so this app has neither. Required fields are checked
-// strictly and anything that is not "paper" fails closed.
+// two tightening actions (pause entries, disable a strategy), and the copy wallets (read
+// only). It is a simulation: no wallet, no signer, no execution path. Resuming and
+// enabling need the Home Node or a device signature on a Mac, so this app has neither.
+// Required fields are checked strictly and anything that is not "paper" fails closed.
 
 struct MemeOverview: Decodable {
     struct Agent: Decodable {
@@ -335,6 +335,97 @@ struct MemeAnswer: Decodable {
         paused = try? container.decodeIfPresent(Bool.self, forKey: .paused)
         strategy_id = try? container.decodeIfPresent(String.self, forKey: .strategy_id)
         enabled = try? container.decodeIfPresent(Bool.self, forKey: .enabled)
+    }
+}
+
+/// One copy wallet from GET /v1/trading/meme/copy/wallets. Codes Core may add later stay
+/// readable (shown as "Other (code)"); a value of the wrong type fails the whole read.
+struct MemeCopyWallet: Decodable {
+    let address: String
+    let source: String
+    let status: String
+    /// Set by the owner or by Claude's review (`changed_by` "claude"); only the owner clears it.
+    let disabled_by_owner: Bool
+    let drop_reason: String?
+    let score: String?
+    let round_trips: Int
+    let mints: Int
+    let active_days: Int
+    /// The leader's own round trips.
+    let median_hold_secs: Int?
+    let median_return_bps: Int?
+    /// Our paper copies of it.
+    let median_lateness_bps: Int?
+    let shadow_signals: Int
+    let net_pnl_usd: String?
+    let max_drawdown_usd: String?
+    let profit_factor: String?
+    let losing_streak: Int
+    let last_trade_at: String?
+    let scored_at: String?
+    let changed_at: String
+    let changed_by: String
+}
+
+/// The thresholds Core applies, so this app hard-codes none of them. Each may be absent.
+struct MemeCopyThresholds: Decodable {
+    struct Probation: Decodable {
+        let min_shadow_signals: Int?
+        let median_return_above_bps: Int?
+        let max_median_lateness_bps: Int?
+    }
+
+    struct Drop: Decodable {
+        /// Nil while copy is off.
+        let drawdown_usd: String?
+        let losing_streak: Int?
+    }
+
+    let min_leader_hold_secs: Int?
+    let probation: Probation?
+    let drop: Drop?
+}
+
+struct MemeCopyWallets: Decodable {
+    struct Budget: Decodable { let used: Int; let limit: Int; let throttled: Bool }
+
+    /// The paper profile has a `copy` section and the follower runs.
+    let enabled: Bool
+    let insider_gate_evaluated: Bool?
+    let budget: Budget?
+    let thresholds: MemeCopyThresholds?
+    let wallets: [MemeCopyWallet]
+}
+
+struct MemeCopySignal: Decodable {
+    let id: String
+    let wallet: String
+    let mint: String
+    let side: String
+    let leader_at: String
+    let detected_at: String
+    let fill_at: String?
+    let leader_price_usd: String
+    let our_price_usd: String?
+    let lateness_bps: Int?
+    let outcome: String
+    let skip_reason: String?
+    let trip_id: String?
+    let strategy_version: Int
+}
+
+struct MemeCopySignals: Decodable { let signals: [MemeCopySignal] }
+
+/// One copy wallet with its newest signals.
+struct MemeCopyWalletDetail: Decodable {
+    let wallet: MemeCopyWallet
+    let signals: [MemeCopySignal]
+
+    private enum Keys: String, CodingKey { case signals }
+
+    init(from decoder: Decoder) throws {
+        wallet = try MemeCopyWallet(from: decoder)
+        signals = try decoder.container(keyedBy: Keys.self).decode([MemeCopySignal].self, forKey: .signals)
     }
 }
 
@@ -978,4 +1069,173 @@ enum Memecoin {
         return nets.map { StrategyBar(strategy: $0.0, net: $0.1, share: top > 0 ? $0.1 / top : 0) }
             .sorted { $0.net != $1.net ? $0.net > $1.net : $0.strategy.id < $1.strategy.id }
     }
+}
+
+// MARK: - Copy wallets (desktop memeCopy.ts). Paper only: never added to net worth.
+
+extension Memecoin {
+    static let copyWalletsPath = "/v1/trading/meme/copy/wallets"
+    static let copySignalsPath = "/v1/trading/meme/copy/signals?limit=\(listLimit)"
+
+    /// Nil for anything that is not a wallet address, so nothing else reaches a path.
+    static func copyWalletPath(_ address: String) -> String? { isWalletAddress(address) ? "\(copyWalletsPath)/\(address)" : nil }
+
+    /// A Solana address as Core and client-core take it: base58, 32 to 44 characters.
+    static func isWalletAddress(_ value: String) -> Bool { (32...44).contains(value.count) && isMint(value) }
+
+    /// Core clamps basis points to its schema; this bound only keeps the arithmetic safe.
+    private static func bounded(_ value: Int?) -> Bool { value.map { abs($0) <= 100_000_000 } ?? true }
+    private static func optCode(_ value: String?) -> Bool { value.map { isCode($0) } ?? true }
+
+    static func valid(_ w: MemeCopyWallet) -> Bool {
+        isWalletAddress(w.address) && isCode(w.source) && isCode(w.status) && optCode(w.drop_reason) && optDec(w.score)
+            && counts(w.round_trips, w.mints, w.active_days, w.shadow_signals, w.losing_streak)
+            && bounded(w.median_hold_secs) && bounded(w.median_return_bps) && bounded(w.median_lateness_bps)
+            && optDec(w.net_pnl_usd) && optDec(w.max_drawdown_usd) && optDec(w.profit_factor)
+            && optTime(w.last_trade_at) && optTime(w.scored_at) && time(w.changed_at) && !w.changed_by.isEmpty && text(w.changed_by, 64)
+    }
+
+    static func valid(_ list: MemeCopyWallets) -> Bool {
+        if let b = list.budget, !counts(b.used, b.limit) { return false }
+        if let t = list.thresholds {
+            guard counts(t.min_leader_hold_secs ?? 0, t.probation?.min_shadow_signals ?? 0, t.probation?.max_median_lateness_bps ?? 0,
+                         t.drop?.losing_streak ?? 0),
+                  bounded(t.probation?.median_return_above_bps), optDec(t.drop?.drawdown_usd) else { return false }
+        }
+        return list.wallets.count <= 200 && list.wallets.allSatisfy(valid)
+    }
+
+    static func valid(_ s: MemeCopySignal) -> Bool {
+        !s.id.isEmpty && text(s.id, 128) && isWalletAddress(s.wallet) && isMint(s.mint) && isCode(s.side)
+            && time(s.leader_at) && time(s.detected_at) && optTime(s.fill_at) && dec(s.leader_price_usd) && optDec(s.our_price_usd)
+            && bounded(s.lateness_bps) && isCode(s.outcome) && optCode(s.skip_reason) && text(s.trip_id, 128) && s.strategy_version >= 0
+    }
+
+    static func valid(_ list: MemeCopySignals) -> Bool { list.signals.count <= 200 && list.signals.allSatisfy(valid) }
+
+    /// One wallet; also invalid when Core answers for another address.
+    static func valid(_ d: MemeCopyWalletDetail, address: String) -> Bool {
+        valid(d.wallet) && d.wallet.address == address && d.signals.count <= 200 && d.signals.allSatisfy(valid)
+    }
+
+    // MARK: Wording
+
+    struct Tag: Equatable { let label: String; let style: Badge.Style }
+
+    /// Where the wallet stands in Core's pipeline.
+    static func copyWalletStatus(_ w: MemeCopyWallet) -> Tag {
+        switch w.status {
+        case "followed": Tag(label: "Followed", style: .accent)
+        case "probation": Tag(label: "Probation · shadow", style: .neutral)
+        case "candidate": Tag(label: "Candidate", style: .neutral)
+        case "dropped": Tag(label: "Dropped", style: .neutral)
+        default: Tag(label: "Other (\(w.status))", style: .neutral)
+        }
+    }
+
+    /// Whether copying it is stopped by hand: by the owner, or by Claude's review.
+    static func copyWalletHold(_ w: MemeCopyWallet) -> Tag? {
+        guard w.disabled_by_owner else { return nil }
+        return Tag(label: w.changed_by == "claude" ? "Paused by Claude" : "Disabled by you", style: .negative)
+    }
+
+    /// Who made the wallet's last change, in words.
+    static func copyChangedBy(_ by: String) -> String {
+        switch by {
+        case "claude": "Claude"
+        case "profile": "Profile"
+        case "harvest": "Discovery"
+        case "score": "Daily scoring"
+        default: UUID(uuidString: by) != nil ? "You" : by
+        }
+    }
+
+    private static func oneDecimal(_ value: Double) -> String {
+        let text = String(format: "%.1f", value)
+        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+    }
+
+    /// "45 s", "12 min", "3.5 h", "2 d"; "—" when unknown.
+    static func holdText(_ secs: Int?) -> String {
+        guard let secs, secs >= 0 else { return Trading.dash }
+        if secs < 60 { return "\(secs) s" }
+        if secs < 3600 { return "\(Int((Double(secs) / 60).rounded())) min" }
+        if secs < 86_400 { return "\(oneDecimal(Double(secs) / 3600)) h" }
+        return "\(oneDecimal(Double(secs) / 86_400)) d"
+    }
+
+    /// Basis points as a signed percentage: "+1.5%", "−0.25%", "0%"; "—" when unknown.
+    static func signedBpsPct(_ bps: Int?) -> String {
+        guard let bps else { return Trading.dash }
+        return bps == 0 ? "0%" : (bps < 0 ? "−" : "+") + bpsPct(abs(bps))
+    }
+
+    /// One key figure; `limit` is Core's threshold for it, when Core sent one.
+    struct CopyFigure: Equatable {
+        let label: String
+        let value: String
+        let limit: String?
+        /// -1, 0 or 1 for a colour; the sign is also in `value`.
+        var sign: Int?
+    }
+
+    static func copyFigures(_ w: MemeCopyWallet, _ t: MemeCopyThresholds?) -> [CopyFigure] {
+        [
+            CopyFigure(label: "Shadow signals", value: Trading.formatDecimal(String(w.shadow_signals)),
+                       limit: t?.probation?.min_shadow_signals.map { "probation needs \(Trading.formatDecimal(String($0)))" }),
+            CopyFigure(label: "Round trips", value: Trading.formatDecimal(String(w.round_trips)), limit: nil),
+            CopyFigure(label: "Median hold", value: holdText(w.median_hold_secs), limit: t?.min_leader_hold_secs.map { "min \(holdText($0))" }),
+            CopyFigure(label: "Median lateness", value: signedBpsPct(w.median_lateness_bps),
+                       limit: t?.probation?.max_median_lateness_bps.map { "max \(bpsPct($0))" }),
+            CopyFigure(label: "Copy net", value: w.net_pnl_usd.map { usd($0, sign: true) } ?? Trading.dash, limit: nil,
+                       sign: Trading.sign(w.net_pnl_usd)),
+            CopyFigure(label: "Max drawdown", value: w.max_drawdown_usd.map { usd($0) } ?? Trading.dash,
+                       limit: t?.drop?.drawdown_usd.map { "drops at \(usd($0))" }),
+            CopyFigure(label: "Losing streak", value: Trading.formatDecimal(String(w.losing_streak)),
+                       limit: t?.drop?.losing_streak.map { "drops at \(Trading.formatDecimal(String($0)))" }),
+        ]
+    }
+
+    /// The figures in one line: "Shadow signals 4 (probation needs 10) · Round trips 12 · …".
+    static func copyFiguresText(_ figures: [CopyFigure]) -> String {
+        figures.map { "\($0.label) \($0.value)" + ($0.limit.map { " (\($0))" } ?? "") }.joined(separator: " · ")
+    }
+
+    /// The probation rule as Core states it; nil without thresholds.
+    static func copyProbationText(_ t: MemeCopyThresholds?) -> String? {
+        guard let p = t?.probation else { return nil }
+        var parts: [String] = []
+        if let n = p.min_shadow_signals { parts.append("at least \(Trading.formatDecimal(String(n))) shadow signals") }
+        if let r = p.median_return_above_bps { parts.append("a median return above \(signedBpsPct(r))") }
+        if let l = p.max_median_lateness_bps { parts.append("a median lateness of at most \(bpsPct(l))") }
+        return parts.isEmpty ? nil : "A wallet on probation is followed after " + parts.joined(separator: ", ") + "."
+    }
+
+    struct CopySignalView: Equatable { let side: String; let outcome: String; let reason: String }
+
+    static func copySignalView(_ s: MemeCopySignal) -> CopySignalView {
+        let side = switch s.side {
+        case "buy": "Buy"
+        case "sell": "Sell"
+        default: "Other (\(s.side))"
+        }
+        let outcome = switch s.outcome {
+        case "entered": "Copied"
+        case "shadow": "Shadow"
+        case "skipped": "Skipped"
+        default: "Other (\(s.outcome))"
+        }
+        return CopySignalView(side: side, outcome: outcome, reason: s.skip_reason.map { reasonLabel(copySkipReasons, $0) } ?? "")
+    }
+
+    /// "1,234 of 12,000 RPC calls today", plus " · throttled".
+    static func copyBudgetText(_ b: MemeCopyWallets.Budget) -> String {
+        "\(Trading.formatDecimal(String(b.used))) of \(Trading.formatDecimal(String(b.limit))) RPC calls today" + (b.throttled ? " · throttled" : "")
+    }
+
+    static let copyOffTitle = "Copy is off"
+    static let copyOffText = "The paper profile on the Home Node has no copy section, so no wallet is followed or copied. The list shows what Core stored."
+    static let copyInsiderText = "The insider gate is not evaluated yet: it passes every wallet."
+    static let copyEmptyText = "No copy wallets yet. With a copy section Core adds the owner's seed wallets and finds candidates once a day."
+    static let copyNoWalletText = "Core has no copy wallet with this address, or this Core has no copy wallets yet. Update Core on your Home Node."
 }

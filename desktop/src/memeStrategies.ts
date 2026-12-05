@@ -291,7 +291,7 @@ export function versionOwner(strategies: Strategy[], version: number | null): st
 
 /** What a `trading.meme.*` realtime event asks a page to reload. Only the
  *  type and the ids are read; the reload is the authority, never the event. */
-export type MemeHint = { kind: "strategy"; id: string } | { kind: "decision" } | { kind: "reconcile" };
+export type MemeHint = { kind: "strategy"; id: string } | { kind: "decision" } | { kind: "copy" } | { kind: "reconcile" };
 
 /** `connection.ready` asks for a full reload: hints sent while the socket
  *  was down are not replayed. */
@@ -303,6 +303,8 @@ export function memeHint(event: unknown): MemeHint | null {
     return isStrategyId(p.strategy_id) && isVersion(p.version) ? { kind: "strategy", id: p.strategy_id } : null;
   }
   if (event.type === "trading.meme.decision") return isText(p.id, 128) ? { kind: "decision" } : null;
+  // No fields: a copy wallet changed (scoring, or an owner disable or enable).
+  if (event.type === "trading.meme.copy_wallet_changed") return { kind: "copy" };
   return null;
 }
 

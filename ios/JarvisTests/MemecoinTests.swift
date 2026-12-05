@@ -683,4 +683,159 @@ final class MemeChartsTests: XCTestCase {
         XCTAssertEqual(bars.map(\.share), [1, 0.25, 0.25, -0.5])
         XCTAssertEqual(Memecoin.strategyBars([strategy("x", "-3"), strategy("y", "-1.5")]).map(\.share), [-0.5, -1])
     }
+
+    // MARK: Copy wallets (desktop meme-copy.test.mjs)
+
+    private let wallet = "So11111111111111111111111111111111111111112"
+    private let mint = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
+
+    private func json(_ object: Any) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ object: Any) -> T? { try? JSONDecoder().decode(type, from: json(object)) }
+
+    private func merged(_ base: [String: Any], _ overrides: [String: Any]) -> [String: Any] { base.merging(overrides) { $1 } }
+
+    private var copyWallet: [String: Any] {
+        ["address": wallet, "source": "owner", "status": "probation", "disabled_by_owner": false, "drop_reason": NSNull(),
+         "score": "12.5", "round_trips": 1234, "mints": 40, "active_days": 9, "median_hold_secs": 5400, "median_return_bps": 310,
+         "median_lateness_bps": -25, "shadow_signals": 4, "net_pnl_usd": "1.2", "max_drawdown_usd": "0.5", "profit_factor": "1.8",
+         "losing_streak": 2, "last_trade_at": "2026-11-01T09:00:00Z", "scored_at": "2026-11-01T04:00:00Z",
+         "changed_at": "2026-10-30T04:00:00Z", "changed_by": "score"]
+    }
+
+    private var thresholds: [String: Any] {
+        ["min_leader_hold_secs": 30,
+         "probation": ["min_shadow_signals": 10, "median_return_above_bps": 0, "max_median_lateness_bps": 800] as [String: Any],
+         "drop": ["drawdown_usd": "100", "losing_streak": 5, "rugged_mints": 2, "front_runs": 3] as [String: Any]]
+    }
+
+    private var copyList: [String: Any] {
+        ["enabled": true, "insider_gate_evaluated": false, "budget": ["used": 1234, "limit": 12000, "throttled": false] as [String: Any],
+         "thresholds": thresholds, "wallets": [copyWallet]]
+    }
+
+    private var copySignal: [String: Any] {
+        ["id": "s1", "wallet": wallet, "mint": mint, "side": "buy", "leader_at": "2026-11-01T09:00:00Z",
+         "detected_at": "2026-11-01T09:00:02Z", "fill_at": NSNull(), "leader_price_usd": "0.0012", "our_price_usd": NSNull(),
+         "lateness_bps": NSNull(), "outcome": "skipped", "skip_reason": "price_ran", "trip_id": NSNull(), "strategy_version": 7]
+    }
+
+    private func readCopy(_ object: [String: Any]) -> MemeCopyWallets? {
+        guard let value = decode(MemeCopyWallets.self, object), Memecoin.valid(value) else { return nil }
+        return value
+    }
+
+    func testCopyWalletListReadsCoresShapeToleratesUnknownAndMissingOptionalFields() throws {
+        let list = try XCTUnwrap(readCopy(copyList))
+        XCTAssertTrue(list.enabled)
+        XCTAssertEqual(list.thresholds?.probation?.max_median_lateness_bps, 800)
+        XCTAssertEqual(list.wallets.first?.median_lateness_bps, -25)
+        // Unknown fields and later codes are fine; optional fields may be absent or null.
+        let lean = copyWallet.filter { !["drop_reason", "score", "median_hold_secs", "median_return_bps", "median_lateness_bps",
+                                          "net_pnl_usd", "max_drawdown_usd", "profit_factor", "last_trade_at", "scored_at"].contains($0.key) }
+        let later = try XCTUnwrap(readCopy(["enabled": false, "future": [1], "wallets": [merged(lean, ["status": "retired", "future": "x"])]]))
+        XCTAssertNil(later.thresholds)
+        XCTAssertNil(later.budget)
+        XCTAssertNil(later.wallets[0].net_pnl_usd)
+        XCTAssertEqual(Memecoin.copyWalletStatus(later.wallets[0]), Memecoin.Tag(label: "Other (retired)", style: .neutral))
+        XCTAssertNotNil(readCopy(merged(copyList, ["budget": NSNull(), "thresholds": NSNull()])))
+        XCTAssertNotNil(readCopy(merged(copyList, ["thresholds": ["drop": ["drawdown_usd": NSNull()]]])))
+    }
+
+    func testCopyWalletListFailsClosedOnMalformedValues() {
+        for bad: [String: Any] in [
+            ["round_trips": "3"], ["round_trips": -1], ["address": "So1111111111111111111111111111111111111111O"],
+            ["address": "So111111111111111111111111111"], ["status": "Followed"], ["net_pnl_usd": "abc"],
+            ["changed_at": "yesterday"], ["changed_by": ""], ["disabled_by_owner": "no"], ["drop_reason": 3],
+        ] {
+            XCTAssertNil(readCopy(merged(copyList, ["wallets": [merged(copyWallet, bad)]])), "\(bad)")
+        }
+        XCTAssertNil(readCopy(copyList.filter { $0.key != "enabled" }))
+        XCTAssertNil(readCopy(merged(copyList, ["thresholds": merged(thresholds, ["drop": ["losing_streak": "5"]])])))
+        XCTAssertNil(readCopy(merged(copyList, ["thresholds": merged(thresholds, ["drop": ["drawdown_usd": "x"]])])))
+        XCTAssertNil(readCopy(merged(copyList, ["budget": ["used": -1, "limit": 1, "throttled": false] as [String: Any]])))
+        XCTAssertNil(readCopy(merged(copyList, ["wallets": Array(repeating: copyWallet, count: 201)])))
+    }
+
+    func testCopyWalletDetailIsOnlyTheAskedWallet() throws {
+        let object = merged(copyWallet, ["signals": [copySignal]])
+        let detail = try XCTUnwrap(decode(MemeCopyWalletDetail.self, object))
+        XCTAssertTrue(Memecoin.valid(detail, address: wallet))
+        XCTAssertEqual(detail.signals.count, 1)
+        XCTAssertFalse(Memecoin.valid(detail, address: mint))
+        XCTAssertNil(decode(MemeCopyWalletDetail.self, copyWallet))
+        let badSignal = try XCTUnwrap(decode(MemeCopyWalletDetail.self, merged(copyWallet, ["signals": [merged(copySignal, ["mint": "0x1"])]])))
+        XCTAssertFalse(Memecoin.valid(badSignal, address: wallet))
+    }
+
+    func testCopySignalsGuardAndView() throws {
+        let list = try XCTUnwrap(decode(MemeCopySignals.self, ["signals": [copySignal, merged(copySignal, ["id": "s2", "side": "sell",
+            "outcome": "entered", "skip_reason": NSNull(), "trip_id": "t1", "our_price_usd": "0.00125", "lateness_bps": 417])]] as [String: Any]))
+        XCTAssertTrue(Memecoin.valid(list))
+        XCTAssertEqual(Memecoin.copySignalView(list.signals[0]), Memecoin.CopySignalView(side: "Buy", outcome: "Skipped", reason: "Price moved up before our fill"))
+        XCTAssertEqual(Memecoin.copySignalView(list.signals[1]), Memecoin.CopySignalView(side: "Sell", outcome: "Copied", reason: ""))
+        let later = try XCTUnwrap(decode(MemeCopySignal.self, merged(copySignal, ["side": "swap", "outcome": "queued", "skip_reason": "future"])))
+        XCTAssertTrue(Memecoin.valid(later))
+        XCTAssertEqual(Memecoin.copySignalView(later), Memecoin.CopySignalView(side: "Other (swap)", outcome: "Other (queued)", reason: "Other (future)"))
+        for bad: [String: Any] in [["id": ""], ["wallet": "abc"], ["mint": "0x1"], ["leader_price_usd": "1e3"], ["strategy_version": -1]] {
+            XCTAssertFalse(decode(MemeCopySignal.self, merged(copySignal, bad)).map(Memecoin.valid) ?? false, "\(bad)")
+        }
+        XCTAssertNil(decode(MemeCopySignal.self, merged(copySignal, ["lateness_bps": "4"])))
+    }
+
+    func testCopyFiguresSitNextToCoresThresholds() throws {
+        let list = try XCTUnwrap(readCopy(copyList))
+        let w = list.wallets[0]
+        XCTAssertEqual(Memecoin.copyFiguresText(Memecoin.copyFigures(w, list.thresholds)),
+                       "Shadow signals 4 (probation needs 10) · Round trips 1,234 · Median hold 1.5 h (min 30 s) · Median lateness −0.25% (max 8%) · "
+                       + "Copy net +$1.20 · Max drawdown $0.50 (drops at $100.00) · Losing streak 2 (drops at 5)")
+        // Without thresholds the numbers stand alone; nothing is made up.
+        let bare = Memecoin.copyFigures(w, nil)
+        XCTAssertTrue(bare.allSatisfy { $0.limit == nil })
+        XCTAssertEqual(bare.map(\.sign), [nil, nil, nil, nil, 1, nil, nil])
+        XCTAssertEqual(Memecoin.copyProbationText(list.thresholds),
+                       "A wallet on probation is followed after at least 10 shadow signals, a median return above 0%, a median lateness of at most 8%.")
+        XCTAssertNil(Memecoin.copyProbationText(nil))
+        XCTAssertEqual(Memecoin.copyBudgetText(.init(used: 1234, limit: 12000, throttled: true)), "1,234 of 12,000 RPC calls today · throttled")
+        XCTAssertEqual(Memecoin.copyBudgetText(.init(used: 0, limit: 12000, throttled: false)), "0 of 12,000 RPC calls today")
+    }
+
+    func testCopyWordingStatusHoldAndUnits() throws {
+        let w = try XCTUnwrap(readCopy(copyList)).wallets[0]
+        XCTAssertEqual(Memecoin.copyWalletStatus(w), Memecoin.Tag(label: "Probation · shadow", style: .neutral))
+        XCTAssertNil(Memecoin.copyWalletHold(w))
+        let followed = try XCTUnwrap(readCopy(merged(copyList, ["wallets": [merged(copyWallet, ["status": "followed", "disabled_by_owner": true,
+                                                                                                "changed_by": "claude"])]])))
+        XCTAssertEqual(Memecoin.copyWalletStatus(followed.wallets[0]), Memecoin.Tag(label: "Followed", style: .accent))
+        XCTAssertEqual(Memecoin.copyWalletHold(followed.wallets[0]), Memecoin.Tag(label: "Paused by Claude", style: .negative))
+        let device = UUID().uuidString.lowercased()
+        let mine = try XCTUnwrap(readCopy(merged(copyList, ["wallets": [merged(copyWallet, ["disabled_by_owner": true, "changed_by": device])]])))
+        XCTAssertEqual(Memecoin.copyWalletHold(mine.wallets[0])?.label, "Disabled by you")
+        XCTAssertEqual(Memecoin.copyChangedBy(device), "You")
+        XCTAssertEqual(Memecoin.copyChangedBy("claude"), "Claude")
+        XCTAssertEqual(Memecoin.copyChangedBy("score"), "Daily scoring")
+        XCTAssertEqual(Memecoin.copyChangedBy("later"), "later")
+
+        XCTAssertEqual(([nil, -1, 0, 59, 60, 90, 3599, 3600, 5400, 86_400, 129_600] as [Int?]).map(Memecoin.holdText),
+                       ["—", "—", "0 s", "59 s", "1 min", "2 min", "60 min", "1 h", "1.5 h", "1 d", "1.5 d"])
+        XCTAssertEqual(([nil, 0, 150, -25, 800] as [Int?]).map(Memecoin.signedBpsPct), ["—", "0%", "+1.5%", "−0.25%", "+8%"])
+    }
+
+    func testCopyPathsAndTheRealtimeHint() throws {
+        XCTAssertEqual(Memecoin.copyWalletsPath, "/v1/trading/meme/copy/wallets")
+        XCTAssertEqual(Memecoin.copySignalsPath, "/v1/trading/meme/copy/signals?limit=50")
+        XCTAssertEqual(Memecoin.copyWalletPath(wallet), "/v1/trading/meme/copy/wallets/\(wallet)")
+        for bad in ["", "../disable", "So11111111111111111111111111111111111111112/disable", "So111111111111111111111111111", String(repeating: "1", count: 45)] {
+            XCTAssertNil(Memecoin.copyWalletPath(bad), bad)
+        }
+        XCTAssertTrue(RealtimeEvent.knownTypes.contains("trading.meme.copy_wallet_changed"))
+        XCTAssertTrue(RealtimeEvent.hintTypes.contains("trading.meme.copy_wallet_changed"))
+        for payload: [String: Any] in [[:], ["id": 5, "run": "x"]] {
+            let event = try JSONDecoder().decode(RealtimeEvent.self, from: json([
+                "protocol": 1, "epoch": UUID().uuidString, "sequence": 2, "event_id": UUID().uuidString,
+                "type": "trading.meme.copy_wallet_changed", "payload": payload,
+            ] as [String: Any]))
+            XCTAssertEqual(event.type, "trading.meme.copy_wallet_changed")
+        }
+    }
 }
