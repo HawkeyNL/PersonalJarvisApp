@@ -264,7 +264,7 @@ const plural = (n: number, one: string, many: string) => `${formatDecimal(String
           <span class="badge" :class="agent.tone"><span class="dot" aria-hidden="true"></span>{{ agent.label }}<template v-if="agent.until"> until <time :datetime="agent.until">{{ asOfText(agent.until, now) }}</time></template></span>
         </div>
         <p class="t-sm t-2">{{ agent.detail }}</p>
-        <p class="t-sm"><RouterLink to="/trading/memecoin/strategies">Strategies and Claude's decisions</RouterLink></p>
+        <p class="t-sm"><RouterLink to="/trading/memecoin/strategies">Strategies and Claude's decisions</RouterLink> · <RouterLink to="/trading/memecoin/copy">Copy wallets</RouterLink></p>
       </section>
 
 

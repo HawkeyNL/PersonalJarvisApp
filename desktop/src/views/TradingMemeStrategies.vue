@@ -45,8 +45,8 @@ const barsSummary = computed(() => {
 const strategiesSoon = coalesce(reloadStrategies);
 const decisionsSoon = coalesce(() => Promise.all([reloadDecisions(), reloadOverview()]).then(() => {}));
 onMemeHint((hint) => {
-  if (hint.kind !== "decision") void strategiesSoon();
-  if (hint.kind !== "strategy") void decisionsSoon();
+  if (hint.kind === "strategy" || hint.kind === "reconcile") void strategiesSoon();
+  if (hint.kind === "decision" || hint.kind === "reconcile") void decisionsSoon();
 });
 
 function refresh(): void {

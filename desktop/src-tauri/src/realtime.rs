@@ -132,6 +132,7 @@ mod tests {
                 serde_json::json!({ "strategy_id": "b-base", "version": 7, "enabled": false }),
             ),
             ("trading.meme.decision", serde_json::json!({ "id": "d1" })),
+            ("trading.meme.copy_wallet_changed", serde_json::json!({})),
             (
                 "roadmap.changed",
                 serde_json::json!({ "id": "r1", "revision": 3 }),

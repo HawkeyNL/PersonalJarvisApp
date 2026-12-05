@@ -49,11 +49,11 @@ struct RealtimeEvent: Decodable {
         "connection.ready", "conversation.created", "conversation.updated", "conversation.deleted",
         "message.created", "assistant.started", "assistant.delta", "assistant.completed", "assistant.failed",
         "voice.owner_changed", "voice.started", "voice.stopped", "voice.failed",
-        "memory.changed",
+        "memory.changed", "trading.meme.copy_wallet_changed",
     ]
     /// Known types whose payload is never read: a hint to reload, so a payload this build
     /// cannot read never fails the event.
-    static let hintTypes: Set<String> = ["memory.changed"]
+    static let hintTypes: Set<String> = ["memory.changed", "trading.meme.copy_wallet_changed"]
     private enum CodingKeys: String, CodingKey { case `protocol`, epoch, sequence, event_id, type, payload }
 
     /// A newer Core may add event types. Their payload fields can reuse names with

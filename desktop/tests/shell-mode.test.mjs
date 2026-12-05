@@ -6,7 +6,7 @@ import {createMemoryHistory, createRouter} from "vue-router";
 import {PAGES, buildRoutes} from "../src/navigation.ts";
 import {SETUP_PATH, landsOnOverview, latestWins, onboardingStep, shellGuard, shellMode} from "../src/shellMode.ts";
 
-const VIEWS = ["home", "agents", "integrations", "health", "memory", "trading", "desk", "stocks", "stock", "positions", "memecoin", "memestrategies", "memestrategy", "tasks", "context", "settings", "overview"];
+const VIEWS = ["home", "agents", "integrations", "health", "memory", "trading", "desk", "stocks", "stock", "positions", "memecoin", "memestrategies", "memestrategy", "memecopy", "memecopywallet", "tasks", "context", "settings", "overview"];
 const stub = name => ({name, render: () => null});
 
 function guardedRouter(read) {

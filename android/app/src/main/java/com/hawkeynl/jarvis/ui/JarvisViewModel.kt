@@ -194,6 +194,10 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
     /** Bumped on Core's `memory.changed` hint and on every realtime (re)connect: the Memory page
      *  reads its facts again. */
     val memoryHints: StateFlow<Int> = _memoryHints.asStateFlow()
+    private val _copyWalletHints = MutableStateFlow(0)
+    /** Bumped on Core's `trading.meme.copy_wallet_changed` hint and on every realtime (re)connect:
+     *  the copy wallet pages read again. */
+    val copyWalletHints: StateFlow<Int> = _copyWalletHints.asStateFlow()
 
     init {
         container.localSpeech.rate = _state.value.voiceRate
@@ -1019,6 +1023,7 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
             if (_state.value.endpoint != endpoint || _state.value.locked || !_state.value.authenticated) return@start
             if (passesToSpeech(_state.value.listening, event.type)) speech.event(event)
             if (com.hawkeynl.jarvis.network.Memory.isHint(event.type)) _memoryHints.update { it + 1 }
+            if (com.hawkeynl.jarvis.network.isCopyWalletHint(event.type)) _copyWalletHints.update { it + 1 }
             if (event.type == "connection.ready") {
                 val recovered = container.realtime.recover(endpoint, pending.requests())
                 if (_state.value.endpoint != endpoint || _state.value.locked || !_state.value.authenticated) return@start

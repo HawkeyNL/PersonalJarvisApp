@@ -1,9 +1,11 @@
 import Charts
 import SwiftUI
+import UIKit
 
 // Memecoin pot (desktop TradingMemecoin.vue, TradingMemeStrategies.vue,
-// TradingMemeStrategy.vue): Core's PAPER trader. Read-only apart from two tightening
-// actions, each behind a confirmation: pause new paper entries, and disable one strategy.
+// TradingMemeStrategy.vue, TradingMemeCopy*.vue): Core's PAPER trader. Read-only apart from
+// two tightening actions, each behind a confirmation: pause new paper entries, and disable
+// one strategy. The copy wallet pages are read-only.
 // It is a simulation with no wallet; nothing here may suggest real money. Claude's text is
 // shown as plain text, never as Markdown.
 
@@ -293,6 +295,7 @@ struct MemecoinPage: View {
     @State private var sending = false
     @State private var outcome: Memecoin.Outcome?
     @State private var strategies = false
+    @State private var copyWallets = false
     @State private var now = Date()
     /// Reads already in flight must not overwrite newer answers.
     @State private var loads = 0
@@ -368,6 +371,7 @@ struct MemecoinPage: View {
             """)
         }
         .navigationDestination(isPresented: $strategies) { MemeStrategiesPage(model: model) }
+        .navigationDestination(isPresented: $copyWallets) { MemeCopyWalletsPage(model: model) }
         .refreshable { await load() }
         // Load once, then follow the trader's 60 s tick while the page is on screen, the app
         // is in the foreground and unlocked. Coming back refreshes once in the background.
@@ -437,6 +441,7 @@ struct MemecoinPage: View {
                           badge: Badge(text: agent.label + (agent.until.map { " until \(Trading.asOfText($0, now: now))" } ?? ""), style: agent.style))
             tradingNote(agent.detail)
             PanelButton(title: "Strategies and Claude's decisions") { strategies = true }
+            PanelButton(title: "Copy wallets") { copyWallets = true }
         }
         if let report = data.report { reportContent(report) }
     }
@@ -971,5 +976,269 @@ private struct MemeStrategyPage: View {
         let result = await model.coreRead(path, as: MemeStrategyDetail.self).checked { Memecoin.valid($0, id: id) }
         guard !Task.isCancelled, mine == loads else { return }
         detail = result
+    }
+}
+
+// MARK: - Copy wallets
+
+/// Copies a full public address to this device only (no Universal Clipboard). Nothing is
+/// looked up anywhere else: there is no explorer link.
+private struct CopyAddressButton: View {
+    let address: String
+    @State private var copied = false
+
+    var body: some View {
+        Button(copied ? "Copied" : "Copy address") {
+            UIPasteboard.general.setItems([["public.utf8-plain-text": address]], options: [.localOnly: true])
+            copied = true
+            AccessibilityNotification.Announcement("Copied").post()
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        }
+        .buttonStyle(JVButtonStyle(kind: .quiet, size: .small))
+        .accessibilityLabel(Text(verbatim: "Copy the full address of wallet \(Memecoin.shortMint(address))"))
+    }
+}
+
+/// A failed reload over shown data: the data stays, this line says it may be old.
+private func staleText<Value>(_ quiet: Availability<Value>) -> String {
+    "Could not refresh, so this is the last answer. \(Memecoin.failureText(failure(quiet)))"
+}
+
+/// One copy signal: side and token, Core's outcome, our lateness and why it was skipped.
+private func copySignalRow(_ s: MemeCopySignal, showWallet: Bool, now: Date) -> some View {
+    let view = Memecoin.copySignalView(s)
+    return MemeRow(title: "\(view.side) \(Memecoin.shortMint(s.mint))",
+                   badge: Badge(text: view.outcome, style: s.outcome == "entered" ? .accent : .neutral, dot: false),
+                   value: s.lateness_bps.map { "late \(Memecoin.signedBpsPct($0))" } ?? Trading.dash,
+                   detail: [Trading.asOfText(s.detected_at, now: now), showWallet ? "wallet \(Memecoin.shortMint(s.wallet))" : "", view.reason,
+                            "leader \(Memecoin.usd(s.leader_price_usd))", s.our_price_usd.map { "ours \(Memecoin.usd($0))" } ?? "",
+                            "strategy version \(s.strategy_version)"]
+                       .filter { !$0.isEmpty }.joined(separator: " · "))
+}
+
+/// Paper copy trading: the wallets Core follows, tries out or dropped, with Core's own
+/// thresholds next to their numbers, and the newest copy signals. Read-only.
+private struct MemeCopyWalletsPage: View {
+    @ObservedObject var model: JarvisAppModel
+    @State private var wallets: Availability<MemeCopyWallets> = .loading
+    @State private var signals: Availability<MemeCopySignals> = .loading
+    @State private var walletsQuiet: Availability<MemeCopyWallets>?
+    @State private var signalsQuiet: Availability<MemeCopySignals>?
+    @State private var open: String?
+    @State private var now = Date()
+    @State private var loads = 0
+
+    var body: some View {
+        PageScaffold(title: "Copy wallets", subtitle: "Memecoin paper copy trading · no wallet, no orders") {
+            Badge(text: "Paper", dot: false)
+            if let list = wallets.value { follower(list) }
+            MemeSection(title: "Wallets · dropped last", source: wallets, what: "copy wallets", retry: load) { list in
+                if let walletsQuiet { tradingNote(staleText(walletsQuiet)) }
+                if list.wallets.isEmpty {
+                    tradingNote(Memecoin.copyEmptyText)
+                } else {
+                    MemeList(count: list.wallets.count) { index in walletRow(list.wallets[index], list.thresholds) }
+                    tradingNote("Copy net, drawdown and losing streak are our simulated paper copies of the wallet, never added to net worth. Hold is the wallet's own median hold.")
+                }
+            }
+            MemeSection(title: "Recent copy signals · newest 50", source: signals, what: "copy signals", retry: load) { list in
+                if let signalsQuiet { tradingNote(staleText(signalsQuiet)) }
+                if list.signals.isEmpty {
+                    tradingNote("No copy signals yet.")
+                } else {
+                    MemeList(count: list.signals.count) { index in copySignalRow(list.signals[index], showWallet: true, now: now) }
+                }
+            }
+        }
+        .navigationDestination(item: $open) { address in MemeCopyWalletPage(model: model, address: address) }
+        .refreshable { await load() }
+        .task { await load() }
+        // Core's copy_wallet_changed hint and every realtime (re)connect reload the lists.
+        .onChange(of: model.copyWalletHints) { _, _ in Task { await load() } }
+    }
+
+    private func follower(_ list: MemeCopyWallets) -> some View {
+        card {
+            TitleBadgeRow(title: list.enabled ? "Copy follower" : Memecoin.copyOffTitle,
+                          badge: Badge(text: list.enabled ? "On · paper" : "Off", style: list.enabled ? .accent : .neutral))
+            if !list.enabled { tradingNote(Memecoin.copyOffText) }
+            if let budget = list.budget { tradingNote(Memecoin.copyBudgetText(budget)) }
+            if let rule = Memecoin.copyProbationText(list.thresholds) { tradingNote(rule) }
+            if list.insider_gate_evaluated != true { tradingNote(Memecoin.copyInsiderText) }
+        }
+    }
+
+    private func walletRow(_ w: MemeCopyWallet, _ thresholds: MemeCopyThresholds?) -> some View {
+        let status = Memecoin.copyWalletStatus(w)
+        let hold = Memecoin.copyWalletHold(w)
+        return VStack(alignment: .leading, spacing: JV.Space.xs) {
+            Button { open = w.address } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: JV.Space.xs) {
+                        Text(verbatim: Memecoin.shortMint(w.address)).font(JV.mono(14, .medium)).foregroundStyle(JV.textPrimary)
+                        Spacer(minLength: 4)
+                        Text(verbatim: "net \(w.net_pnl_usd.map { Memecoin.usd($0, sign: true) } ?? Trading.dash)")
+                            .font(JV.number(14, .medium)).foregroundStyle(signColor(w.net_pnl_usd))
+                    }
+                    HStack(spacing: JV.Space.xs) {
+                        Badge(text: status.label, style: status.style)
+                        if let hold { Badge(text: hold.label, style: hold.style) }
+                    }
+                    Text(verbatim: Memecoin.copyFiguresText(Memecoin.copyFigures(w, thresholds))
+                         + " · \(Memecoin.copyChangedBy(w.changed_by)) · \(Trading.asOfText(w.changed_at, now: now))")
+                        .font(JV.font(12, relativeTo: .caption)).foregroundStyle(JV.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(Text("Opens the wallet's numbers and signals"))
+            }
+            .buttonStyle(.plain)
+            CopyAddressButton(address: w.address)
+        }
+        .padding(.horizontal, JV.Space.md)
+        .padding(.vertical, 10)
+    }
+
+    private func load() async {
+        loads += 1
+        let mine = loads
+        now = Date()
+        async let list = model.coreRead(Memecoin.copyWalletsPath, as: MemeCopyWallets.self)
+        async let log = model.coreRead(Memecoin.copySignalsPath, as: MemeCopySignals.self)
+        let (a, b) = (await list.checked(Memecoin.valid), await log.checked(Memecoin.valid))
+        guard !Task.isCancelled, mine == loads else { return }
+        let one = Memecoin.settle(wallets, a, background: false)
+        wallets = one.state
+        walletsQuiet = one.quiet
+        let two = Memecoin.settle(signals, b, background: false)
+        signals = two.state
+        signalsQuiet = two.quiet
+    }
+}
+
+/// One copy wallet: its numbers next to Core's thresholds, where it stands, and its newest
+/// copy signals. Read-only.
+private struct MemeCopyWalletPage: View {
+    @ObservedObject var model: JarvisAppModel
+    let address: String
+    @State private var detail: Availability<MemeCopyWalletDetail> = .loading
+    @State private var quiet: Availability<MemeCopyWalletDetail>?
+    /// The list read, for Core's thresholds and whether copy is on.
+    @State private var list: Availability<MemeCopyWallets> = .loading
+    @State private var now = Date()
+    @State private var loads = 0
+
+    /// What each figure measures, shown under it.
+    private static let notes = [
+        "Shadow signals": "since its probation began", "Round trips": "the wallet's own", "Median hold": "the wallet's own",
+        "Median lateness": "our price against the wallet's", "Copy net": "paper, our copies", "Max drawdown": "paper, our copies",
+        "Losing streak": "paper, our copies",
+    ]
+
+    var body: some View {
+        let w = detail.value?.wallet
+        PageScaffold(title: Memecoin.shortMint(address), subtitle: "Copy wallet · paper simulation") {
+            HStack(spacing: JV.Space.xs) {
+                if let w {
+                    let status = Memecoin.copyWalletStatus(w)
+                    Badge(text: status.label, style: status.style)
+                    if let hold = Memecoin.copyWalletHold(w) { Badge(text: hold.label, style: hold.style) }
+                }
+                Badge(text: "Paper", dot: false)
+            }
+            CopyAddressButton(address: address)
+            if let l = list.value, !l.enabled { JobNotice(text: "\(Memecoin.copyOffTitle). \(Memecoin.copyOffText)") }
+            switch detail {
+            case .loading:
+                LoadingState(label: "Loading the copy wallet", rows: 2)
+            case .unsupported:
+                UnavailableState(title: "Could not load this copy wallet", kind: .error, detail: Memecoin.copyNoWalletText,
+                                 symbol: "bitcoinsign.circle", action: UnavailableState.Action(label: "Try again", run: load))
+            case let .error(reason):
+                UnavailableState(title: "Could not load this copy wallet", kind: .error, detail: Memecoin.failureText(reason),
+                                 symbol: "bitcoinsign.circle", action: UnavailableState.Action(label: "Try again", run: load))
+            case let .ok(value):
+                content(value)
+            }
+        }
+        .refreshable { await load() }
+        .task { await load() }
+        .onChange(of: model.copyWalletHints) { _, _ in Task { await load() } }
+    }
+
+    @ViewBuilder private func content(_ d: MemeCopyWalletDetail) -> some View {
+        let w = d.wallet
+        if let quiet { tradingNote(staleText(quiet)) }
+        if w.disabled_by_owner {
+            JobNotice(text: w.changed_by == "claude"
+                      ? "Claude's daily review paused this wallet: none of its swaps are copied. Only you can enable it again."
+                      : "You disabled this wallet: none of its swaps are copied. It stays disabled until you enable it again.",
+                      style: .negative)
+        }
+        KpiGrid(kpis: Memecoin.copyFigures(w, list.value?.thresholds).map { f in
+            Kpi(label: f.label, value: f.value, color: f.sign == nil ? JV.textPrimary : signColor(w.net_pnl_usd),
+                detail: [Self.notes[f.label], f.limit].compactMap { $0 }.joined(separator: " · "))
+        })
+        card {
+            ForEach(Array(facts(w).enumerated()), id: \.offset) { _, fact in
+                HStack(alignment: .firstTextBaseline, spacing: JV.Space.sm) {
+                    Text(verbatim: fact.0).font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                    Spacer(minLength: 4)
+                    Text(verbatim: fact.1).font(JV.mono(13)).foregroundStyle(JV.textPrimary).multilineTextAlignment(.trailing)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        ListSection(title: "Recent copy signals · newest 20") {
+            if d.signals.isEmpty {
+                tradingNote("No copy signals for this wallet in the last 90 days.")
+            } else {
+                MemeList(count: d.signals.count) { index in copySignalRow(d.signals[index], showWallet: false, now: now) }
+            }
+        }
+    }
+
+    private func facts(_ w: MemeCopyWallet) -> [(String, String)] {
+        var rows = [("Status", Memecoin.copyWalletStatus(w).label)]
+        if let reason = w.drop_reason { rows.append(("Dropped because", Memecoin.reasonLabel(Memecoin.copyDropReasons, reason))) }
+        rows += [
+            ("Source", Memecoin.reasonLabel(Memecoin.copyWalletSources, w.source)),
+            ("Score", Trading.formatDecimal(w.score, maxPlaces: 2)),
+            ("Median return (wallet)", Memecoin.signedBpsPct(w.median_return_bps)),
+            ("Profit factor", Trading.formatDecimal(w.profit_factor, places: 2)),
+            ("Active days", Trading.formatDecimal(String(w.active_days))),
+            ("Tokens traded", Trading.formatDecimal(String(w.mints))),
+            ("Last trade", w.last_trade_at.map { Trading.asOfText($0, now: now) } ?? Trading.dash),
+            ("Scored", w.scored_at.map { Trading.asOfText($0, now: now) } ?? Trading.dash),
+            ("Last change", "\(Memecoin.copyChangedBy(w.changed_by)) · \(Trading.asOfText(w.changed_at, now: now))"),
+        ]
+        return rows
+    }
+
+    private func load() async {
+        guard let path = Memecoin.copyWalletPath(address) else { detail = .unsupported; return }
+        loads += 1
+        let mine = loads
+        now = Date()
+        async let one = model.coreRead(path, as: MemeCopyWalletDetail.self)
+        async let all = model.coreRead(Memecoin.copyWalletsPath, as: MemeCopyWallets.self)
+        let a = await one.checked { Memecoin.valid($0, address: address) }
+        let b = await all.checked(Memecoin.valid)
+        guard !Task.isCancelled, mine == loads else { return }
+        if case .unsupported = a {
+            // Gone from Core (a discovered wallet is removed after failing its gates).
+            detail = a
+            quiet = nil
+        } else {
+            let out = Memecoin.settle(detail, a, background: false)
+            detail = out.state
+            quiet = out.quiet
+        }
+        if b.value != nil || list.value == nil { list = b }
     }
 }
