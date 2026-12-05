@@ -409,13 +409,19 @@ fn read_only_route(path: &str) -> bool {
 }
 
 /// Approve routes that only native code may call, with a signature it made,
-/// and the memecoin strategy enable routes (challenge and signed enable),
+/// and the memecoin strategy and copy wallet enable routes (challenge and
+/// signed enable),
 /// matched on non-empty segments so extra slashes do not slip past.
 fn native_only_route(path: &str) -> bool {
     let route = path.split('?').next().unwrap_or(path);
     let segments: Vec<&str> = route.split('/').filter(|s| !s.is_empty()).collect();
     if segments.starts_with(&["v1", "trading", "meme", "strategies"])
         && segments.get(5) == Some(&"enable")
+    {
+        return true;
+    }
+    if segments.starts_with(&["v1", "trading", "meme", "copy", "wallets"])
+        && segments.get(6) == Some(&"enable")
     {
         return true;
     }
@@ -1002,6 +1008,7 @@ pub fn run() {
             approvals::auth_approve_agent,
             approvals::auth_sign_account_approval,
             approvals::meme_enable_strategy,
+            approvals::meme_enable_copy_wallet,
             model_control::set_model_enabled,
             model_control::set_model_routing,
             auth_remember_enrolled_device,
@@ -1364,6 +1371,9 @@ mod tests {
             "/v1/trading/meme/strategies/a-survivor-momentum/enable?x=1",
             "/v1/trading/meme/strategies//a-survivor-momentum//enable/challenge",
             "/v1/trading//meme/strategies/x/enable",
+            "/v1/trading/meme/copy/wallets/So11111111111111111111111111111111111111112/enable",
+            "/v1/trading/meme/copy/wallets/So11111111111111111111111111111111111111112/enable/challenge",
+            "/v1/trading/meme/copy/wallets//So11111111111111111111111111111111111111112/enable?x=1",
         ] {
             assert!(native_only_route(path), "{path}");
         }

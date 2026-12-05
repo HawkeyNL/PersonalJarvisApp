@@ -12,6 +12,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import com.hawkeynl.jarvis.security.AgentApprovalService
+import com.hawkeynl.jarvis.security.CopyWalletEnableService
 import com.hawkeynl.jarvis.auth.EnrollmentService
 import com.hawkeynl.jarvis.security.BiometricAvailability
 import com.hawkeynl.jarvis.security.BiometricNotRecognisedException
@@ -89,6 +90,13 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    private val copyWalletEnable by lazy {
+        CopyWalletEnableService(
+            container.api, container.sessions, { container.settings.endpoint.first() }, container.identity, container.approvals,
+            { !viewModel.state.value.locked && viewModel.state.value.authenticated },
+        )
+    }
+
     private suspend fun authenticatePairing(reason: String): Boolean =
         strongBiometric("Pairing request", reason) is BiometricResult.Authenticated
 
@@ -151,6 +159,7 @@ class MainActivity : FragmentActivity() {
                     pairingApprovals = pairingApprovals,
                     unlockApprovals = unlockApprovals,
                     agentApprovals = agentApprovals,
+                    copyWalletEnable = copyWalletEnable,
                 )
             }
         }

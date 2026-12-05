@@ -674,6 +674,37 @@ actor AuthService {
         guard result.action == item.action else { throw JarvisAPIError.rejected(status: 503, message: "Core did not confirm the approval.") }
     } }
 
+    /// Enable a memecoin copy wallet the owner disabled: Core's single-use challenge, checked
+    /// to be for this wallet before any prompt, then one Face ID / Touch ID prompt naming it
+    /// and the device signature over client-core `meme_copy_wallet_enable_message`.
+    /// `unlocked` is checked again once the prompt is done. Every refusal is worded here.
+    func enableMemeCopyWallet(_ address: String, unlocked: @Sendable () async -> Bool = { true }) async throws { try await exclusive {
+        guard Memecoin.isWalletAddress(address) else { throw JarvisAPIError.invalidConfiguration }
+        let binding = await api.binding()
+        guard let token = try await credentials.session()?.token,
+              let device = try await credentials.deviceId() else { throw JarvisAPIError.unauthorized }
+        let challenge: MemeCopyEnableChallenge
+        do { challenge = try await api.memeCopyEnableChallenge(address: address, token: token, expectedBinding: binding) }
+        catch { throw Memecoin.copyEnableError(error, enabling: false) }
+        try Memecoin.checkCopyEnableChallenge(challenge, address: address)
+        // Built once before prompting, so a malformed challenge never prompts.
+        _ = try DeviceIdentityStore.memeCopyWalletEnableMessage(address: address, nonceHex: challenge.nonce, deviceId: device)
+        let context = try await requireBiometric("Enable copying paper wallet \(Memecoin.shortMint(address))")
+        defer { context.invalidate() }
+        guard await unlocked(), await api.binding() == binding, try await credentials.session()?.token == token,
+              try await credentials.deviceId() == device else {
+            throw JarvisAPIError.rejected(status: 409, message: "Session changed or Jarvis locked; nothing was enabled.")
+        }
+        try Task.checkCancellation()
+        let signature = try await identity.signMemeCopyWalletEnable(address: address, nonceHex: challenge.nonce, deviceId: device, context: context)
+        let answer: MemeAnswer
+        do { answer = try await api.enableMemeCopyWallet(address: address, signature: signature, token: token, expectedBinding: binding) }
+        catch { throw Memecoin.copyEnableError(error, enabling: true) }
+        guard answer.address == address, answer.disabled_by_owner == false else {
+            throw JarvisAPIError.rejected(status: 502, message: "Core answered, but did not confirm the enable. Reload to check it.")
+        }
+    } }
+
     /// Deny a pending agent action, re-read by id and gated on Face ID / Touch ID; `unlocked`
     /// is checked again after the prompt. Also offered for actions this app cannot show.
     /// The prompt guards the phone UI; Core deny is unsigned by design: any owner session

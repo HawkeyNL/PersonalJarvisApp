@@ -342,6 +342,16 @@ final class JarvisAppModel: ObservableObject {
         try await ownerWrite { try await self.chat.disableMemeStrategy(id) }
     }
 
+    func disableMemeCopyWallet(_ address: String) async throws -> MemeAnswer {
+        try await ownerWrite { try await self.chat.disableMemeCopyWallet(address) }
+    }
+
+    /// Enable a copy wallet again: Core's challenge, Face ID / Touch ID, this device's signature.
+    func enableMemeCopyWallet(_ address: String) async throws {
+        guard isAuthenticated, lockState == .unlocked else { throw JarvisAPIError.unauthorized }
+        try await auth.enableMemeCopyWallet(address, unlocked: stillUnlocked)
+    }
+
     /// Pairing decisions sign or deny only after Face ID / Touch ID on this device.
     func approvePairing(_ item: PairingApprovalItem) async throws {
         guard isAuthenticated, lockState == .unlocked else { throw JarvisAPIError.unauthorized }

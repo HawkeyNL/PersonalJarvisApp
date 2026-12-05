@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  COPY_LIMITS, NO_THRESHOLDS, budgetText, copyChangedBy, copyFigures, copySignalView, copyWalletHold, copyWalletStatus, holdText, isAddress,
+  COPY_LIMITS, NO_THRESHOLDS, budgetText, canDisable, copyEnableNotes, sendCopyDisable, copyChangedBy, copyFigures, copySignalView, copyWalletHold, copyWalletStatus, holdText, isAddress,
   readCopySignals, readCopyWallet, readCopyWallets, signedBpsPct, thresholdsText,
 } from "../src/memeCopy.ts";
 import { memeHint } from "../src/memeStrategies.ts";
@@ -191,4 +191,47 @@ test("a copy wallet change is a reload hint with no fields read", () => {
   assert.deepEqual(memeHint({ type: "trading.meme.copy_wallet_changed", payload: {} }), { kind: "copy" });
   assert.deepEqual(memeHint({ type: "trading.meme.copy_wallet_changed", payload: { address: ADDRESS } }), { kind: "copy" });
   assert.equal(memeHint({ type: "trading.meme.copy_wallet_changed" }), null);
+});
+
+test("disable is offered for every wallet the owner has not disabled, copy on or off", () => {
+  const read = (extra, top = {}) => readCopyWallets(list({ wallets: [row(extra)], ...top })).wallets[0];
+  assert.equal(canDisable(read({})), true);
+  assert.equal(canDisable(read({}, { enabled: false })), true);
+  assert.equal(canDisable(read({ status: "dropped", drop_reason: "inactive" })), true);
+  assert.equal(canDisable(read({ disabled_by_owner: true })), false);
+});
+
+test("the enable card says enable never promotes, and who paused it", () => {
+  const read = (extra) => readCopyWallets(list({ wallets: [row({ disabled_by_owner: true, changed_by: "6f1c2a9e-0b7d-4f43-9d58-1a2b3c4d5e6f", ...extra })] })).wallets[0];
+  for (const status of ["followed", "probation"]) {
+    const notes = copyEnableNotes(read({ status }));
+    assert.match(notes[0], /never promotes/);
+    assert.match(notes[1], /probation again in shadow mode/);
+    assert.equal(notes.length, 2);
+  }
+  assert.equal(copyEnableNotes(read({ status: "candidate" }))[1], "It stays a candidate.");
+  assert.match(copyEnableNotes(read({ status: "dropped", drop_reason: "inactive" }))[1], /never brings a dropped wallet back/);
+  assert.match(copyEnableNotes(read({ status: "graduated" }))[1], /keeps the status/);
+  const paused = copyEnableNotes(read({ status: "probation", changed_by: "claude" }));
+  assert.match(paused[2], /Claude paused this wallet\. Only you can resume it, here/);
+});
+
+test("disable outcomes say when, and whether it holds", async () => {
+  const at = () => new Date("2026-12-05T10:11:12Z");
+  const fail = (e) => () => Promise.reject(e);
+  assert.deepEqual(await sendCopyDisable(ADDRESS, async () => ({ address: ADDRESS, disabled_by_owner: true }), at), { ok: true, at: "10:11:12 UTC" });
+  const unconfirmed = [
+    async () => ({ address: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", disabled_by_owner: true }),
+    async () => ({ address: ADDRESS, disabled_by_owner: false }),
+    async () => null,
+  ];
+  for (const post of unconfirmed) assert.match((await sendCopyDisable(ADDRESS, post, at)).message, /did not confirm/);
+  const busy = await sendCopyDisable(ADDRESS, fail({ name: "ApiError", status: 503 }), at);
+  assert.equal(busy.status, 503);
+  assert.match(busy.message, /restart would undo it\. Disable again/);
+  assert.match((await sendCopyDisable(ADDRESS, fail({ name: "ApiError", status: 401 }), at)).message, /session is not valid/);
+  assert.match((await sendCopyDisable(ADDRESS, fail({ name: "ApiError", status: 404 }), at)).message, /no copy wallet/);
+  assert.match((await sendCopyDisable(ADDRESS, fail({ name: "ApiError", status: 429 }), at)).message, /Too many/);
+  assert.match((await sendCopyDisable(ADDRESS, fail({ name: "NetworkError" }), at)).message, /unknown whether the disable arrived/);
+  assert.match((await sendCopyDisable(ADDRESS, fail(new Error("x")), at)).message, /could not be sent/);
 });

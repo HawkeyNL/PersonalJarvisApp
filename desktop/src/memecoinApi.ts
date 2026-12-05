@@ -45,6 +45,27 @@ export const memeApi = {
   /** `address` is checked with isAddress before it reaches a path. */
   copyWallet: (address: string) => getJsonAuth<unknown>(`/v1/trading/meme/copy/wallets/${address}`),
   copySignals: () => getJsonAuth<unknown>(`/v1/trading/meme/copy/signals?limit=${COPY_SIGNALS_LIMIT}`),
+  /** Immediate and unsigned, also while copy is off: it only stops copying. */
+  copyDisable: async (address: string) => {
+    if (import.meta.env.DEV && devDataSet.value !== "live") {
+      if (devDataSet.value === "offline") throw { name: "NetworkError" };
+      if (devDataSet.value === "worst") throw { name: "ApiError", status: 503 };
+      return { address, disabled_by_owner: true };
+    }
+    await signedIn();
+    return postJsonAuth<unknown>(`/v1/trading/meme/copy/wallets/${address}/disable`, {});
+  },
+  /** macOS only: native code fetches the challenge, checks it is for this
+   *  address, asks for Touch ID, signs and posts. The webview never sees the
+   *  challenge or the signature. Rejects with a message. */
+  copyEnable: async (address: string) => {
+    if (import.meta.env.DEV && devDataSet.value !== "live") {
+      if (devDataSet.value === "offline") throw "Home Node is unreachable";
+      return;
+    }
+    await signedIn();
+    await invoke("meme_enable_copy_wallet", { address });
+  },
   /** Immediate and unsigned: it only stops this strategy's entries. */
   disable: async (id: string) => {
     if (import.meta.env.DEV && devDataSet.value !== "live") {

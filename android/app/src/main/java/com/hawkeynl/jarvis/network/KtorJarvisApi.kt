@@ -487,6 +487,15 @@ class KtorJarvisApi(
         client.prepareGet(endpoint.url("/v1/trading/meme/copy/signals")) { bearerAuth(token); parameter("limit", COPY_SIGNALS_LIMIT) }
     }
 
+    override suspend fun memeCopyDisable(endpoint: HomeNodeEndpoint, token: String, address: String): ApiResult<JsonElement> {
+        if (!isCopyWalletAddress(address)) return ApiResult.InvalidResponse("Invalid wallet address")
+        return jobCall({ it }) {
+            client.preparePost(endpoint.url("/v1/trading/meme/copy/wallets/$address/disable")) {
+                bearerAuth(token); setBody(TextContent("{}", ContentType.Application.Json))
+            }
+        }
+    }
+
     override suspend fun jobs(endpoint: HomeNodeEndpoint, token: String) =
         jobCall({ requireNotNull(readJobList(it)) }) { client.prepareGet(endpoint.url("/v1/jobs")) { bearerAuth(token) } }
 
