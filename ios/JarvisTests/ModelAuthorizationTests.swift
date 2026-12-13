@@ -320,6 +320,8 @@ final class ModelRoutingTests: XCTestCase {
         XCTAssertFalse(RoutingRules.meteredAfterSubscription([e("anthropic-api", "a"), e("claude-cli", "a")]))
         XCTAssertFalse(RoutingRules.meteredAfterSubscription([e("claude-cli", "a"), e("ollama", "b")]))
         XCTAssertTrue(RoutingRules.meteredAfterSubscription([e("claude-cli", "a"), e("ollama", "b"), e("zai-api", "c")]))
+        XCTAssertTrue(RoutingRules.isMetered("openrouter-api"))
+        XCTAssertNil(RoutingRules.issue(tier([e("openrouter-api", "vendor/model")]), discovered: [e("openrouter-api", "vendor/model")]))
         let models = [ModelAccessEntry(provider: "ollama", model: "z", enabled: false), ModelAccessEntry(provider: "claude-cli", model: "claude-opus-5", enabled: true),
                       ModelAccessEntry(provider: "jev", model: "x", enabled: true), ModelAccessEntry(provider: "anthropic-api", model: "claude-opus-5", enabled: false)]
         XCTAssertEqual(RoutingRules.candidates(models, excluding: [e("claude-cli", "claude-opus-5")]).map(\.provider), ["anthropic-api", "ollama"])

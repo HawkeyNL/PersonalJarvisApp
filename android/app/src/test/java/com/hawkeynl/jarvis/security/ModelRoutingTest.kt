@@ -125,6 +125,13 @@ class ModelRoutingTest {
         assertTrue(meteredAfterSubscription(listOf(e("claude-cli", "a"), e("ollama", "b"), e("zai-api", "c"))))
     }
 
+    @Test fun openRouterIsARoutablePaidProvider() {
+        val openRouter = e("openrouter-api", "vendor/model")
+        assertTrue(isMetered(openRouter.provider))
+        assertNull(routingIssue(tier(listOf(openRouter)), listOf(openRouter)))
+        assertNotNull(routingIssue(tier(listOf(e("claude-cli", "claude-opus-5"), openRouter)), discovered + openRouter))
+    }
+
     @Test fun chainHelpersKeepOrderAndOfferUnusedPairsEnabledFirst() {
         val chain = listOf(e("a", "1"), e("b", "2"), e("c", "3"))
         assertEquals(listOf("a", "c", "b"), moveEntry(chain, 2, -1).map { it.provider })

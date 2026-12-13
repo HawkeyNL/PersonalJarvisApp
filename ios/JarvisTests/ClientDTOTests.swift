@@ -25,6 +25,13 @@ final class ModelApprovalTests: XCTestCase {
         XCTAssertThrowsError(try approval.signed("invalid"))
     }
 
+    func testOpenRouterModelsCanBeApproved() throws {
+        let approval = ModelToggleApproval(request: UUID(), nonce: Data(repeating: 2, count: 32), user: UUID(), device: UUID(),
+            issued: 1, expires: 121, provider: "openrouter-api", model: "vendor/model", enabled: true,
+            hash: String(repeating: "05", count: 32))
+        XCTAssertNoThrow(try approval.operationBytes())
+    }
+
     func testMissingKeyCannotBeCreatedForModelApproval() async throws {
         let storage = FixtureSecureStorage()
         let identity = DeviceIdentityStore(keychain: storage)
