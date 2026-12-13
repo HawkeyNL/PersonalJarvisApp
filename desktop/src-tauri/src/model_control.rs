@@ -1,9 +1,10 @@
 //! Fixed-path model administration. OS authentication, keys, signatures and
-//! bearer HTTP remain native; JavaScript supplies only the requested toggle or
-//! the typed routing document, never bytes to sign.
+//! bearer HTTP remain native; JavaScript supplies only the requested toggle,
+//! the typed routing document or the budget amounts, never bytes to sign.
 use super::*;
 use jarvis_client_core::model_control::{
-    ModelRoutingApproval, ModelToggleApproval, PaidApi, ResearchWebSearch, RoutingDocument,
+    ModelRoutingApproval, ModelToggleApproval, MonthlyBudget, MonthlyBudgetApproval, PaidApi,
+    ResearchWebSearch, RoutingDocument,
 };
 
 #[derive(Deserialize)]
@@ -16,6 +17,9 @@ struct Snapshot {
     // Kept untyped so a newer routing shape never breaks model toggles.
     routing: Option<serde_json::Value>,
     routing_unavailable_reason: Option<String>,
+    // Absent on a Core without the signed monthly budget.
+    budget_mutation: Option<String>,
+    budget_sha256: Option<String>,
     user_id: uuid::Uuid,
     device_id: uuid::Uuid,
     server_time: i64,
@@ -132,6 +136,35 @@ fn validate_routing_snapshot(
         return Err("Model routing, device or clock changed; refresh and try again.".into());
     }
     Ok(())
+}
+
+fn validate_budget_snapshot(
+    snapshot: &Snapshot,
+    hash: &str,
+    device: &str,
+    now: i64,
+) -> Result<(), String> {
+    if snapshot.budget_mutation.as_deref() != Some("device-signed-budget-v1")
+        || snapshot.budget_sha256.as_deref() != Some(hash)
+        || snapshot.device_id.to_string() != device
+        || now.abs_diff(snapshot.server_time) > 30
+    {
+        return Err("Monthly budget, device or clock changed; refresh and try again.".into());
+    }
+    Ok(())
+}
+
+fn cents(value: u64) -> String {
+    format!("€{}.{:02}", value / 100, value % 100)
+}
+
+/// Built natively from the signed amounts, never from webview text.
+fn budget_prompt(budget: &MonthlyBudget) -> String {
+    format!(
+        "Jarvis: set monthly budget to {} (soft {})",
+        cents(budget.monthly_hard_cents),
+        cents(budget.monthly_soft_cents)
+    )
 }
 
 /// Ways a routing change lets Jarvis spend more than the routing it replaces.
@@ -505,6 +538,60 @@ fn routing_refused(status: u16) -> &'static str {
     }
 }
 
+/// Replace the monthly hard and soft budget (EUR cents). The webview supplies
+/// the typed amounts and the `budget_sha256` it was edited against.
+#[tauri::command]
+pub(super) async fn set_monthly_budget(
+    app: AppHandle,
+    hard_cents: u64,
+    soft_cents: u64,
+    budget_sha256: String,
+) -> Result<(), String> {
+    let budget = MonthlyBudget {
+        monthly_hard_cents: hard_cents,
+        monthly_soft_cents: soft_cents,
+    };
+    budget.validate().map_err(|_| {
+        "Soft budget must not exceed the hard budget, and the hard budget is at most €500"
+    })?;
+    let session = Session::load(app)?;
+    let snapshot = session.snapshot().await?;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    validate_budget_snapshot(&snapshot, &budget_sha256, &session.device, now)?;
+    let (request_id, nonce_hex) = fresh_ids();
+    let approval = MonthlyBudgetApproval {
+        request_id,
+        nonce_hex,
+        user_id: snapshot.user_id,
+        device_id: snapshot.device_id,
+        issued_at: now,
+        // Same lifetime as routing: it must outlive the OS prompt.
+        expires_at: now + ROUTING_APPROVAL_SECONDS,
+        budget,
+        expected_budget_sha256: budget_sha256,
+    };
+    let message = approval.message().map_err(str::to_string)?;
+    session
+        .approve(
+            budget_prompt(&budget),
+            message,
+            approval.expires_at,
+            move |signature| approval.signed_request(signature),
+            budget_refused,
+        )
+        .await
+}
+
+fn budget_refused(status: u16) -> &'static str {
+    // A refused lowering may still be live (Core keeps the lower of the live
+    // and signed values), so a 403 is "not confirmed", never "unchanged".
+    match status {
+        409 => "Budget changed; refresh and try again",
+        503 => "Budget not applied or not verified; refresh to see the current state",
+        _ => "Budget change not confirmed; refresh to see the current budget",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +605,8 @@ mod tests {
             routing_sha256: None,
             routing: None,
             routing_unavailable_reason: None,
+            budget_mutation: None,
+            budget_sha256: None,
             user_id: device,
             device_id: device,
             server_time: 100,
@@ -715,6 +804,8 @@ mod tests {
             routing_sha256: Some("ab".repeat(32)),
             routing: None,
             routing_unavailable_reason: None,
+            budget_mutation: None,
+            budget_sha256: None,
             user_id: device,
             device_id: device,
             server_time: 100,
@@ -897,6 +988,8 @@ mod tests {
             routing_sha256: Some("ab".repeat(32)),
             routing: None,
             routing_unavailable_reason: None,
+            budget_mutation: None,
+            budget_sha256: None,
             user_id: device,
             device_id: device,
             server_time: 100,
@@ -936,5 +1029,85 @@ mod tests {
             expected_routing_sha256: "00".repeat(32),
         };
         assert!(approval.message().is_ok());
+    }
+
+    // Core's fixed vector (crates/client-core/src/model_control.rs).
+    const BUDGET_CANONICAL_PAYLOAD: &str = r#"{"action":"budget_monthly_set","monthly_hard_cents":12000,"monthly_soft_cents":10000,"expected_budget_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}"#;
+    const BUDGET_CANONICAL_PAYLOAD_SHA256: &str =
+        "414ab78a2b9811eda7d2c203d758c3c03957e607d8c0ae7e41e9c9b7330e7c5a";
+
+    #[test]
+    fn budget_canonical_bytes_match_core_fixed_vector() {
+        let budget = MonthlyBudget {
+            monthly_hard_cents: 12_000,
+            monthly_soft_cents: 10_000,
+        };
+        let approval = MonthlyBudgetApproval {
+            request_id: uuid::Uuid::from_bytes([1; 16]),
+            nonce_hex: "02".repeat(32),
+            user_id: uuid::Uuid::from_bytes([3; 16]),
+            device_id: uuid::Uuid::from_bytes([4; 16]),
+            issued_at: 1,
+            expires_at: 121,
+            budget,
+            expected_budget_sha256:
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".into(),
+        };
+        assert_eq!(
+            String::from_utf8(approval.canonical_payload().unwrap()).unwrap(),
+            BUDGET_CANONICAL_PAYLOAD
+        );
+        let message = approval.message().unwrap();
+        let action = b"budget.monthly_set";
+        assert!(message.starts_with(b"jarvis-privileged-config-v1\0"));
+        assert_eq!(&message[30..30 + action.len()], action);
+        assert_eq!(
+            hex::encode(&message[30 + action.len()..30 + action.len() + 32]),
+            BUDGET_CANONICAL_PAYLOAD_SHA256
+        );
+        let body = approval.signed_request(&"00".repeat(64)).unwrap();
+        assert_eq!(body["operation"]["action"], "budget_monthly_set");
+        assert_eq!(
+            budget_prompt(&budget),
+            "Jarvis: set monthly budget to €120.00 (soft €100.00)"
+        );
+        assert_eq!(cents(5), "€0.05");
+    }
+
+    #[test]
+    fn budget_requires_signed_budget_support_fresh_hash_device_and_clock() {
+        let device = uuid::Uuid::from_bytes([1; 16]);
+        let mut snapshot = Snapshot {
+            mutation: "unavailable".into(),
+            policy_sha256: None,
+            routing_mutation: None,
+            routing_sha256: None,
+            routing: None,
+            routing_unavailable_reason: None,
+            budget_mutation: Some("device-signed-budget-v1".into()),
+            budget_sha256: Some("ab".repeat(32)),
+            user_id: device,
+            device_id: device,
+            server_time: 100,
+            models: vec![],
+        };
+        let hash = "ab".repeat(32);
+        let id = device.to_string();
+        assert!(validate_budget_snapshot(&snapshot, &hash, &id, 100).is_ok());
+        assert!(validate_budget_snapshot(&snapshot, &"cd".repeat(32), &id, 100).is_err());
+        assert!(validate_budget_snapshot(&snapshot, &hash, "other", 100).is_err());
+        assert!(validate_budget_snapshot(&snapshot, &hash, &id, 131).is_err());
+        assert!(validate_budget_snapshot(&snapshot, &hash, &id, 69).is_err());
+        snapshot.budget_mutation = Some("unavailable".into());
+        assert!(validate_budget_snapshot(&snapshot, &hash, &id, 100).is_err());
+        snapshot.budget_mutation = None;
+        assert!(validate_budget_snapshot(&snapshot, &hash, &id, 100).is_err());
+    }
+
+    #[test]
+    fn budget_refusals_never_claim_the_budget_is_unchanged() {
+        assert!(budget_refused(409).contains("refresh"));
+        assert!(budget_refused(503).contains("not verified"));
+        assert!(budget_refused(403).starts_with("Budget change not confirmed"));
     }
 }
