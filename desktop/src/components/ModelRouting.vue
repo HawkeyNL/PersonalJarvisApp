@@ -15,7 +15,7 @@ import {
 const TIER_COPY: Record<Tier, [string, string]> = {
   cheap: ["Cheap", "Quick, light requests"],
   default: ["Default", "Most requests"],
-  hard: ["Orchestrator", "Plans multi-step tasks and complex work"],
+  hard: ["Orchestrator & deep work", "Plans multi-step tasks; deep chat, web research and complex requests"],
 };
 const WEB_SEARCH_COPY: Record<WebSearch, [string, string]> = {
   off: ["Off", "Jarvis never searches the web."],

@@ -166,10 +166,10 @@ enum RoutingTier: String, CaseIterable, Identifiable {
     case cheap, `default`, hard
     var id: String { rawValue }
     var title: String {
-        switch self { case .cheap: "Cheap"; case .default: "Default"; case .hard: "Orchestrator" }
+        switch self { case .cheap: "Cheap"; case .default: "Default"; case .hard: "Orchestrator & deep work" }
     }
     var detail: String {
-        switch self { case .cheap: "Quick, light requests"; case .default: "Most requests"; case .hard: "Plans multi-step tasks and complex work" }
+        switch self { case .cheap: "Quick, light requests"; case .default: "Most requests"; case .hard: "Plans multi-step tasks; deep chat, web research and complex requests" }
     }
 }
 
