@@ -10,7 +10,7 @@ import kotlinx.serialization.json.*
 enum class Tier(val id: String, val label: String, val blurb: String) {
     CHEAP("cheap", "Cheap", "Quick, light requests"),
     DEFAULT("default", "Default", "Most requests"),
-    HARD("hard", "Hard", "Complex or deep work"),
+    HARD("hard", "Orchestrator", "Plans multi-step tasks and complex work"),
 }
 
 data class RouteEntry(val provider: String, val model: String) {
