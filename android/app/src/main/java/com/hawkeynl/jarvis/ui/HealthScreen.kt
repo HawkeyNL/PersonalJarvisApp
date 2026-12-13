@@ -56,7 +56,10 @@ fun HealthScreen(
         Segmented(listOf("status" to "Status", "usage" to "Usage", "models" to "Models"), view, { view = it })
         when (view) {
             "usage" -> Loaded(data.usage, "Usage", JvIcon.TREND, "Loading usage…", onRetry = onRefresh) { usage ->
-                ListSection("Monthly budget") { Box(Modifier.padding(JvSpace.lg)) { Budget(usage) } }
+                ListSection("Monthly budget") {
+                    Box(Modifier.padding(JvSpace.lg)) { Budget(usage) }
+                    if (modelControls != null) MonthlyBudgetEditor(modelControls, usage.spent_eur, onRefresh)
+                }
                 Facts(
                     "This month",
                     listOf(

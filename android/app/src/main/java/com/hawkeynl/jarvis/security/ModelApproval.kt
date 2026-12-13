@@ -18,6 +18,9 @@ data class ModelPolicySnapshot(
     // routing shape never breaks model toggles.
     val routing_mutation: String? = null, val routing_sha256: String? = null,
     val routing: JsonElement? = null, val routing_unavailable_reason: String? = null,
+    // Absent on a Core without the signed monthly budget.
+    val budget: MonthlyBudget? = null, val budget_source: String? = null, val budget_sha256: String? = null,
+    val budget_unavailable_reason: String? = null, val budget_mutation: String? = null, val budget_max_cents: Long? = null,
 )
 
 /** Exact v1 client-core wire contract, never an arbitrary signing interface. */

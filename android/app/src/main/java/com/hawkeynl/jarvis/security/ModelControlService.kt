@@ -82,4 +82,37 @@ class ModelControlService(
         }
         check(response["status"]?.jsonPrimitive?.content == "active") { "Activation not confirmed" }
     }
+
+    /** Replace the monthly hard and soft budget (EUR cents). The prompt names the amounts. */
+    suspend fun setBudget(hard: Long, soft: Long, hash: String) = approvals.exclusive {
+        check(unlocked()) { "App locked" }
+        budgetIssue(hard, soft)?.let { error(it) }
+        val lease = sessions.modelAuthorization
+        val ticket = lease.ticket()
+        val endpoint = settings.endpoint.first() ?: error("Home Node missing")
+        val session = sessions.session()
+        val token = session.token ?: error("Sessie ontbreekt")
+        val device = session.deviceId ?: error("Device not paired")
+        val snapshot = (api.modelPolicy(endpoint, token) as? ApiResult.Success)?.value ?: error("Model policy unreachable")
+        val now = System.currentTimeMillis() / 1000
+        check(snapshot.budget_mutation == BUDGET_MUTATION && snapshot.budget_sha256 == hash && snapshot.device_id == device
+            && snapshot.server_time in (now - 30)..(now + 30)) { "Monthly budget, device or clock changed; refresh and try again." }
+        val budget = MonthlyBudget(hard, soft)
+        // Same lifetime as routing: it must outlive the OS prompt.
+        val approval = MonthlyBudgetApproval(UUID.randomUUID(), ByteArray(32).also { SecureRandom().nextBytes(it) }, UUID.fromString(snapshot.user_id),
+            UUID.fromString(device), now, now + ROUTING_APPROVAL_SECONDS, budget, hash)
+        approval.message()
+        val signature = identity.sign(approval, budgetPrompt(budget))
+        currentCoroutineContext().ensureActive()
+        check(settings.endpoint.first() == endpoint && sessions.session() == session && System.currentTimeMillis() / 1000 < approval.expires) { "Approval expired or session changed" }
+        check(unlocked() && lease.accepts(ticket)) { "App locked or authorization revoked" }
+        val signed = approval.signed(signature)
+        // Same fixed privileged route as model toggles.
+        val response = when (val result = api.modelToggle(endpoint, token, signed)) {
+            is ApiResult.Success -> result.value
+            is ApiResult.HttpError -> error(budgetRefused(result.status))
+            else -> error("Outcome unknown; refresh the budget")
+        }
+        check(response["status"]?.jsonPrimitive?.content == "active") { "Activation not confirmed" }
+    }
 }
