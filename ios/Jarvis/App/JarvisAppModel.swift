@@ -186,6 +186,11 @@ final class JarvisAppModel: ObservableObject {
         try await auth.setModelRouting(routing, routingHash: routingHash)
     }
 
+    func setMonthlyBudget(hardCents: Int64, softCents: Int64, budgetHash: String) async throws {
+        guard isAuthenticated, lockState == .unlocked else { throw JarvisAPIError.unauthorized }
+        try await auth.setMonthlyBudget(hardCents: hardCents, softCents: softCents, budgetHash: budgetHash)
+    }
+
     /// Orb mood from what the app knows: a reply in progress means thinking.
     /// The mic lives in the chat composer only, so Home never shows listening.
     var mood: Mood { isSending ? .thinking : .idle }

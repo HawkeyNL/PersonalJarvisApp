@@ -169,6 +169,10 @@ actor DeviceIdentityStore {
         try sign(approval.message(), context: context)
     }
 
+    func signMonthlyBudget(_ approval: MonthlyBudgetApproval, context: LAContext) throws -> String {
+        try sign(approval.message(), context: context)
+    }
+
     private func sign(_ message: Data, context: LAContext) throws -> String {
         try signingKey(context: context).signature(for: message).hexEncodedString()
     }

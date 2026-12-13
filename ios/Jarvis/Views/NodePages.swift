@@ -771,6 +771,7 @@ struct HealthPage: View {
                             TileData(label: "Tokens", value: u.total_tokens.map(formatCompact) ?? "—"),
                             TileData(label: "Latency p95", value: formatMs(u.latency_p95_ms)),
                         ])
+                        MonthlyBudgetControl(model: model, spentEur: u.spent_eur) { await load() }
                         ListSection(title: "Cost per day · current calendar month") {
                             if let days = u.daily, !days.isEmpty {
                                 DailyCostChart(days: days)
@@ -884,6 +885,123 @@ struct HealthPage: View {
         self.usage = results.1
         self.services = results.2
         self.audit = results.3.map(\.entries)
+    }
+}
+
+/// Owner monthly budget. `AuthService.setMonthlyBudget` re-checks the snapshot, names the
+/// amounts in the Face ID / Touch ID prompt and signs; this only collects the typed amounts.
+/// Hidden on a Core without signed budgets.
+private struct MonthlyBudgetControl: View {
+    @ObservedObject var model: JarvisAppModel
+    let spentEur: Double
+    /// Reloads usage after a change attempt.
+    let changed: () async -> Void
+    @State private var policy: ModelPolicySnapshot?
+    @State private var editing = false
+    @State private var busy = false
+    @State private var notice: String?
+
+    var body: some View {
+        Group {
+            if let policy, policy.budget_mutation != nil {
+                ListSection(title: "Monthly budget") {
+                    VStack(alignment: .leading, spacing: JV.Space.sm) {
+                        HStack(spacing: JV.Space.sm) {
+                            Text(verbatim: (policy.budget.map { "Soft \(BudgetRules.format($0.monthly_soft_cents)) · " } ?? "")
+                                 + BudgetRules.sourceLabel(policy.budget_source))
+                                .font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if policy.budgetEditable {
+                                Button("Change") { notice = nil; editing = true }
+                                    .buttonStyle(JVButtonStyle(kind: .secondary)).disabled(busy)
+                            }
+                        }
+                        if let reason = BudgetRules.reason(policy.budget_unavailable_reason) { JobNotice(text: reason, style: .negative) }
+                        if !policy.budgetEditable {
+                            Text("Budget changes are unavailable on this Core right now.").font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                        }
+                        if let notice { JobNotice(text: notice) }
+                    }
+                    .jvCard(padding: JV.Space.md)
+                }
+            }
+        }
+        .task { await reload() }
+        .sheet(isPresented: $editing) {
+            if let policy {
+                MonthlyBudgetSheet(policy: policy, spentCents: Int64((spentEur * 100).rounded())) { hard, soft in
+                    await apply(hard: hard, soft: soft)
+                }
+            }
+        }
+    }
+
+    private func reload() async { policy = try? await model.loadModelPolicy() }
+
+    private func apply(hard: Int64, soft: Int64) async {
+        guard !busy, let hash = policy?.budget_sha256 else { return }
+        busy = true
+        do { try await model.setMonthlyBudget(hardCents: hard, softCents: soft, budgetHash: hash); notice = "Budget verified and updated." }
+        catch { notice = error.localizedDescription }
+        await reload()
+        busy = false
+        await changed()
+    }
+}
+
+private struct MonthlyBudgetSheet: View {
+    let policy: ModelPolicySnapshot
+    let spentCents: Int64
+    let apply: (Int64, Int64) async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var hardText = ""
+    @State private var softText = ""
+
+    private var maxCents: Int64 { min(policy.budget_max_cents ?? BudgetRules.maxCents, BudgetRules.maxCents) }
+    private var hard: Int64? { BudgetRules.parseEuroCents(hardText) }
+    private var soft: Int64? { BudgetRules.parseEuroCents(softText) }
+    private var issue: String? { BudgetRules.issue(hard: hard, soft: soft, max: maxCents) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: JV.Space.md) {
+                    Text("Applies to all devices. Paid APIs stop when spend reaches the hard budget; the soft budget only warns.")
+                        .font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                    TextField("Hard budget (€)", text: $hardText).textFieldStyle(.roundedBorder).keyboardType(.decimalPad)
+                        .accessibilityLabel("Hard budget in euros")
+                    TextField("Soft budget (€)", text: $softText).textFieldStyle(.roundedBorder).keyboardType(.decimalPad)
+                        .accessibilityLabel("Soft budget in euros")
+                    Text("At most \(BudgetRules.format(maxCents)). €0 turns paid APIs off.").font(JV.font(13)).foregroundStyle(JV.textSecondary)
+                    if let issue {
+                        JobNotice(text: issue, style: .danger)
+                    } else if let hard, hard <= spentCents {
+                        JobNotice(text: "This month's spend (\(BudgetRules.format(spentCents))) already reaches this budget. Paid APIs stop immediately.",
+                                  style: .negative)
+                    }
+                    HStack(spacing: JV.Space.xs) {
+                        Spacer(minLength: 0)
+                        Button("Cancel") { dismiss() }.buttonStyle(JVButtonStyle(kind: .secondary))
+                        Button("Apply budget") {
+                            guard issue == nil, let hard, let soft else { return }
+                            dismiss()
+                            Task { await apply(hard, soft) }
+                        }
+                        .buttonStyle(JVButtonStyle(kind: .primary)).disabled(issue != nil)
+                    }
+                }
+                .font(JV.font(15))
+                .foregroundStyle(JV.textPrimary)
+                .padding(JV.Space.md)
+            }
+            .navigationTitle("Change monthly budget")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .privacyCover()
+        .onAppear {
+            hardText = policy.budget.map { BudgetRules.input($0.monthly_hard_cents) } ?? ""
+            softText = policy.budget.map { BudgetRules.input($0.monthly_soft_cents) } ?? ""
+        }
     }
 }
 

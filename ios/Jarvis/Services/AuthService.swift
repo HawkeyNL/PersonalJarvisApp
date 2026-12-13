@@ -333,6 +333,46 @@ actor AuthService {
         guard result.status == "active" else { throw JarvisAPIError.rejected(status: 503, message: "Activation not confirmed. Refresh the routing status.") }
     } }
 
+    /// Replace the monthly hard and soft budget (EUR cents). Mirrors desktop
+    /// `set_monthly_budget`: checks a fresh snapshot, then signs bytes built here from the
+    /// typed amounts behind a Face ID / Touch ID prompt that names them.
+    func setMonthlyBudget(hardCents: Int64, softCents: Int64, budgetHash: String) async throws { try await exclusive {
+        if let issue = BudgetRules.issue(hard: hardCents, soft: softCents) { throw JarvisAPIError.rejected(status: 400, message: issue) }
+        let binding = await api.binding()
+        guard let token = try await credentials.session()?.token,
+              let device = try await credentials.deviceId() else { throw JarvisAPIError.unauthorized }
+        let snapshot: ModelPolicySnapshot = try await api.get("/v1/system/models", token: token, expectedBinding: binding)
+        let now = Int64(Date().timeIntervalSince1970)
+        guard snapshot.budgetEditable, snapshot.budget_sha256 == budgetHash, snapshot.device_id == device,
+              snapshot.server_time >= now - 30, snapshot.server_time <= now + 30
+        else { throw JarvisAPIError.rejected(status: 409, message: "Monthly budget, device or clock changed; refresh and try again.") }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw JarvisAPIError.invalidResponse }
+        let budget = MonthlyBudget(monthly_hard_cents: hardCents, monthly_soft_cents: softCents)
+        // Same lifetime as routing: it must outlive the biometric prompt.
+        let approval = MonthlyBudgetApproval(request: UUID(), nonce: Data(bytes), user: snapshot.user_id, device: device,
+            issued: now, expires: now + RoutingRules.approvalSeconds, budget: budget, hash: budgetHash)
+        _ = try approval.message()
+        let key = try await identity.existingPublicKeyHex()
+        try Task.checkCancellation()
+        let context = try await requireBiometric(BudgetRules.prompt(budget))
+        defer { context.invalidate() }
+        guard await api.binding() == binding, try await credentials.session()?.token == token,
+              try await credentials.deviceId() == device, try await identity.existingPublicKeyHex() == key,
+              Int64(Date().timeIntervalSince1970) < approval.expires else { throw JarvisAPIError.unauthorized }
+        try Task.checkCancellation()
+        let signature = try await identity.signMonthlyBudget(approval, context: context)
+        let result: StatusResponse
+        do {
+            result = try await api.post("/v1/system/config/privileged", body: approval.signed(signature), token: token, expectedBinding: binding)
+        } catch JarvisAPIError.rejected(let status, _) {
+            throw JarvisAPIError.rejected(status: status, message: BudgetRules.refused(status: status))
+        } catch JarvisAPIError.unreachable, JarvisAPIError.timedOut {
+            throw JarvisAPIError.rejected(status: 503, message: "Outcome unknown; refresh the budget")
+        }
+        guard result.status == "active" else { throw JarvisAPIError.rejected(status: 503, message: "Activation not confirmed. Refresh the budget.") }
+    } }
+
     // Origin changes must clear server-specific state before the new host is
     // configured. No revocation request is sent to the replacement host.
     func clearLocalBinding() async throws {
