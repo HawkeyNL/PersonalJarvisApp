@@ -7,6 +7,7 @@ import { homeNodeConfig, loadHomeNodeConfig } from "../homeNode";
 import SystemUsageChart from "../components/SystemUsageChart.vue";
 import ModelControls from "../components/ModelControls.vue";
 import ModelRouting from "../components/ModelRouting.vue";
+import MonthlyBudgetEditor from "../components/MonthlyBudgetEditor.vue";
 import NodePage, { type NodeItem } from "../components/jv/NodePage.vue";
 import JvSegmented from "../components/jv/JvSegmented.vue";
 import RowList, { type Row } from "../components/RowList.vue";
@@ -373,6 +374,7 @@ onUnmounted(() => {
             <div class="meter" role="img" :aria-label="`${budgetPct}% of the budget used`">
               <div class="fill" :class="{ over: usage.over_budget }" :style="{ width: budgetPct + '%' }"></div>
             </div>
+            <MonthlyBudgetEditor :spent-eur="usage.spent_eur" @changed="loadRegistry()" />
           </div>
           <dl class="np-facts" aria-label="Spend this month">
             <div><dt>Remaining</dt><dd>{{ eur(usage.remaining_eur) }}</dd></div>
