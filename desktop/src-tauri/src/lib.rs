@@ -1011,6 +1011,7 @@ pub fn run() {
             approvals::meme_enable_copy_wallet,
             model_control::set_model_enabled,
             model_control::set_model_routing,
+            model_control::set_monthly_budget,
             auth_remember_enrolled_device,
             auth_login,
             auth_request,
