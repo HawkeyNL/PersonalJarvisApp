@@ -52,7 +52,7 @@ fn validate_snapshot(
 }
 
 /// Providers a routed chain may name (Core `jarvis_llm::ROUTING_PROVIDERS`).
-const ROUTING_PROVIDERS: [&str; 10] = [
+const ROUTING_PROVIDERS: [&str; 11] = [
     "anthropic-api",
     "openai-api",
     "deepseek-api",
@@ -60,6 +60,7 @@ const ROUTING_PROVIDERS: [&str; 10] = [
     "zai-api",
     "ollama",
     "ollama-cloud",
+    "openrouter-api",
     "huggingface",
     "claude-cli",
     "codex-cli",
@@ -656,6 +657,14 @@ mod tests {
         let many_models: Vec<Entry> = many.iter().map(|m| entry("ollama", m)).collect();
         let ten: Vec<(&str, &str)> = many.iter().map(|m| ("ollama", m.as_str())).collect();
         assert!(validate_routing(&tier(&ten[..9], false), &many_models).is_ok());
+        let openrouter = [entry("openrouter-api", "vendor/model")];
+        assert_eq!(
+            validate_routing(
+                &tier(&[("openrouter-api", "vendor/model")], false),
+                &openrouter
+            ),
+            Ok(())
+        );
         assert!(validate_routing(&tier(&ten, false), &many_models).is_err());
         let long = "m".repeat(257);
         let bad = [

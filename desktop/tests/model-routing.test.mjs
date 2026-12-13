@@ -83,6 +83,8 @@ test("validation mirrors Core's routing rules", () => {
 test("metered-after-subscription detection ignores local entries", () => {
   assert.ok(!meteredAfterSubscription([e("anthropic-api", "a"), e("claude-cli", "a")]));
   assert.ok(!meteredAfterSubscription([e("claude-cli", "a"), e("ollama", "b")]));
+  assert.ok(meteredAfterSubscription([e("claude-cli", "a"), e("openrouter-api", "vendor/model")]));
+  assert.equal(routingIssue(tier([e("openrouter-api", "vendor/model")]), [e("openrouter-api", "vendor/model")]), null);
   assert.ok(meteredAfterSubscription([e("claude-cli", "a"), e("ollama", "b"), e("zai-api", "c")]));
 });
 

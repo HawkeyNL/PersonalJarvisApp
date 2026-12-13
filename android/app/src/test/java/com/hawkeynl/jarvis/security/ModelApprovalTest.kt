@@ -19,6 +19,10 @@ class ModelApprovalTest {
         assertEquals(expected, Hex.encode(approval.message()))
     }
 
+    @Test fun openRouterModelsCanBeApproved() {
+        approval().copy(provider = "openrouter-api", model = "vendor/model").message()
+    }
+
     @Test fun invalidAndAlteredApprovalCannotReuseSignatureBytes() {
         val original = approval()
         assertFalse(original.message().contentEquals(original.copy(enabled = false).message()))

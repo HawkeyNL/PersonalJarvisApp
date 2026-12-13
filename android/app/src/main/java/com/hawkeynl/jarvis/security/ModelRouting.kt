@@ -41,7 +41,7 @@ const val BROKER_FRAME_BYTES = 16 * 1024
 /** Providers a routed chain may name (Core `ROUTING_PROVIDERS`). */
 val ROUTING_PROVIDERS = listOf(
     "anthropic-api", "openai-api", "deepseek-api", "xai-api", "zai-api",
-    "ollama", "ollama-cloud", "huggingface", "claude-cli", "codex-cli",
+    "ollama", "ollama-cloud", "openrouter-api", "huggingface", "claude-cli", "codex-cli",
 )
 
 fun isSubscription(provider: String) = provider == "claude-cli" || provider == "codex-cli"

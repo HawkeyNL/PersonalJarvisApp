@@ -27,7 +27,7 @@ export type RoutingPolicy = {
 /** Providers a routed chain may name (Core `ROUTING_PROVIDERS`). */
 export const ROUTING_PROVIDERS = [
   "anthropic-api", "openai-api", "deepseek-api", "xai-api", "zai-api",
-  "ollama", "ollama-cloud", "huggingface", "claude-cli", "codex-cli",
+  "ollama", "ollama-cloud", "openrouter-api", "huggingface", "claude-cli", "codex-cli",
 ];
 export const MAX_CHAIN = 9;
 

@@ -115,7 +115,7 @@ struct ModelToggleApproval {
     let hash: String
 
     func operationBytes() throws -> Data {
-        let providers = ["anthropic-api", "openai-api", "deepseek-api", "xai-api", "zai-api", "ollama", "ollama-cloud", "huggingface", "claude-cli", "codex-cli"]
+        let providers = ["anthropic-api", "openai-api", "deepseek-api", "xai-api", "zai-api", "ollama", "ollama-cloud", "openrouter-api", "huggingface", "claude-cli", "codex-cli"]
         guard providers.contains(provider), !model.isEmpty, model.utf8.count <= 256,
               model.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }),
               Data(hexEncoded: hash)?.count == 32 else { throw JarvisAPIError.invalidResponse }
@@ -355,7 +355,7 @@ struct RoutingRelaxation: Equatable {
 /// Ports of desktop `modelRouting.ts` and `model_control.rs` routing rules.
 enum RoutingRules {
     static let providers = ["anthropic-api", "openai-api", "deepseek-api", "xai-api", "zai-api",
-                            "ollama", "ollama-cloud", "huggingface", "claude-cli", "codex-cli"]
+                            "ollama", "ollama-cloud", "openrouter-api", "huggingface", "claude-cli", "codex-cli"]
     static let maxChain = 9
     /// Approval lifetime: covers the OS prompt (up to 120 s) and the post, within Core's 300 s maximum.
     static let approvalSeconds: Int64 = 240
