@@ -68,6 +68,15 @@ struct ModelPolicySnapshot: Decodable {
     var routing_sha256: String? = nil
     var routing: LenientRouting? = nil
     var routing_unavailable_reason: String? = nil
+    // Absent on a Core without the signed monthly budget.
+    var budget: MonthlyBudget? = nil
+    var budget_source: String? = nil
+    var budget_sha256: String? = nil
+    var budget_unavailable_reason: String? = nil
+    var budget_mutation: String? = nil
+    var budget_max_cents: Int64? = nil
+    /// Shown only to a Core that accepts the signed budget.
+    var budgetEditable: Bool { budget_mutation == BudgetRules.mutation && budget_sha256 != nil }
     var mutable: Bool { mutation == "device-signed-model-toggle-v1" && policy_sha256 != nil }
     var unavailableMessage: String {
         switch mutation_unavailable_reason {
@@ -505,6 +514,134 @@ struct SignedModelRouting: Encodable {
         let action = "model_routing_set"
         let routing: RoutingDocument
         let expected_routing_sha256: String
+    }
+    let request_id: UUID
+    let nonce_hex: String
+    let user_id: UUID
+    let device_id: UUID
+    let issued_at: String
+    let expires_at: String
+    let operation: Operation
+    let signature_hex: String
+}
+
+/// Monthly paid-API budget in EUR cents, as Core reports and signs it.
+struct MonthlyBudget: Decodable, Equatable {
+    let monthly_hard_cents: Int64
+    let monthly_soft_cents: Int64
+}
+
+enum BudgetRules {
+    /// Core `MAX_MONTHLY_BUDGET_CENTS` (€500): the highest hard budget a signed change may set.
+    static let maxCents: Int64 = 50_000
+    static let mutation = "device-signed-budget-v1"
+
+    /// Whole euros with at most two decimals, "," or "." as separator, to cents; nil otherwise.
+    static func parseEuroCents(_ text: String) -> Int64? {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+            .split(separator: ".", omittingEmptySubsequences: false)
+        func digits(_ part: Substring, _ range: ClosedRange<Int>) -> Bool {
+            range.contains(part.count) && part.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+        guard parts.count <= 2, digits(parts[0], 1...7), parts.count == 1 || digits(parts[1], 1...2),
+              let euros = Int64(parts[0]) else { return nil }
+        let fraction = parts.count == 2 ? String(parts[1]).padding(toLength: 2, withPad: "0", startingAt: 0) : "00"
+        guard let cents = Int64(fraction) else { return nil }
+        return euros * 100 + cents
+    }
+
+    static func format(_ cents: Int64) -> String { "€\(cents / 100).\(String(format: "%02lld", cents % 100))" }
+
+    /// Text for an input: whole euros stay short.
+    static func input(_ cents: Int64) -> String { cents % 100 == 0 ? String(cents / 100) : String(format(cents).dropFirst()) }
+
+    /// First reason the amounts cannot be signed, or nil. Mirrors Core's `MonthlyBudget::validate`.
+    static func issue(hard: Int64?, soft: Int64?, max: Int64 = maxCents) -> String? {
+        guard let hard, let soft else { return "Enter amounts in euros, with at most two decimals." }
+        if hard < 0 || soft < 0 { return "Amounts cannot be negative." }
+        if hard > max { return "The hard budget can be at most \(format(max))." }
+        if soft > hard { return "The soft budget cannot be higher than the hard budget." }
+        return nil
+    }
+
+    /// Face ID / Touch ID text, built from the signed amounts.
+    static func prompt(_ budget: MonthlyBudget) -> String {
+        "Set the Jarvis monthly budget to \(format(budget.monthly_hard_cents)) (soft \(format(budget.monthly_soft_cents)))"
+    }
+
+    /// A refused lowering may still be live (Core keeps the lower of the live and signed
+    /// values), so a 403 is "not confirmed", never "unchanged".
+    static func refused(status: Int) -> String {
+        switch status {
+        case 409: "Budget changed; refresh and try again"
+        case 503: "Budget not applied or not verified; refresh to see the current state"
+        default: "Budget change not confirmed; refresh to see the current budget"
+        }
+    }
+
+    static func sourceLabel(_ source: String?) -> String {
+        switch source {
+        case "file": "Set in app"
+        case "core_env": "Core default"
+        default: "Unknown"
+        }
+    }
+
+    /// Why Core reports no usable saved budget, or nil.
+    static func reason(_ reason: String?) -> String? {
+        switch reason {
+        case nil: nil
+        case "budget_reload_required": "The live budget differs from the saved budget. Set the budget again to make them match."
+        case "budget_invalid": "The saved budget is invalid, so paid APIs are off. Set the budget again to repair it."
+        default: "The saved budget cannot be read safely, so paid APIs are off. Repair it on the Home Node."
+        }
+    }
+}
+
+/// client-core `MonthlyBudgetApproval` (`budget.monthly_set`).
+struct MonthlyBudgetApproval {
+    let request: UUID
+    let nonce: Data
+    let user: UUID
+    let device: UUID
+    let issued: Int64
+    let expires: Int64
+    let budget: MonthlyBudget
+    /// `budget_sha256` from `GET /v1/system/models`.
+    let hash: String
+
+    /// Compact bytes of client-core's `BudgetOperation`, in its field order.
+    func canonicalPayload() -> Data {
+        Data(("{\"action\":\"budget_monthly_set\",\"monthly_hard_cents\":\(budget.monthly_hard_cents)," +
+            "\"monthly_soft_cents\":\(budget.monthly_soft_cents),\"expected_budget_sha256\":\(JSONText.quote(hash))}").utf8)
+    }
+
+    func message() throws -> Data {
+        guard BudgetRules.issue(hard: budget.monthly_hard_cents, soft: budget.monthly_soft_cents) == nil,
+              let state = Data(hexEncoded: hash) else { throw JarvisAPIError.invalidResponse }
+        return try privilegedApprovalMessage(action: "budget.monthly_set", payload: canonicalPayload(), request: request,
+            nonce: nonce, user: user, device: device, issued: issued, expires: expires, state: state)
+    }
+
+    func signed(_ signature: String) throws -> SignedMonthlyBudget {
+        _ = try message()
+        guard Data(hexEncoded: signature)?.count == 64 else { throw JarvisAPIError.invalidResponse }
+        let format = ISO8601DateFormatter()
+        return SignedMonthlyBudget(request_id: request, nonce_hex: nonce.hexEncodedString(), user_id: user, device_id: device,
+            issued_at: format.string(from: Date(timeIntervalSince1970: TimeInterval(issued))),
+            expires_at: format.string(from: Date(timeIntervalSince1970: TimeInterval(expires))),
+            operation: .init(monthly_hard_cents: budget.monthly_hard_cents, monthly_soft_cents: budget.monthly_soft_cents,
+                             expected_budget_sha256: hash),
+            signature_hex: signature)
+    }
+}
+
+struct SignedMonthlyBudget: Encodable {
+    struct Operation: Encodable {
+        let action = "budget_monthly_set"
+        let monthly_hard_cents: Int64
+        let monthly_soft_cents: Int64
+        let expected_budget_sha256: String
     }
     let request_id: UUID
     let nonce_hex: String

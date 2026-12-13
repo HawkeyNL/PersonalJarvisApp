@@ -335,3 +335,94 @@ final class ModelRoutingTests: XCTestCase {
         XCTAssertTrue(RoutingRules.refused(status: 503).contains("not verified"))
     }
 }
+
+final class MonthlyBudgetTests: XCTestCase {
+    // Core's fixed vector (crates/client-core/src/model_control.rs).
+    private let payload = #"{"action":"budget_monthly_set","monthly_hard_cents":12000,"monthly_soft_cents":10000,"expected_budget_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}"#
+    private let payloadSHA = "414ab78a2b9811eda7d2c203d758c3c03957e607d8c0ae7e41e9c9b7330e7c5a"
+    private let stateHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+    private func approval(hard: Int64 = 12_000, soft: Int64 = 10_000, expires: Int64 = 121, hash: String? = nil) -> MonthlyBudgetApproval {
+        MonthlyBudgetApproval(request: UUID(uuid: (1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)),
+            nonce: Data(repeating: 2, count: 32), user: UUID(uuid: (3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3)),
+            device: UUID(uuid: (4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4)),
+            issued: 1, expires: expires, budget: MonthlyBudget(monthly_hard_cents: hard, monthly_soft_cents: soft), hash: hash ?? stateHash)
+    }
+
+    func testCanonicalPayloadAndMessageMatchCoreFixedVector() throws {
+        let a = approval()
+        XCTAssertEqual(String(decoding: a.canonicalPayload(), as: UTF8.self), payload)
+        XCTAssertEqual(Data(SHA256.hash(data: a.canonicalPayload())).hexEncodedString(), payloadSHA)
+        let message = try a.message()
+        let action = Data("budget.monthly_set".utf8)
+        XCTAssertEqual(message.prefix(28), Data("jarvis-privileged-config-v1\0".utf8))
+        XCTAssertEqual(message[28..<30], Data([0, 18]))
+        XCTAssertEqual(message[30..<(30 + action.count)], action)
+        XCTAssertEqual(message[(30 + action.count)..<(30 + action.count + 32)].hexEncodedString(), payloadSHA)
+        let tail = 30 + action.count + 32
+        XCTAssertEqual(message[tail..<(tail + 16)], Data(repeating: 1, count: 16))
+        XCTAssertEqual(message[(tail + 16)..<(tail + 48)], Data(repeating: 2, count: 32))
+        XCTAssertEqual(message[(tail + 48)..<(tail + 64)], Data(repeating: 3, count: 16))
+        XCTAssertEqual(message[(tail + 64)..<(tail + 80)], Data(repeating: 4, count: 16))
+        XCTAssertEqual(message[(tail + 80)..<(tail + 96)].hexEncodedString(), "00000000000000010000000000000079")
+        XCTAssertEqual(message.suffix(32).hexEncodedString(), stateHash)
+        XCTAssertEqual(message.count, tail + 96 + 32)
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(a.signed(String(repeating: "00", count: 64)))) as! [String: Any]
+        let operation = body["operation"] as! [String: Any]
+        XCTAssertEqual(operation["action"] as? String, "budget_monthly_set")
+        XCTAssertEqual(operation["monthly_hard_cents"] as? Int, 12_000)
+        XCTAssertEqual(BudgetRules.prompt(a.budget), "Set the Jarvis monthly budget to €120.00 (soft €100.00)")
+    }
+
+    func testAlteredOrInvalidBudgetCannotReuseSignatureBytes() throws {
+        let message = try approval().message()
+        XCTAssertNotEqual(try approval(hard: 12_001).message(), message)
+        XCTAssertNotEqual(try approval(soft: 9_999).message(), message)
+        XCTAssertNotEqual(try approval(hash: String(repeating: "00", count: 32)).message(), message)
+        XCTAssertThrowsError(try approval(hard: 100, soft: 101).message())
+        XCTAssertThrowsError(try approval(hard: 50_001, soft: 0).message())
+        XCTAssertThrowsError(try approval(hard: -1, soft: -1).message())
+        XCTAssertThrowsError(try approval(hash: String(repeating: "00", count: 31)).message())
+        XCTAssertThrowsError(try approval(expires: 302).message())
+        XCTAssertNoThrow(try approval(hard: 0, soft: 0).message())
+        XCTAssertNoThrow(try approval(hard: BudgetRules.maxCents, soft: BudgetRules.maxCents).message())
+        XCTAssertNoThrow(try approval(expires: 1 + RoutingRules.approvalSeconds).message())
+    }
+
+    func testEurosParseToCentsWithAtMostTwoDecimals() {
+        for (text, cents) in [("120", Int64(12_000)), ("12,50", 1_250), ("12.5", 1_250), ("0", 0), ("0.01", 1), (" 500.00 ", 50_000)] {
+            XCTAssertEqual(BudgetRules.parseEuroCents(text), cents, text)
+        }
+        for text in ["", "12.505", "-1", "+1", "1e3", "1,000.00", "12.", ".5", "€12", "12 50", "12345678", "١٢"] {
+            XCTAssertNil(BudgetRules.parseEuroCents(text), text)
+        }
+        for cents: Int64 in [0, 5, 1_250, 12_000, 50_000] { XCTAssertEqual(BudgetRules.parseEuroCents(BudgetRules.input(cents)), cents) }
+        XCTAssertEqual(BudgetRules.format(5), "€0.05")
+    }
+
+    func testLimitsMirrorCoreAndRefusalsStayHonest() {
+        XCTAssertNil(BudgetRules.issue(hard: 0, soft: 0))
+        XCTAssertNil(BudgetRules.issue(hard: 50_000, soft: 50_000))
+        XCTAssertNil(BudgetRules.issue(hard: 12_000, soft: 0))
+        XCTAssertNotNil(BudgetRules.issue(hard: 50_001, soft: 0))
+        XCTAssertNotNil(BudgetRules.issue(hard: 100, soft: 101))
+        XCTAssertNotNil(BudgetRules.issue(hard: nil, soft: 0))
+        XCTAssertNotNil(BudgetRules.issue(hard: 10_000, soft: 0, max: 5_000))
+        XCTAssertTrue(BudgetRules.refused(status: 409).contains("refresh"))
+        XCTAssertTrue(BudgetRules.refused(status: 503).contains("not verified"))
+        XCTAssertTrue(BudgetRules.refused(status: 403).hasPrefix("Budget change not confirmed"))
+    }
+
+    func testSnapshotDecodesBudgetFieldsAndOlderCores() throws {
+        let base = #""models":[],"mutation":"unavailable","user_id":"03030303-0303-0303-0303-030303030303","device_id":"04040404-0404-0404-0404-040404040404","server_time":1"#
+        let old = try JSONDecoder().decode(ModelPolicySnapshot.self, from: Data("{\(base)}".utf8))
+        XCTAssertNil(old.budget_mutation)
+        XCTAssertFalse(old.budgetEditable)
+        let new = try JSONDecoder().decode(ModelPolicySnapshot.self, from: Data(("{\(base),\"budget\":{\"monthly_hard_cents\":12000,\"monthly_soft_cents\":10000}," +
+            "\"budget_source\":null,\"budget_sha256\":\"ab\",\"budget_unavailable_reason\":null,\"budget_mutation\":\"device-signed-budget-v1\",\"budget_max_cents\":50000}").utf8))
+        XCTAssertEqual(new.budget, MonthlyBudget(monthly_hard_cents: 12_000, monthly_soft_cents: 10_000))
+        XCTAssertTrue(new.budgetEditable)
+        XCTAssertNil(BudgetRules.reason(nil))
+        XCTAssertTrue(BudgetRules.reason("budget_invalid")!.contains("Set the budget again"))
+    }
+}
