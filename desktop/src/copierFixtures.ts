@@ -131,19 +131,19 @@ export function signalsFixture(set: FixtureSet) {
 
 export function tradeFixture(set: FixtureSet, environment: CopierEnv, message: string) {
   if (set === "disabled") return unavailable();
-  const status = statusFixture(set) as { [E in CopierEnv]?: { trades: ReturnType<typeof trade>[] } };
+  const status = statusFixture(set) as { as_of_ms: number } & { [E in CopierEnv]?: { reconciled: boolean; trades: ReturnType<typeof trade>[] } };
   const found = status[environment]?.trades.find((t) => t.message_id === message);
   if (!found) return unavailable();
   const signals = signalsFixture(set).signals;
   return {
-    environment, trade: found, channel: channelRows(set)[1] ?? null, signal: signals.find((s) => s.message_id === message) ?? null,
+    as_of_ms: status.as_of_ms, reconciled: status[environment]?.reconciled, environment, trade: found, channel: channelRows(set)[1] ?? null, signal: signals.find((s) => s.message_id === message) ?? null,
     followups: signals.filter((s) => s.target_message_id === message),
   };
 }
 
 export function haltFixture(set: FixtureSet, flatten: boolean) {
   if (set === "worst") throw { name: "ApiError", status: 503 };
-  const state = { halted: true, flatten_pending: flatten && set !== "empty", persisted: true };
+  const state = { halted: true, flatten_pending: flatten, persisted: true };
   return { simulation: state, production: state };
 }
 

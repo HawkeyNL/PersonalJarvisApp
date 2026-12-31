@@ -3,9 +3,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 import {
-  COPIER_STALE_MS, channelState, copierFailure, discordUrl, dispatchText, envState, isSnowflake, ladder, liveOff, openTrades, outcomeText, readChannels, readOutcome,
-  readSignals, readStatus, readTradeDetail, reasonText, sendHalt, signalState, staleAge, tradeState, wasTraded,
+  COPIER_AHEAD_MS, COPIER_STALE_MS, ageNotice, channelState, copierFailure, discordUrl, dispatchText, envState, haltKeepText, isCurrent, isSnowflake, ladder, liveOff, openTrades, outcomeText, readChannels, readOutcome,
+  readSignals, readStatus, readTradeDetail, reasonText, sendHalt, signalState, tradeState, wasTraded,
 } from "../src/copier.ts";
+import { HALT_HOLD_MS, createHalts } from "../src/copierHalt.ts";
 import { channelsFixture, haltFixture, signalsFixture, statusFixture, tradeFixture } from "../src/copierFixtures.ts";
 
 const SETS = ["demo", "worst", "empty", "stale", "halted", "live-off"];
@@ -36,7 +37,8 @@ test("missing or wrong status fields fail closed", () => {
     (s) => delete s.production.halted, (s) => (s.production.halted = 0), (s) => delete s.simulation.halt_persisted, (s) => delete s.production.strategies,
     (s) => (s.production.trades[0].entry = 94200), (s) => (s.production.trades[0].entry = "NaN"), (s) => (s.production.trades[0].side = "BUY"),
     (s) => (s.production.trades[0].phase = "paused"), (s) => delete s.production.trades[0].protected, (s) => (s.production.trades[0].strategy_id = "alpha"),
-    (s) => (s.production.trades[0].issue = "Free text!"), (s) => (s.simulation.account.equity = 1), (s) => (s.simulation = "simulation"),
+    (s) => (s.production.trades[0].issue = "Free text!"), (s) => (s.production.trades[0].remaining = "-0.1"), (s) => (s.production.trades[0].stop_loss = "0"),
+    (s) => (s.production.trades[0].take_profits = ["-1"]), (s) => (s.production.trades[0].phase = "closed"), (s) => (s.production.trades[0].closed_at_ms = 1), (s) => (s.simulation.account.equity = 1), (s) => (s.simulation = "simulation"),
   ]) assert.equal(readStatus(edit(good, change)), null, String(change));
   // Extra fields are fine, and optional ones may be absent.
   const read = readStatus(edit(good, (s) => { s.new_field = 1; delete s.production.trades[0].mark_price; delete s.production.account; }));
@@ -50,7 +52,10 @@ test("a trade only opens for the account and message asked for", () => {
   assert.equal(readTradeDetail(raw, "production", id).trade.message_id, id);
   assert.equal(readTradeDetail(raw, "simulation", id), null);
   assert.equal(readTradeDetail(raw, "production", "1"), null);
-  assert.equal(readTradeDetail(edit(raw, (r) => delete r.environment), "production", id), null);
+  for (const change of [
+    (r) => delete r.environment, (r) => delete r.as_of_ms, (r) => delete r.reconciled, (r) => (r.channel.id = "1110000000000000001"),
+    (r) => (r.signal.message_id = "1"), (r) => (r.signal.channel_id = "1"), (r) => (r.followups[0].target_message_id = "1"), (r) => (r.followups[0].channel_id = "1"),
+  ]) assert.equal(readTradeDetail(edit(raw, change), "production", id), null, String(change));
 });
 
 test("account state: the most restrictive fact wins, and unknown is never fine", () => {
@@ -65,8 +70,13 @@ test("account state: the most restrictive fact wins, and unknown is never fine",
   assert.equal(label("demo", "simulation", (s) => (s.simulation.credentials = false)), "Not connected");
   assert.equal(label("demo", "simulation", (s) => s.simulation.strategies.forEach((x) => (x.expires_at_ms = now - 1))), "Not signed");
   assert.notEqual(envState("production", status("stale"), now).tone, "pos");
-  assert.equal(staleAge(status(), now), null);
-  assert.ok(staleAge(status("stale"), now) > COPIER_STALE_MS);
+  assert.equal(ageNotice(now - COPIER_STALE_MS, now), null);
+  assert.match(ageNotice(status("stale").as_of_ms, now), /^This is 47 min old/);
+  assert.equal(isCurrent(now + COPIER_AHEAD_MS, now), true);
+  assert.match(ageNotice(now + COPIER_AHEAD_MS + 1, now), /dated in the future/);
+  assert.equal(label("demo", "production", (s) => (s.as_of_ms = now + 3_600_000)), "Trading at last report");
+  assert.equal(label("halted", "simulation", (s) => (s.as_of_ms = now - 3_600_000)), "Halted at last report");
+  assert.equal(envState("production", status("worst"), now).tone, "dng", "live off with real trades open is a warning");
   // Live switched off with trades still open stays on screen, with its halt.
   assert.equal(liveOff("production", status("live-off")), true);
   assert.equal(liveOff("production", status("worst")), false);
@@ -74,10 +84,30 @@ test("account state: the most restrictive fact wins, and unknown is never fine",
 
 test("a filled trade without a confirmed stop never reads as protected", () => {
   const trade = status().simulation.trades[0];
-  assert.equal(tradeState(trade).tone, "pos");
-  assert.equal(tradeState({ ...trade, protected: false }).label, "No confirmed stop");
-  assert.equal(tradeState({ ...trade, protected: false, reconciling: true }).label, "No confirmed stop");
-  assert.equal(tradeState({ ...trade, filled: "0", protected: false }).label, "Waiting for entry");
+  const label = (change, trust = {}) => tradeState({ ...trade, ...change }, { current: true, reconciled: true, ...trust }).label;
+  assert.equal(label({}), "Stop on WEEX");
+  assert.equal(label({ protected: false }), "No confirmed stop");
+  assert.equal(label({ protected: false, reconciling: true }), "No confirmed stop");
+  assert.equal(label({ protected: false, filled: "0" }), "No confirmed stop", "a fill the broker cannot confirm yet");
+  assert.equal(label({ protected: false, filled: "0", remaining: "0" }), "Waiting for entry");
+  assert.equal(label({ protected: false, phase: "closing" }), "Closing, no confirmed stop");
+  assert.equal(label({ phase: "closing" }), "Closing");
+  assert.equal(label({}, { current: false }), "Stop at last report");
+  assert.equal(label({}, { reconciled: false }), "Checking WEEX");
+  assert.equal(label({ protected: false }, { current: false }), "No confirmed stop");
+});
+
+test("the halt text says what stays behind", () => {
+  const now = Date.now();
+  const text = (scope, change = () => {}, set = "demo") => haltKeepText(scope, readStatus(edit(statusFixture(set), change)), now);
+  assert.match(text("all"), /keep their stop/);
+  assert.match(text("production", (s) => (s.production.trades[0].protected = false)), /^1 open position has no confirmed stop/);
+  assert.match(text("simulation", (s) => (s.production.trades[0].protected = false)), /keep their stop/);
+  for (const change of [(s) => (s.as_of_ms = now - 3_600_000), (s) => (s.production.reconciled = false), (s) => (s.production = null)]) assert.match(text("all", change), /not known right now/);
+  assert.match(text("simulation", () => {}, "worst"), /^2 open positions have no confirmed stop/, "a known gap is named, also when the rest is unknown");
+  assert.match(haltKeepText("all", null, now), /not known right now/);
+  assert.match(text("all", () => {}, "empty"), /No copied position/);
+  assert.match(envState("simulation", readStatus(edit(statusFixture("halted"), (s) => (s.simulation.trades[0].protected = false))), now).detail, /no confirmed stop/);
 });
 
 test("the level bar runs from stop to last target for both sides", () => {
@@ -107,6 +137,8 @@ test("a message reads as traded only when an account confirmed it", () => {
   assert.deepEqual([partly, applied, none, opened].map((s) => signalState(s).label), ["Partly", "Applied", "No action", "Opened"]);
   assert.equal(dispatchText(opened.dispatches[0], opened.posted_at_ms), "opened, 1.4 s after posting");
   assert.equal(dispatchText(partly.dispatches[1], partly.posted_at_ms), "refused: the limit of open trades is reached");
+  const half = { ...partly, dispatches: [partly.dispatches[0], { ...partly.dispatches[1], result: "failed" }] };
+  assert.deepEqual(signalState(half), { label: "Failed in one account", tone: "dng" });
   const [failed, , , unknown] = readSignals(signalsFixture("worst"));
   assert.equal(signalState(failed).label, "Failed");
   assert.equal(wasTraded(unknown), false);
@@ -129,7 +161,12 @@ test("a halt is only confirmed when the broker says so for every account asked",
   const run = (scope, flatten, answer) => sendHalt(scope, flatten, async () => { if (answer?.name) throw answer; return answer; }, at);
   const good = { halted: true, flatten_pending: false, persisted: true };
   assert.equal((await run("all", false, { simulation: good, production: good })).ok, true);
-  assert.match((await run("all", true, haltFixture("demo", true))).message, /closing the open positions/);
+  assert.match((await run("all", true, haltFixture("empty", true))).message, /closing the open positions in the simulation and live \(real money\)/);
+  // The broker answers true for every account it was asked to close.
+  const half = await run("all", true, { simulation: { ...good, flatten_pending: true }, production: good });
+  assert.equal(half.ok, false);
+  assert.match(half.message, /did not confirm that it closes positions in live \(real money\)/);
+  assert.match((await run("all", false, { simulation: good, production: { ...good, flatten_pending: true } })).message, /is closing the open positions in live/);
   assert.match((await run("production", false, { simulation: null, production: good })).message, /^Halted live \(real money\)/);
   for (const answer of [null, {}, { simulation: good }, { simulation: good, production: { ...good, halted: false } }, { simulation: good, production: { halted: true } }]) {
     const out = await run("all", false, answer);
@@ -140,6 +177,77 @@ test("a halt is only confirmed when the broker says so for every account asked",
   assert.match((await run("all", false, { name: "NetworkError" })).message, /unknown whether the halt arrived/);
   assert.match((await run("all", false, { name: "ApiError", status: 401 })).message, /Sign in again/);
   assert.match((await run("all", false, { name: "ApiError", status: 503 })).message, /not confirmed, so trading may continue/);
+});
+
+/** Halts with answers and a clock in the test's hands. */
+function halts() {
+  const calls = [];
+  const clock = { now: 10_000 };
+  const h = createHalts((scope, flatten) => new Promise((resolve) => calls.push({ scope, flatten, resolve })), () => clock.now);
+  const answer = (i, change = {}) => { const s = { halted: true, flatten_pending: calls[i].flatten, persisted: true, ...change }; calls[i].resolve({ simulation: s, production: s }); };
+  return { h, calls, clock, answer };
+}
+
+test("a double-click never becomes the confirmation of closing positions", () => {
+  const { h, calls, clock } = halts();
+  h.ask("all");
+  assert.equal(h.confirm(1), null, "too soon after the question opened");
+  clock.now += HALT_HOLD_MS;
+  h.askFlatten(1);
+  assert.equal(h.confirm(2), null, "the second half of a double-click");
+  assert.equal(h.confirm(1), null, "a separate click, still too soon");
+  assert.equal(calls.length, 0);
+  assert.equal(h.state.ask.flatten, true, "the question stays open");
+  clock.now += HALT_HOLD_MS;
+  assert.ok(h.confirm(1));
+  assert.deepEqual([calls[0].scope, calls[0].flatten], ["all", true]);
+  // The keyboard has no double-click, so it is never held back.
+  h.ask("production");
+  assert.ok(h.confirm(0));
+  assert.equal(h.confirm(0), null, "nothing is asked any more");
+});
+
+test("a halt on its way never blocks another, and each keeps its own outcome", async () => {
+  const { h, calls, answer } = halts();
+  const send = (scope, flatten = false) => { h.ask(scope, flatten); return h.confirm(0); };
+  const sim = send("simulation"), live = send("production"), all = send("all", true);
+  assert.equal(calls.length, 3);
+  answer(1, { halted: false });
+  await live.done;
+  const shown = () => h.state.requests.map((r) => [r.id, r.outcome?.ok ?? null]);
+  assert.deepEqual(shown(), [[all.id, null], [live.id, false], [sim.id, null]]);
+  answer(2);
+  await all.done;
+  assert.deepEqual(shown(), [[all.id, true], [sim.id, null]], "the wider halt answers for the failed one");
+  h.dismiss(sim.id);
+  assert.equal(shown().length, 2, "a pending halt cannot be dismissed");
+  answer(0, { halted: false });
+  await sim.done;
+  assert.deepEqual(shown(), [[all.id, true]], "a late answer to an older halt it covers is dropped");
+  assert.equal(h.state.settled, 3);
+
+  const failed = send("production", true);
+  answer(3, { flatten_pending: false });
+  await failed.done;
+  const other = send("simulation", true);
+  answer(4);
+  await other.done;
+  assert.equal(h.state.requests.find((r) => r.id === failed.id).outcome.ok, false, "another account's success hides nothing");
+  const plain = send("production");
+  answer(5);
+  await plain.done;
+  assert.ok(h.state.requests.some((r) => r.id === failed.id), "a plain halt does not answer for a failed close");
+  const late = send("all");
+  h.reset();
+  answer(6);
+  await late.done;
+  assert.deepEqual(h.state.requests, []);
+});
+
+test("the halt outlives the page, and its result reads the accounts at once", () => {
+  const page = readFileSync(new URL("../src/views/TradingCopier.vue", import.meta.url), "utf8");
+  assert.ok(page.indexOf("<CopierHalt ") < page.indexOf('v-if="missing" class'), "not inside the branch that a poll can remove");
+  assert.match(page, /copierHalts\.state\.settled, \(\) => void status\.reload\(\)/);
 });
 
 test("the webview has no call that raises risk, and channel text is never HTML", () => {

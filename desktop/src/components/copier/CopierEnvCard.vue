@@ -19,9 +19,10 @@ const limits = computed(() => {
   return [
     { label: "24-hour loss limit used", used: a.daily_used_pct, limit: a.daily_limit_pct },
     { label: "7-day loss limit used", used: a.weekly_used_pct, limit: a.weekly_limit_pct },
-  ].flatMap(({ label, used, limit }) => {
+  ].map(({ label, used, limit }) => {
     const u = chartNumber(used), l = chartNumber(limit);
-    return u === null || l === null || l <= 0 ? [] : [{ label, text: `${formatDecimal(used, { maxPlaces: 2 })} of ${formatDecimal(limit, { maxPlaces: 2 })}%`, pct: Math.min(100, Math.max(0, (u / l) * 100)), over: u >= l }];
+    if (u === null || l === null || l <= 0) return { label, text: u === null ? "unknown" : `${formatDecimal(used, { maxPlaces: 2 })}% of an unknown limit`, pct: null, over: false };
+    return { label, text: `${formatDecimal(used, { maxPlaces: 2 })} of ${formatDecimal(limit, { maxPlaces: 2 })}%`, pct: Math.min(100, Math.max(0, (u / l) * 100)), over: u >= l };
   });
 });
 const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disabled_reason !== null).map((s) => {
@@ -38,9 +39,9 @@ const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disa
         <span class="badge" :class="text.badge">{{ text.money }}</span>
         <span class="badge" :class="st.tone"><span class="dot" aria-hidden="true"></span>{{ st.label }}</span>
       </div>
-      <div v-if="!off" class="ce-wrap td-title">
-        <button v-if="!e || !e.halted || !e.halt_persisted" type="button" class="btn btn-danger-quiet btn-sm" @click="$emit('halt', false)">Halt {{ text.name.toLowerCase() }}</button>
-        <button v-else-if="open && !e.flatten_pending" type="button" class="btn btn-danger-quiet btn-sm" @click="$emit('halt', true)">Close {{ text.name.toLowerCase() }} positions…</button>
+      <div class="ce-wrap td-title">
+        <button type="button" class="btn btn-danger-quiet btn-sm" @click="$emit('halt', false)">Halt {{ text.name.toLowerCase() }}</button>
+        <button v-if="e?.halted && open && !e.flatten_pending" type="button" class="btn btn-danger-quiet btn-sm" @click="$emit('halt', true)">Close {{ text.name.toLowerCase() }} positions…</button>
       </div>
     </div>
     <p v-if="st.detail" class="t-sm t-2">{{ st.detail }}</p>
@@ -54,7 +55,7 @@ const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disa
       <div v-if="limits.length" class="ce-limits">
         <div v-for="l in limits" :key="l.label" class="td-kpi">
           <div class="td-card-head t-sm"><span class="t-2">{{ l.label }}</span><span class="num">{{ l.text }}</span></div>
-          <div class="td-meter" aria-hidden="true"><i :class="{ over: l.over }" :style="{ width: `${l.pct}%` }"></i></div>
+          <div v-if="l.pct !== null" class="td-meter" aria-hidden="true"><i :class="{ over: l.over }" :style="{ width: `${l.pct}%` }"></i></div>
         </div>
       </div>
       <p v-if="!account" class="td-note">Core has no account figures for this yet.</p>

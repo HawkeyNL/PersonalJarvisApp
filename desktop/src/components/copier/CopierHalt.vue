@@ -1,98 +1,82 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import { scopeName, sendHalt, type HaltOutcome, type HaltScope } from "../../copier";
-import { copierApi } from "../../copierApi";
-import { devDataSet } from "../../tradingApi";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { haltKeepText, scopeName, type CopierStatus } from "../../copier";
+import { copierHalts } from "../../copierApi";
 
-// The halt, for one account or both. Stopping new trades is one confirm;
-// closing positions is a second choice with its own confirm, never a side
-// effect. The outcome only says "halted" when the broker confirmed it.
-const emit = defineEmits<{ done: [] }>();
-const scope = ref<HaltScope>("all");
-const step = ref<"idle" | "halt" | "flatten" | "sending">("idle");
-const flatten = ref(false);
-const outcome = ref<HaltOutcome | null>(null);
+// The halt questions and every halt on its way. Stopping new trades is one
+// confirm; closing positions is a second choice with its own confirm, never a
+// side effect. It only says "halted" when the broker confirmed it.
+const props = defineProps<{ status: CopierStatus | null; now: number }>();
+const { state } = copierHalts;
 const cancelBtn = ref<HTMLButtonElement | null>(null);
-const noteEl = ref<HTMLElement | null>(null);
+const root = ref<HTMLElement | null>(null);
 let opener: HTMLElement | null = null;
+const ask = computed(() => state.ask);
 
-const real = computed(() => scope.value !== "simulation");
-const asksFlatten = computed(() => step.value === "flatten" || (step.value === "sending" && flatten.value));
-
-async function show(next: "halt" | "flatten"): Promise<void> {
-  step.value = next;
+// Every new question starts on Cancel.
+watch(ask, async (next, previous) => {
+  if (!next) return;
+  if (!previous) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   await nextTick();
   cancelBtn.value?.focus();
-}
+});
 
-/** `close` goes straight to the question about positions. */
-function ask(target: HaltScope, close = false): void {
-  if (step.value === "sending") return;
-  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  scope.value = target;
-  outcome.value = null;
-  void show(close ? "flatten" : "halt");
-}
+// A question left open does not wait on the next visit; a sent halt does.
+onUnmounted(copierHalts.cancel);
 
 function cancel(): void {
-  if (step.value === "sending") return;
-  step.value = "idle";
+  copierHalts.cancel();
   opener?.focus();
 }
-
-async function send(close: boolean): Promise<void> {
-  if (step.value === "sending") return;
-  flatten.value = close;
-  step.value = "sending";
-  const target = scope.value;
-  outcome.value = await sendHalt(target, close, () => copierApi.halt(target, close));
-  step.value = "idle";
+async function confirm(event: MouseEvent): Promise<void> {
+  const sent = copierHalts.confirm(event.detail);
+  if (!sent) return;
   await nextTick();
-  noteEl.value?.focus();
-  emit("done");
+  root.value?.querySelector<HTMLElement>(`[data-halt="${sent.id}"]`)?.focus();
 }
-
-watch(devDataSet, () => {
-  step.value = "idle";
-  outcome.value = null;
-});
-defineExpose({ ask });
 </script>
 
 <template>
-  <section v-if="step !== 'idle'" class="card td-col ch-confirm" role="group" aria-labelledby="ch-title" @keydown.esc="cancel">
-    <div class="td-title">
-      <h2 id="ch-title">{{ asksFlatten ? `Close every position in ${scopeName(scope)}?` : `Halt ${scopeName(scope)}?` }}</h2>
-      <span v-if="real" class="badge dng">Real money</span>
-    </div>
-    <ul class="ch-list t-sm t-2">
-      <template v-if="asksFlatten">
-        <li>The broker closes every copied position at the market price, with any loss it has now.</li>
-        <li>It also halts: no new trades until you resume.</li>
-        <li>This cannot be undone.</li>
-      </template>
+  <div v-if="ask || state.requests.length" ref="root" class="ch">
+    <section v-if="ask" class="card td-col ch-confirm" role="group" aria-labelledby="ch-title" @keydown.esc="cancel">
+      <div class="td-title">
+        <h2 id="ch-title">{{ ask.flatten ? `Close every position in ${scopeName(ask.scope)}?` : `Halt ${scopeName(ask.scope)}?` }}</h2>
+        <span v-if="ask.scope !== 'simulation'" class="badge dng">Real money</span>
+      </div>
+      <ul class="ch-list t-sm t-2">
+        <template v-if="ask.flatten">
+          <li>The broker closes every copied position at the market price, with any loss it has now.</li>
+          <li>It also halts: no new trades until you resume.</li>
+          <li>This cannot be undone.</li>
+        </template>
+        <template v-else>
+          <li>No new trades are opened once the broker confirms the halt.</li>
+          <li>{{ haltKeepText(ask.scope, props.status, props.now) }}</li>
+          <li>Resuming needs your signature. This version of the app cannot sign that yet.</li>
+        </template>
+      </ul>
+      <!-- The two confirms never share a spot: the second one is on the far side. -->
+      <div class="ch-actions">
+        <button ref="cancelBtn" type="button" class="btn btn-secondary" @click="cancel">Cancel</button>
+        <button v-if="!ask.flatten" type="button" class="btn btn-danger" @click="confirm">Halt now</button>
+        <button v-else type="button" class="btn btn-danger ch-far" @click="confirm">Halt and close all positions</button>
+      </div>
+      <div v-if="!ask.flatten"><button type="button" class="btn btn-danger-quiet" @click="copierHalts.askFlatten($event.detail)">Also close positions…</button></div>
+    </section>
+    <div v-for="r in state.requests" :key="r.id" :data-halt="r.id" tabindex="-1" class="td-banner t-sm" :class="{ warn: r.outcome && !r.outcome.ok }">
+      <p v-if="!r.outcome" role="status"><span class="spinner" aria-hidden="true"></span> {{ r.flatten ? "Halting and closing positions in" : "Halting" }} {{ scopeName(r.scope) }}… Not confirmed yet. You can send another halt meanwhile.</p>
       <template v-else>
-        <li>No new trades are opened, starting now.</li>
-        <li>Open positions stay open and keep their stop and targets on WEEX.</li>
-        <li>Resuming needs your signature. This version of the app cannot sign that yet.</li>
+        <p :role="r.outcome.ok ? 'status' : 'alert'">{{ r.outcome.message }}</p>
+        <button type="button" class="btn btn-ghost btn-sm" @click="copierHalts.dismiss(r.id)">Dismiss</button>
       </template>
-    </ul>
-    <div class="ch-actions">
-      <button ref="cancelBtn" type="button" class="btn btn-secondary" :disabled="step === 'sending'" @click="cancel">Cancel</button>
-      <button v-if="!asksFlatten" type="button" class="btn btn-danger" :aria-busy="step === 'sending'" @click="send(false)">
-        <span v-if="step === 'sending'" class="spinner" aria-hidden="true"></span>{{ step === "sending" ? "Halting…" : "Halt now" }}
-      </button>
-      <button v-else type="button" class="btn btn-danger" :aria-busy="step === 'sending'" @click="send(true)">
-        <span v-if="step === 'sending'" class="spinner" aria-hidden="true"></span>{{ step === "sending" ? "Halting and closing…" : "Halt and close all positions" }}
-      </button>
-      <button v-if="step === 'halt'" type="button" class="btn btn-danger-quiet" @click="show('flatten')">Also close positions…</button>
     </div>
-  </section>
-  <p v-if="outcome" ref="noteEl" tabindex="-1" class="td-banner t-sm" :class="{ warn: !outcome.ok }" :role="outcome.ok ? 'status' : 'alert'">{{ outcome.message }}</p>
+  </div>
 </template>
 
 <style scoped>
+.ch { display: flex; flex-direction: column; gap: 12px; }
 .ch-confirm { box-shadow: var(--shadow-border), 0 0 0 2px var(--danger-solid); }
 .ch-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.55; }
 .ch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ch-far { margin-left: auto; }
 </style>
