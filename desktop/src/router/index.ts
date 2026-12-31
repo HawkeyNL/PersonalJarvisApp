@@ -12,6 +12,8 @@ import TradingMemeStrategies from "../views/TradingMemeStrategies.vue";
 import TradingMemeStrategy from "../views/TradingMemeStrategy.vue";
 import TradingMemeCopy from "../views/TradingMemeCopy.vue";
 import TradingMemeCopyWallet from "../views/TradingMemeCopyWallet.vue";
+import TradingCopier from "../views/TradingCopier.vue";
+import TradingCopierTrade from "../views/TradingCopierTrade.vue";
 import Health from "../views/Health.vue";
 import Settings from "../views/Settings.vue";
 import Context from "../views/Context.vue";
@@ -36,7 +38,8 @@ export const router = createRouter({
     home: Home, overview: Overview, agents: Agents, integrations: Integrations, health: Health,
     memory: Memory, roadmaps: Roadmaps, roadmap: Roadmap, jobs: Jobs, job: Job, jobrun: JobRun, trading: Trading, desk: TradingDesk, stocks: TradingStocks, stock: TradingStock, positions: TradingPositions, crypto: TradingCrypto, memecoin: TradingMemecoin,
     memestrategies: TradingMemeStrategies, memestrategy: TradingMemeStrategy,
-    memecopy: TradingMemeCopy, memecopywallet: TradingMemeCopyWallet, tasks: Tasks, context: Context, settings: Settings,
+    memecopy: TradingMemeCopy, memecopywallet: TradingMemeCopyWallet,
+    copier: TradingCopier, copiertrade: TradingCopierTrade, tasks: Tasks, context: Context, settings: Settings,
   }),
 });
 
