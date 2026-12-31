@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useId, watch } from "vue";
+import CopierSign from "./CopierSign.vue";
 import { ENVIRONMENTS, ENV_TEXT, copierFailureText, isoTime, outcomeText, timeText } from "../../copier";
 import {
-  DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, readNewVersion, readReplay, readSymbols, replayKind, setupError, templateWarnings,
+  DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, prettyJson, readNewVersion, readReplay, readSymbols, replayKind, setupError, showHidden, templateWarnings,
   unmappedIn, type ChannelDetail, type Config, type HistoryDays, type Replay, type ReplayFilter,
 } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
@@ -27,11 +28,10 @@ const selected = ref<number | null>(null);
 const version = computed(() => props.detail.versions.find((v) => v.version === selected.value) ?? null);
 const text = ref("");
 const symbols = ref<Config["symbols"]>({ simulation: {}, production: {} });
-const pretty = (template: object) => JSON.stringify(template, null, 2);
 
 function reset(): void {
   const c = version.value?.config;
-  text.value = c ? pretty(c.template) : "";
+  text.value = c ? prettyJson(c.template) : "";
   symbols.value = { simulation: { ...c?.symbols.simulation }, production: { ...c?.symbols.production } };
 }
 const parsed = computed(() => parseTemplate(text.value));
@@ -46,6 +46,7 @@ const editor = computed(() => editorState(shown.value, version.value, saved.valu
 const isSaved = computed(() => editor.value.isSaved);
 const differs = computed(() => editor.value.differs);
 const dirty = computed(() => editor.value.dirty);
+defineExpose({ dirty });
 
 // Newest first. A reload never throws away edits, and opens a saved draft
 // only while the editor still holds what was saved.
@@ -132,6 +133,21 @@ const rows = computed(() => (replay.value?.rows ?? []).filter((r) => filter.valu
 const TONE: Record<ReplayFilter, string> = { All: "", Signals: "pos", "Follow-ups": "acc", Skipped: "" };
 const missingIn = (instrument: string) => unmappedIn(instrument, config.value?.symbols ?? symbols.value).map((env) => ENV_TEXT[env].name.toLowerCase()).join(" and ");
 const sourceText = (id: string) => replay.value?.rows.find((r) => r.message_id === id)?.content ?? null;
+
+// ---- approve ---------------------------------------------------------------------
+const approved = computed(() => version.value?.version === props.detail.channel.active_version && props.detail.channel.approval_valid);
+const approveBlocked = computed(() => {
+  if (differs.value || !config.value) return `${isSaved.value ? "Refresh to open the draft you saved" : "Save or discard your changes"} before you approve. A signature covers a saved version, not what is in the editor.`;
+  return busy.value ? "Wait until the test is done." : null;
+});
+/** Per account the instruments that have no contract there. */
+const unmapped = computed(() => ENVIRONMENTS.map((env) => ({ env, names: instruments.value.filter((i) => unmappedIn(i.name, symbols.value).includes(env)).map((i) => i.name) })).filter((u) => u.names.length));
+const realMoney = computed(() => Object.keys(version.value?.config.symbols.production ?? {}).length > 0);
+/** Sends what is on the page; native code signs only when Core's bytes hold the same. */
+const approve = async () => {
+  if (!version.value || !config.value) throw "Nothing was signed.";
+  await copierApi.approve(props.detail.channel.id, { version: version.value.version, activeVersion: props.detail.channel.active_version, config: config.value });
+};
 const versionLabel = (n: number, author: string) => `Version ${n}, by ${author === "jarvis" ? "Jarvis" : "you"}${n === props.detail.channel.active_version ? " (active)" : ""}`;
 </script>
 
@@ -164,7 +180,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
             <thead><tr><th scope="col">In the channel</th><th v-for="env in ENVIRONMENTS" :key="env" scope="col">{{ ENV_TEXT[env].name }} <span class="badge" :class="ENV_TEXT[env].badge">{{ ENV_TEXT[env].money }}</span></th></tr></thead>
             <tbody>
               <tr v-for="i in instruments" :key="i.name">
-                <td class="ct-name"><span class="mono">{{ i.name }}</span><span class="t-xs t-2">{{ i.aliases.join(", ") }}</span></td>
+                <td class="ct-name"><span class="mono">{{ i.name }}</span><span class="t-xs t-2">{{ showHidden(i.aliases.join(", ")) }}</span></td>
                 <td v-for="env in ENVIRONMENTS" :key="env">
                   <input
                     v-model="symbols[env][i.name]" class="input mono" type="text" autocomplete="off" spellcheck="false" placeholder="Not traded" :readonly="busy === 'save'" :list="`${uid}-${env}`"
@@ -215,7 +231,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
         </div>
         <p v-if="error?.at === 'test'" class="err" role="alert">{{ error.text }}</p>
         <template v-if="replay">
-          <p v-if="!replay.complete" class="t-sm t-2">There are more messages in this period; only the newest were tested.</p>
+          <p v-if="!replay.complete" class="td-banner warn t-sm" role="status">Not every message in this period could be read. A follow-up may belong to a signal that is missing here, so do not rely on the links below.</p>
           <div class="seg ct-filters" role="group" aria-label="Filter tested messages">
             <button v-for="f in REPLAY_FILTERS" :key="f" type="button" :aria-pressed="filter === f" @click="filter = f">{{ f }} ({{ count(f) }})</button>
           </div>
@@ -224,14 +240,16 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
             <li v-for="r in rows.slice(0, limit)" :key="r.message_id">
               <div class="ct-row-head">
                 <span class="badge" :class="TONE[replayKind(r.outcome)]"><span class="dot" aria-hidden="true"></span>{{ r.outcome.kind === "entry" ? "Signal" : r.outcome.kind === "followup" ? "Follow-up" : "Skipped" }}</span>
-                <span class="t-xs t-2">{{ r.author_name ?? `Author ${r.author_id}` }} · <time :datetime="isoTime(r.created_at_ms)">{{ timeText(r.created_at_ms, now) }}</time><template v-if="r.has_attachments"> · has an attachment</template></span>
+                <span class="t-xs t-2">{{ r.author_name ?? `Author ${r.author_id}` }} · <time :datetime="isoTime(r.created_at_ms)">{{ timeText(r.created_at_ms, now) }}</time><template v-if="r.edited_at_ms !== null"> · edited <time :datetime="isoTime(r.edited_at_ms)">{{ timeText(r.edited_at_ms, now) }}</time></template><template v-if="r.has_attachments"> · has an attachment</template></span>
+                <span v-if="r.forwarded" class="badge">Forwarded</span>
+                <span v-if="r.outcome.kind === 'entry' && missingIn(r.outcome.intent.instrument)" class="badge neg"><span class="dot" aria-hidden="true"></span>No contract</span>
               </div>
               <p class="ct-message t-sm">{{ r.content || "(no text)" }}</p>
               <p class="t-sm"><strong>Read as:</strong> {{ outcomeText(r.outcome) }}.</p>
               <p v-if="r.outcome.kind === 'entry' && missingIn(r.outcome.intent.instrument)" class="t-sm td-neg">No contract in {{ missingIn(r.outcome.intent.instrument) }}, so it is skipped there.</p>
               <template v-if="r.outcome.kind === 'followup'">
                 <p v-if="r.target_message_id === null" class="t-sm td-neg">It could not be linked to a signal, so it would do nothing.</p>
-                <p v-else class="t-sm ct-target"><strong>Applies to:</strong> {{ sourceText(r.target_message_id) ?? `message ${r.target_message_id}, from before this period` }}</p>
+                <p v-else class="t-sm ct-target"><strong>{{ replay.complete ? "Applies to:" : "May apply to:" }}</strong> {{ sourceText(r.target_message_id) ?? `message ${r.target_message_id}, from before this period` }}</p>
               </template>
             </li>
           </ul>
@@ -241,13 +259,21 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
 
       <section class="card td-col" :aria-labelledby="`${uid}-a`">
         <h2 :id="`${uid}-a`">Approve version {{ version.version }}</h2>
-        <p v-if="version.version === detail.channel.active_version && detail.channel.approval_valid" class="t-sm t-2">You already approved this version.</p>
-        <p v-else-if="differs" class="t-sm">{{ isSaved ? "Refresh to open the draft you saved" : "Save or discard your changes" }} before you approve. A signature covers a saved version, not what is in the editor.</p>
+        <p v-if="approved" class="t-sm t-2">You already approved this version.</p>
         <template v-else>
-          <p class="t-sm">Approving needs a signature from this device. This version of the app cannot sign templates yet, so nothing can be approved here.</p>
+          <p class="t-sm">For channel <strong>{{ detail.channel.name }}</strong>, ID <span class="mono">{{ detail.channel.id }}</span>. One template serves both accounts; it trades only where you also signed limits.</p>
+          <p v-for="u in unmapped" :key="u.env" class="t-sm td-neg ct-hash">No contract in {{ ENV_TEXT[u.env].name.toLowerCase() }}, so skipped there: {{ u.names.join(", ") }}.</p>
           <p class="t-sm t-2">You sign this hash: <code class="mono ct-hash">{{ version.config_sha256 }}</code></p>
-          <div><button type="button" class="btn btn-primary" disabled>Approve and sign</button></div>
         </template>
+        <CopierSign
+          :key="version.version" :label="`Approve version ${version.version}`" :title="`Approve version ${version.version}?`" :live="realMoney" :finished="approved" :blocked="approveBlocked"
+          :subject="`${version.version} ${detail.channel.active_version} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @settled="emit('saved')"
+        >
+          <li>Channel: {{ detail.channel.name }} (ID <span class="mono">{{ detail.channel.id }}</span>)</li>
+          <li>{{ detail.channel.active_version === null ? "It becomes the first active version." : `It replaces version ${detail.channel.active_version}.` }} Only messages posted after this can open a trade.</li>
+          <li>{{ realMoney ? "It has contracts for live: with signed live limits it trades real money." : "It has no contracts for live, so it cannot trade real money." }}</li>
+          <li>Trades that are open now stay open.</li>
+        </CopierSign>
       </section>
     </template>
   </div>

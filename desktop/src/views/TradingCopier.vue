@@ -104,7 +104,7 @@ const trades = computed(() => ENVIRONMENTS.flatMap((env) => openTrades(s.value?.
         </section>
 
         <div class="tc-accounts">
-          <CopierEnvCard v-for="env in ENVIRONMENTS" :key="env" :env="env" :status="s" :channels="channelList" :now="now" @halt="(close) => copierHalts.ask(env, close)" />
+          <CopierEnvCard v-for="env in ENVIRONMENTS" :key="env" :env="env" :status="s" :channels="channelList" :now="now" @halt="(close) => copierHalts.ask(env, close)" @resumed="status.reload" />
         </div>
 
         <section class="card td-tight" aria-labelledby="tc-open">

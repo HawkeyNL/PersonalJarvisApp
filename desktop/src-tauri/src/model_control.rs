@@ -407,7 +407,7 @@ impl Session {
     }
 }
 
-fn fresh_ids() -> (uuid::Uuid, String) {
+pub(super) fn fresh_ids() -> (uuid::Uuid, String) {
     let mut nonce = [0; 32];
     let mut request_id = [0; 16];
     UnwrapErr(SysRng).fill_bytes(&mut nonce);

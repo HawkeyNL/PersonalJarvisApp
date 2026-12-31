@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ENV_TEXT, disabledText, envState, liveOff, mandateText, openTrades, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
+import CopierSign from "./CopierSign.vue";
+import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, isCurrent, isoTime, liveOff, mandateText, openTrades, timeText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
+import { copierApi } from "../../copierApi";
 import { chartNumber, formatDecimal, signTone } from "../../trading";
 
 // One account. Simulation and live never share a card, a total or a button.
 const props = defineProps<{ env: CopierEnv; status: CopierStatus; channels: CopierChannel[]; now: number }>();
-defineEmits<{ halt: [close: boolean] }>();
+defineEmits<{ halt: [close: boolean]; resumed: [] }>();
 
 const text = computed(() => ENV_TEXT[props.env]);
 const e = computed(() => props.status[props.env]);
@@ -13,6 +15,11 @@ const st = computed(() => envState(props.env, props.status, props.now));
 const off = computed(() => liveOff(props.env, props.status));
 const open = computed(() => openTrades(e.value).length);
 const account = computed(() => e.value?.account ?? null);
+const figuresAt = computed(() => account.value?.as_of_ms ?? props.status.as_of_ms);
+const resumeBlocked = computed(() => {
+  if (!isCurrent(props.status.as_of_ms, props.now)) return "Resuming needs a recent report. Refresh first.";
+  return e.value?.halt_sha256 ? null : "This Home Node cannot accept a signed resume yet.";
+});
 const limits = computed(() => {
   const a = account.value;
   if (!a) return [];
@@ -58,9 +65,19 @@ const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disa
           <div v-if="l.pct !== null" class="td-meter" aria-hidden="true"><i :class="{ over: l.over }" :style="{ width: `${l.pct}%` }"></i></div>
         </div>
       </div>
+      <p v-if="limits.some((l) => l.over)" class="t-sm td-neg">A loss limit is reached, so the broker refuses new trades for now. Only a channel named here as switched off stays off until you sign its limits again.</p>
+      <p v-if="account" class="t-sm" :class="isCurrent(figuresAt, now) ? 't-2' : 'td-neg'">Figures from <time :datetime="isoTime(figuresAt)">{{ timeText(figuresAt, now) }}</time>.<template v-if="ageNotice(figuresAt, now)"> They are old; check WEEX for the amounts now.</template></p>
       <p v-if="!account" class="td-note">Core has no account figures for this yet.</p>
       <p v-if="mandateText(e, now)" class="td-note">{{ mandateText(e, now) }}</p>
       <p v-for="d in disabled" :key="d" class="t-sm td-neg ce-any">{{ d }}</p>
+      <CopierSign
+        :finished="!e.halted || e.flatten_pending" :label="`Resume ${text.name.toLowerCase()}`" :title="`Resume ${text.name.toLowerCase()}?`" :live="env === 'production'" :blocked="resumeBlocked"
+        :subject="`${e.halt_sha256}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. New trades can open again.`" @settled="$emit('resumed')"
+      >
+        <li>New trades can open again in this account only.</li>
+        <li>{{ haltKeepText(env, status, now) }}</li>
+        <li>A channel the broker switched off stays off until you sign its limits again.</li>
+      </CopierSign>
     </template>
   </section>
 </template>

@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 #[cfg(desktop)]
 mod app_updates;
 mod approvals;
+mod copier;
 mod local_speech;
 mod local_speech_engine;
 mod local_voices;
@@ -403,14 +404,27 @@ const ACCOUNT_ADMIN_ROUTES: &[&str] = if cfg!(target_os = "macos") {
     &[]
 };
 
-/// Routes the webview proxy may only read.
+/// The path below `/v1/trading/copier`, in lower case and without empty
+/// segments, so neither spelling nor extra slashes slip past a route check.
+fn copier_route(path: &str) -> Option<String> {
+    let route = path.split('?').next().unwrap_or(path).to_ascii_lowercase();
+    let segments: Vec<&str> = route.split('/').filter(|s| !s.is_empty()).collect();
+    match segments.as_slice() {
+        ["v1", "trading", "copier", rest @ ..] => Some(rest.join("/")),
+        _ => None,
+    }
+}
+
+/// Routes the webview proxy may only read: devices, and the signal copier's
+/// signed limits.
 fn read_only_route(path: &str) -> bool {
     path.split('?').next() == Some("/v1/devices")
+        || copier_route(path).is_some_and(|route| route.starts_with("mandates"))
 }
 
 /// Approve routes that only native code may call, with a signature it made,
-/// and the memecoin strategy and copy wallet enable routes (challenge and
-/// signed enable),
+/// the memecoin strategy and copy wallet enable routes (challenge and signed
+/// enable) and the signal copier's resume, mandate and approve routes,
 /// matched on non-empty segments so extra slashes do not slip past.
 fn native_only_route(path: &str) -> bool {
     let route = path.split('?').next().unwrap_or(path);
@@ -424,6 +438,13 @@ fn native_only_route(path: &str) -> bool {
         && segments.get(6) == Some(&"enable")
     {
         return true;
+    }
+    if let Some(copier) = copier_route(path) {
+        // Reading `mandates/{strategy}/{environment}` stays proxied.
+        return matches!(
+            copier.split('/').collect::<Vec<_>>().as_slice(),
+            ["resume", ..] | ["mandates"] | ["channels", _, "approve", ..]
+        );
     }
     route.ends_with("/approve")
         && [
@@ -1009,6 +1030,9 @@ pub fn run() {
             approvals::auth_sign_account_approval,
             approvals::meme_enable_strategy,
             approvals::meme_enable_copy_wallet,
+            copier::copier_approve_config,
+            copier::copier_set_mandate,
+            copier::copier_resume,
             model_control::set_model_enabled,
             model_control::set_model_routing,
             model_control::set_monthly_budget,
@@ -1397,6 +1421,72 @@ mod tests {
             "/v1/trading/meme/copy/signals?limit=50",
         ] {
             assert!(!native_only_route(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn webview_proxy_never_sends_what_the_copier_signs() {
+        use reqwest::Method;
+        let channel = "/v1/trading/copier/channels/1234567890123456789";
+        let sent = |method: &Method, path: &str| {
+            authenticated_api_path(path) && proxy_method_allowed(method, path)
+        };
+        for path in [
+            "/v1/trading/copier/resume".to_string(),
+            "/v1/trading/copier/resume/".into(),
+            "/v1/trading/copier/resume?x=1".into(),
+            "/v1/trading/copier/resume/production".into(),
+            "/v1/trading//copier///resume".into(),
+            "/v1/trading/copier/RESUME".into(),
+            "/v1/Trading/Copier/Resume".into(),
+            "/v1/trading/copier/mandates".into(),
+            "/v1/trading/copier/mandates/".into(),
+            "/v1/trading/copier//mandates?x=1".into(),
+            "/v1/trading/copier/Mandates".into(),
+            format!("{channel}/approve"),
+            format!("{channel}/approve/"),
+            format!("{channel}//approve?x=1"),
+            format!("{channel}/approve/3"),
+            format!("{channel}/Approve"),
+        ] {
+            assert!(native_only_route(&path), "{path}");
+            for method in [Method::GET, Method::POST, Method::PATCH, Method::DELETE] {
+                assert!(!sent(&method, &path), "{method} {path}");
+            }
+        }
+        // Encoded and dotted spellings never reach the route check's answer.
+        for path in [
+            "/v1/trading/copier/%72esume".to_string(),
+            "/v1/trading/copier%2Fresume".into(),
+            "/v1/trading/copier/halt/../resume".into(),
+            "/v1/trading/copier/./resume".into(),
+            "/v1/trading/copier/%6dandates".into(),
+            "/v1/trading/copier\\resume".into(),
+            "/v1/trading/copier/resume#x".into(),
+            "/v1/trading/copier/res\tume".into(),
+            format!("{channel}/%61pprove"),
+            format!("{channel}%2fapprove"),
+            format!("{channel}/preview/../approve"),
+        ] {
+            assert!(!sent(&Method::POST, &path), "{path}");
+        }
+        // The signed limits are read here, and only read.
+        let limits = "/v1/trading/copier/mandates/dc-1234567890123456789/production";
+        assert!(sent(&Method::GET, limits));
+        for path in [
+            limits,
+            "/v1/trading/copier/mandates/x/",
+            "/v1/trading/copier//Mandates/x/y",
+        ] {
+            for method in [Method::POST, Method::PATCH, Method::DELETE] {
+                assert!(!sent(&method, path), "{method} {path}");
+            }
+        }
+        // Reads, drafts and the halt need no signature.
+        assert!(sent(&Method::GET, channel));
+        assert!(sent(&Method::POST, "/v1/trading/copier/halt"));
+        for route in ["preview", "proposals", "versions"] {
+            assert!(sent(&Method::POST, &format!("{channel}/{route}")));
         }
     }
 

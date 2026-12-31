@@ -1,12 +1,14 @@
 // Signal copier API (contract, guards and states in copier.ts) and the loader
 // its pages use. Calls go through the native auth_request command like every
 // other owner endpoint; Vue never sees the session bearer. Only reads, drafts
-// and the halt: raising risk needs a device signature, which is native work.
+// and the halt go out from here. Raising risk is signed by a native command,
+// which re-reads Core's state itself; the page only says what it showed.
+import { invoke } from "@tauri-apps/api/core";
 import { getJsonAuth, postJsonAuth } from "./api";
 import { watch } from "vue";
 import { type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
-import { type Config, type HistoryDays } from "./copierSetup";
+import { type Config, type HistoryDays, type Mandate } from "./copierSetup";
 import { homeNodeConfig } from "./homeNode";
 import { signedIn, useRead } from "./memecoinApi";
 import { COPIER_DATA_SETS, devDataSet, keepDevDataSet, type FixtureSet } from "./tradingApi";
@@ -26,6 +28,18 @@ async function call(fixture: (f: Fixtures, set: FixtureSet) => unknown, live: ()
   }
   await signedIn();
   return live();
+}
+
+/** macOS only: prompts for Touch ID, signs and posts. Rejects with a message.
+ *  A dev data set signs nothing. */
+async function sign(command: string, args: Record<string, unknown>): Promise<void> {
+  const set = devDataSet.value;
+  if (import.meta.env.DEV && set !== "live") {
+    if (set === "demo" || set === "halted") return;
+    throw "Core did not confirm it (HTTP 503). The outcome is unknown; refresh to check.";
+  }
+  await signedIn();
+  await invoke(command, args);
 }
 
 export const copierApi = {
@@ -53,6 +67,11 @@ export const copierApi = {
   /** Stores a draft; it trades nothing until it is approved with a signature. */
   saveVersion: (channel: string, guild_id: string, config: Config) => call((f, set) => f.newVersionFixture(set), () => postJsonAuth(`${BASE}/channels/${channel}/versions`, { guild_id, config })),
   mandate: (channel: string, environment: CopierEnv) => getJsonAuth<unknown>(`${BASE}/mandates/dc-${channel}/${environment}`),
+  /** `config` is what the page shows; native code compares it with the bytes it signs. */
+  approve: (channel: string, reviewed: { version: number; activeVersion: number | null; config: Config }) => sign("copier_approve_config", { channel, reviewed }),
+  /** `seenSha256`: the state these limits were compared with. */
+  signMandate: (channel: string, mandate: Mandate, seenSha256: string) => sign("copier_set_mandate", { channel, mandate, seenSha256 }),
+  resume: (environment: CopierEnv, seenSha256: string) => sign("copier_resume", { environment, seenSha256 }),
   symbols: (environment: CopierEnv) => getJsonAuth<unknown>(`${BASE}/symbols?environment=${environment}`),
 };
 

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
+import CopierSign from "./CopierSign.vue";
 import { ENV_TEXT, copierFailureText, type CopierEnv } from "../../copier";
-import { ENTRY_MODES, LIMIT_FIELDS, changedFrom, defaultForm, formIssues, readMandate, runnerPct, type MandateForm } from "../../copierSetup";
+import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
 import { formatDateTime } from "../../timeFormat";
 
 // The limits of one channel in one account. Each account has its own form and
 // its own signature, so a value can never land in the other one by accident.
-const props = defineProps<{ channel: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null }>();
+const props = defineProps<{ channel: string; name: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null; /** The template tab holds edits. */ unsaved: boolean }>();
 const uid = useId();
 const text = computed(() => ENV_TEXT[props.env]);
 const { state, quietFailure, reload } = useCopierRead({
@@ -41,6 +42,28 @@ const groups = [
 ];
 const moreChanged = computed(() => groups[1].fields.some((f) => changed.value[f.key]));
 const moreWrong = computed(() => groups[1].fields.some((f) => issues.value[f.key]));
+
+// ---- sign ----------------------------------------------------------------------
+const busy = ref(false);
+const sha256 = computed(() => (state.value.kind === "ok" ? state.value.data.sha256 : null));
+const blocked = computed(() => {
+  if (props.unsaved) return "The Template tab has unsaved changes. Save or discard them first: these limits only cover the active template.";
+  if (Object.keys(issues.value).length) return "Correct the values marked above first.";
+  if (!props.contracts?.length) return `There is no active template with contracts for ${text.value.name.toLowerCase()}, so there is nothing to sign for.`;
+  if (quietFailure.value) return "The signed limits could not be refreshed. Refresh first.";
+  return sha256.value ? null : "This Home Node cannot accept signed limits yet.";
+});
+const KEY_LIMITS = ["risk_per_trade_pct", "daily_loss_pct", "weekly_loss_pct", "max_open_positions", "max_trades_per_day", "max_leverage"];
+const unitText = (value: string, unit: string) => `${value.trim()}${unit === "%" || unit === "×" ? unit : unit && ` ${unit}`}`;
+/** The main limits, then every other value that changes. */
+const summary = computed(() => LIMIT_FIELDS.filter((f) => KEY_LIMITS.includes(f.key) || changed.value[f.key])
+  .map((f) => `${f.label}: ${unitText(form.value.limits[f.key], f.unit)}${changed.value[f.key] ? `, was ${changed.value[f.key]}` : ""}`));
+const OTHER = { entry_mode: "two entry prices", targets: "percent at each target", tp1: "stop after target 1", trim: "trim some" };
+const sign = () => copierApi.signMandate(props.channel, buildMandate(form.value, props.env, props.contracts ?? [], signed.value, Date.now()), sha256.value ?? "");
+async function settled(ok: boolean): Promise<void> {
+  await reload();
+  if (ok) discard(); // the signed values are the form now
+}
 const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", "", ""].slice(0, 5));
 </script>
 
@@ -66,6 +89,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
         {{ expired ? `The signature expired on ${formatDateTime(new Date(signed.expires_at_ms))}, so no new trades.` : `Signed, valid until ${formatDateTime(new Date(signed.expires_at_ms))}.` }}
         {{ isChanged ? "Your changes are not signed; the signed value is next to each." : "These are the signed values." }}
       </p>
+      <div class="td-col" :inert="busy">
       <div v-if="edited"><button type="button" class="btn btn-secondary btn-sm" @click="discard">Discard changes</button></div>
 
       <template v-for="(g, i) in groups" :key="g.title">
@@ -108,15 +132,26 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
       </fieldset>
 
       <div class="cm-row">
-        <label :for="`${uid}-days`">Valid for<span class="t-xs t-2">then copying stops until you sign again</span></label>
+        <label :for="`${uid}-days`">Valid for<span class="t-xs t-2">then no new trades until you sign again; open trades stay open</span></label>
         <span class="cm-value"><input :id="`${uid}-days`" v-model="form.days" class="input" type="text" inputmode="numeric" autocomplete="off" :aria-invalid="!!issues.days" :aria-describedby="`${uid}-days-e`" /><span class="cm-unit t-sm t-2">days</span></span>
         <span :id="`${uid}-days-e`" class="err">{{ issues.days }}</span>
       </div>
 
       <p class="t-sm cm-any"><strong>May trade now:</strong> {{ signed && !expired ? `${signed.instruments.join(", ") || "nothing"}, as signed.` : signed ? "nothing, the signature expired." : "nothing, there is no signature." }}</p>
       <p class="t-sm cm-any"><strong>Would be signed:</strong> {{ contracts === null ? "unknown. Core did not list the active template version." : contracts.length ? `${contracts.join(", ")}, from the active template.` : `nothing. There is no active template with contracts for ${text.name.toLowerCase()}.` }}</p>
-      <p class="t-sm"><strong>Signing is not possible yet.</strong> The limits need a signature from this device, and this version of the app cannot sign them. Nothing you change here is saved or used.<template v-if="env === 'production'"> Live trading must also be switched on at the Home Node.</template></p>
-      <div><button type="button" class="btn" :class="env === 'production' ? 'btn-danger' : 'btn-primary'" disabled>Sign {{ text.name.toLowerCase() }} limits</button></div>
+      <p class="t-sm t-2">Nothing you change here is saved or used until you sign it.<template v-if="env === 'production'"> Live trading must also be switched on at the Home Node.</template></p>
+      </div>
+      <CopierSign
+        :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" :subject="JSON.stringify([form, contracts, sha256])" :sign="sign"
+        :done="`The ${text.name.toLowerCase()} limits are signed.`" @busy="busy = $event" @settled="settled"
+      >
+        <li>Only for {{ text.name.toLowerCase() }}, {{ text.money.toLowerCase() }}. The other account keeps its own limits.</li>
+        <li>Channel: {{ name }} (ID <span class="mono">{{ channel }}</span>)</li>
+        <li>May trade: {{ (contracts ?? []).join(", ") }}</li>
+        <li v-for="line in summary" :key="line">{{ line }}</li>
+        <template v-for="(label, key) in OTHER" :key="key"><li v-if="changed[key]">Changed: {{ label }}, was {{ changed[key] }}</li></template>
+        <li>Valid for {{ form.days.trim() }} days. Trades that are open now stay open.</li>
+      </CopierSign>
     </template>
   </section>
 </template>
