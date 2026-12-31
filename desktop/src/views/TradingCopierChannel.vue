@@ -1,0 +1,83 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import CopierMandateForm from "../components/copier/CopierMandateForm.vue";
+import CopierSignals from "../components/copier/CopierSignals.vue";
+import CopierTemplate from "../components/copier/CopierTemplate.vue";
+import JvSegmented from "../components/jv/JvSegmented.vue";
+import PageShell from "../components/PageShell.vue";
+import DevDataToggle from "../components/trading/DevDataToggle.vue";
+import "../components/trading/trading.css";
+import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, readSignals } from "../copier";
+import { activeContracts, readChannelDetail } from "../copierSetup";
+import { copierApi, useCopierRead } from "../copierApi";
+import { COPIER_DATA_SETS } from "../tradingApi";
+
+// One channel: its template, its limits per account and its messages. Tabs
+// stay mounted, so switching never loses an edit.
+const route = useRoute();
+const id = computed(() => (isSnowflake(route.params.channel) ? route.params.channel : ""));
+const { state, quietFailure, reload } = useCopierRead({
+  live: () => (id.value ? copierApi.channel(id.value) : Promise.reject({ name: "ApiError", status: 404 })),
+  fixture: (f, set) => f.channelFixture(set, id.value), read: (x) => readChannelDetail(x, id.value), keepShown: true,
+});
+const signals = useCopierRead({ live: copierApi.signals, fixture: (f, set) => f.signalsFixture(set), read: readSignals, keepShown: true });
+watch(id, () => {
+  state.value = { kind: "loading" };
+  void reload();
+});
+
+const TABS = [{ id: "template", label: "Template" }, { id: "settings", label: "Settings" }, { id: "signals", label: "Messages" }];
+const tab = ref("template");
+const forms = ref<InstanceType<typeof CopierMandateForm>[]>([]);
+const d = computed(() => (state.value.kind === "ok" ? state.value.data : null));
+const own = computed(() => (signals.state.value.kind === "ok" ? signals.state.value.data.filter((s) => s.channel_id === id.value) : []));
+const refresh = () => Promise.all([reload(), signals.reload(), ...forms.value.map((f) => f.reload())]);
+
+const now = ref(Date.now());
+const timer = window.setInterval(() => (now.value = Date.now()), 30_000);
+onUnmounted(() => window.clearInterval(timer));
+</script>
+
+<template>
+  <PageShell class="td-page" :title="d?.channel.name ?? 'Channel'" :subtitle="d?.channel.guild_name ?? undefined">
+    <template #crumb><p class="td-crumb"><RouterLink to="/trading">Trading</RouterLink> / <RouterLink to="/trading/copier">Copy trading</RouterLink></p></template>
+    <template #badges><span v-if="d" class="badge" :class="channelState(d.channel).tone"><span class="dot" aria-hidden="true"></span>{{ channelState(d.channel).label }}</span></template>
+    <template #actions><button type="button" class="btn btn-secondary" @click="refresh">Refresh</button></template>
+
+    <div v-if="state.kind === 'loading'" class="card td-col" role="status">
+      <span class="sr-only">Loading the channel…</span>
+      <span class="skel" style="width: 40%; height: 14px" aria-hidden="true"></span>
+      <span class="skel" style="width: 80%; height: 14px" aria-hidden="true"></span>
+    </div>
+    <div v-else-if="state.kind === 'failed'" class="card td-col" role="alert">
+      <h2>Could not load this channel</h2>
+      <p class="t-sm t-2">{{ state.failure === "no-api" ? "Core does not copy this channel, or the signal copier is not available on this Home Node." : copierFailureText(state.failure) }}</p>
+      <div><button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button></div>
+    </div>
+    <template v-else-if="d">
+      <div v-if="quietFailure" class="td-banner warn" role="status"><span class="t-sm"><strong>Could not refresh.</strong> {{ copierFailureText(quietFailure) }} Showing the last answer.</span></div>
+      <p class="t-sm t-2">{{ channelState(d.channel).detail }}</p>
+      <JvSegmented v-model="tab" class="td-seg tc-tabs" :items="TABS" label="Channel" controls="tc-panel" />
+      <div id="tc-panel" role="tabpanel" :aria-label="TABS.find((t) => t.id === tab)?.label">
+        <CopierTemplate v-show="tab === 'template'" :key="`t-${id}`" :detail="d" :now="now" @saved="reload" />
+        <div v-show="tab === 'settings'" class="td-col">
+          <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade.</p>
+          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :env="env" :now="now" :contracts="activeContracts(d, env)" /></div>
+        </div>
+        <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">
+          <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>
+          <p v-if="signals.state.value.kind === 'failed'" class="td-inline t-sm" role="alert">Could not load messages. {{ copierFailureText(signals.state.value.failure) }}</p>
+          <p v-else-if="signals.state.value.kind === 'loading'" class="td-inline t-sm t-2" role="status">Loading messages…</p>
+          <CopierSignals v-else :signals="own" :channels="[d.channel]" :now="now" hide-channel />
+        </section>
+      </div>
+    </template>
+    <DevDataToggle :sets="COPIER_DATA_SETS" />
+  </PageShell>
+</template>
+
+<style scoped>
+.tc-tabs { align-self: flex-start; }
+.tc-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; align-items: start; }
+</style>

@@ -5,7 +5,7 @@ import {createMemoryHistory, createRouter} from "vue-router";
 
 import {NAV, PAGES, REDIRECTS, ariaCurrent, buildRoutes} from "../src/navigation.ts";
 
-const VIEWS = ["home", "overview", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "memecopy", "memecopywallet", "copier", "copiertrade", "tasks", "context", "settings"];
+const VIEWS = ["home", "overview", "agents", "integrations", "health", "memory", "roadmaps", "roadmap", "jobs", "job", "jobrun", "trading", "desk", "stocks", "stock", "positions", "crypto", "memecoin", "memestrategies", "memestrategy", "memecopy", "memecopywallet", "copier", "copiertrade", "copieradd", "copierchannel", "tasks", "context", "settings"];
 const stub = name => ({name, render: () => null});
 
 async function routerAt(path) {
@@ -105,7 +105,8 @@ test("exactly one sidebar entry is aria-current on every sidebar page", async ()
     // A lowercase UUID fits both the roadmap and the strategy id patterns.
     const nav = (await routerAt(page.path.replace(/:conid\(.*\)/, "265598").replace(/:id\(.*\)/, "0b6f3c2e-8d1a-4f5e-9c3b-2a1d0e9f8c7b")
       .replace(/:address\(.*\)/, "So11111111111111111111111111111111111111112")
-      .replace(/:environment\(.*?\)/, "production").replace(/:message\(.*\)/, "1190000000000000001"))).meta.nav;
+      .replace(/:environment\(.*?\)/, "production").replace(/:message\(.*\)/, "1190000000000000001")
+      .replace(/:channel\(.*\)/, "1110000000000000001"))).meta.nav;
     const current = items.filter(i => ariaCurrent(i.id, nav) === "page").map(i => i.id);
     assert.deepEqual(current, [page.nav], page.path);
   }
@@ -158,6 +159,8 @@ test("copy trading: a trade opens by account and Discord message id only", async
   assert.equal(one.matched[0].components.default.name, "copiertrade");
   assert.deepEqual({...one.params}, {environment: "simulation", message: "1190000000000000001"});
   assert.equal(one.meta.nav, "copier");
+  assert.equal((await routerAt("/trading/copier/add")).matched[0].components.default.name, "copieradd");
+  assert.equal((await routerAt("/trading/copier/1110000000000000001")).matched[0].components.default.name, "copierchannel");
   for (const bad of ["live/1", "production/abc", "production/1/x", `production/${"1".repeat(21)}`]) {
     assert.equal((await routerAt(`/trading/copier/trades/${bad}`)).matched.length, 0, bad);
   }

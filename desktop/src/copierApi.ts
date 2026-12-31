@@ -1,11 +1,12 @@
 // Signal copier API (contract, guards and states in copier.ts) and the loader
 // its pages use. Calls go through the native auth_request command like every
-// other owner endpoint; Vue never sees the session bearer. Only reads and the
-// halt: raising risk needs a device signature, which is native work.
+// other owner endpoint; Vue never sees the session bearer. Only reads, drafts
+// and the halt: raising risk needs a device signature, which is native work.
 import { getJsonAuth, postJsonAuth } from "./api";
 import { watch } from "vue";
 import { type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
+import { type Config, type HistoryDays } from "./copierSetup";
 import { homeNodeConfig } from "./homeNode";
 import { signedIn, useRead } from "./memecoinApi";
 import { COPIER_DATA_SETS, devDataSet, keepDevDataSet, type FixtureSet } from "./tradingApi";
@@ -15,6 +16,18 @@ export const SIGNAL_LIMIT = 50;
 /** The pages follow the copier this often while they are in view. */
 export const COPIER_REFRESH_MS = 15_000;
 
+/** One write or on-demand read; a dev data set answers from the fixtures. */
+async function call(fixture: (f: Fixtures, set: FixtureSet) => unknown, live: () => Promise<unknown>): Promise<unknown> {
+  const set = devDataSet.value;
+  if (import.meta.env.DEV && set !== "live") {
+    if (set === "loading") return new Promise(() => {}); // held until the switch moves
+    if (set === "offline") throw { name: "NetworkError" };
+    return fixture(await import("./copierFixtures"), set);
+  }
+  await signedIn();
+  return live();
+}
+
 export const copierApi = {
   status: () => getJsonAuth<unknown>(`${BASE}/status`),
   channels: () => getJsonAuth<unknown>(`${BASE}/channels`),
@@ -22,11 +35,25 @@ export const copierApi = {
   /** Both are checked (isEnvironment, isSnowflake) before they reach a path. */
   trade: (environment: CopierEnv, message: string) => getJsonAuth<unknown>(`${BASE}/trades/${environment}/${message}`),
   /** Immediate and unsigned: it only reduces risk, so repeating it is safe. */
-  halt: async (scope: HaltScope, flatten: boolean) => {
-    if (import.meta.env.DEV && devDataSet.value !== "live") return (await import("./copierFixtures")).haltFixture(devDataSet.value, flatten);
-    await signedIn();
-    return postJsonAuth<unknown>(`${BASE}/halt`, { ...(scope === "all" ? {} : { environment: scope }), flatten });
-  },
+  halt: (scope: HaltScope, flatten: boolean) => call(
+    (f, set) => f.haltFixture(set, flatten),
+    () => postJsonAuth<unknown>(`${BASE}/halt`, { ...(scope === "all" ? {} : { environment: scope }), flatten }),
+  ),
+
+  // Setup. Every id is checked with isSnowflake before it reaches a path.
+  guilds: () => getJsonAuth<unknown>(`${BASE}/guilds`),
+  guildChannels: (guild: string) => call((f, set) => f.guildChannelsFixture(set, guild), () => getJsonAuth(`${BASE}/guilds/${guild}/channels`)),
+  /** Reads Discord with the owner's account, so only ever on a press. */
+  history: (channel: string, days: HistoryDays) => call((f, set) => f.historyFixture(set), () => getJsonAuth(`${BASE}/channels/${channel}/history?days=${days}`)),
+  channel: (channel: string) => getJsonAuth<unknown>(`${BASE}/channels/${channel}`),
+  preview: (channel: string, days: HistoryDays, config: Config) => call((f, set) => f.previewFixture(set), () => postJsonAuth(`${BASE}/channels/${channel}/preview`, { days, config })),
+  /** Jarvis writes a draft from the chosen authors' messages. */
+  propose: (channel: string, guild_id: string, days: HistoryDays, authors: string[]) =>
+    call((f, set) => f.newVersionFixture(set), () => postJsonAuth(`${BASE}/channels/${channel}/proposals`, { guild_id, days, authors })),
+  /** Stores a draft; it trades nothing until it is approved with a signature. */
+  saveVersion: (channel: string, guild_id: string, config: Config) => call((f, set) => f.newVersionFixture(set), () => postJsonAuth(`${BASE}/channels/${channel}/versions`, { guild_id, config })),
+  mandate: (channel: string, environment: CopierEnv) => getJsonAuth<unknown>(`${BASE}/mandates/dc-${channel}/${environment}`),
+  symbols: (environment: CopierEnv) => getJsonAuth<unknown>(`${BASE}/symbols?environment=${environment}`),
 };
 
 /** One for the whole app: a halt outlives the page that sent it. */
@@ -47,15 +74,6 @@ export function useCopierRead<T>(opts: {
   return useRead<T>({
     read: opts.read,
     keepShown: opts.keepShown,
-    load: async () => {
-      const set = devDataSet.value;
-      if (import.meta.env.DEV && set !== "live") {
-        if (set === "loading") return new Promise(() => {}); // held until the switch moves
-        if (set === "offline") throw { name: "NetworkError" };
-        return opts.fixture(await import("./copierFixtures"), set);
-      }
-      await signedIn();
-      return opts.live();
-    },
+    load: () => call(opts.fixture, opts.live),
   });
 }

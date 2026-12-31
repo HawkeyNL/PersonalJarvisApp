@@ -289,7 +289,10 @@ test("the halt outlives the page, and its result reads the accounts at once", ()
 test("the webview has no call that raises risk, and channel text is never HTML", () => {
   const dir = new URL("../src/", import.meta.url);
   const api = readFileSync(new URL("copierApi.ts", dir), "utf8");
-  assert.doesNotMatch(api, /\/(resume|mandates|approve)/);
+  // Reading a mandate is fine; sending one is not.
+  const posts = [...api.matchAll(/postJsonAuth[^(]*\(`\$\{BASE\}([^`]*)`/g)].map(([, path]) => path.replace(/\$\{\w+\}/g, "ID"));
+  assert.deepEqual(posts.sort(), ["/channels/ID/preview", "/channels/ID/proposals", "/channels/ID/versions", "/halt"]);
+  assert.equal(posts.length, api.match(/postJsonAuth[<(]/g).length);
   const files = readdirSync(dir, { recursive: true }).filter((f) => /copier.*\.vue$/i.test(f));
   assert.ok(files.length >= 6, files.join());
   for (const f of files) assert.doesNotMatch(readFileSync(new URL(f, dir), "utf8"), /v-html|innerHTML|renderMarkdown/, f);
