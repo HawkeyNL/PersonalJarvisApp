@@ -359,19 +359,31 @@ const activeStrategies = (e: EnvStatus, now: number) => e.strategies.filter((s) 
  *  counts what was closed again, and misses a fill that is still unknown. */
 const isExposed = (t: Trade) => t.phase !== "closed" && decimalSign(t.remaining) === 1;
 
-/** What a halt without closing leaves behind, from what is known now. */
+/** What a halt without closing leaves behind, from what is known now. The
+ *  worst comes first; what is not known is never called safe. */
 export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: number): string {
   const envs = (scope === "all" ? ENVIRONMENTS : [scope]).filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
-  const open = envs.flatMap((e) => openTrades(e)).filter(isExposed);
-  const bare = open.filter((t) => !t.protected).length;
-  if (bare) return `${bare} open ${bare === 1 ? "position has" : "positions have"} no confirmed stop on WEEX. A halt does not close ${bare === 1 ? "it" : "them"}.`;
-  if (!s || !isCurrent(s.as_of_ms, now) || !envs.every((e) => e?.reconciled)) return "Open positions stay open. It is not known right now whether each has a stop, so check WEEX.";
-  return open.length ? "Open positions stay open and keep their stop on WEEX." : "No copied position is open now.";
+  let bare = 0, closing = 0, unsure = 0, kept = 0;
+  for (const e of envs) for (const t of openTrades(e)) {
+    if (!isFilled(t) && !t.reconciling) continue; // only waiting for its entry
+    if (e?.flatten_pending || t.phase === "closing") closing++;
+    else if (isExposed(t) && !t.protected) bare++;
+    else if (t.reconciling || !isExposed(t)) unsure++;
+    else kept++;
+  }
+  const known = !!s && isCurrent(s.as_of_ms, now) && envs.every((e) => e?.reconciled);
+  const lines: string[] = [];
+  if (bare) lines.push(`${bare} open ${bare === 1 ? "position has" : "positions have"} no confirmed stop on WEEX. A halt does not close ${bare === 1 ? "it" : "them"}.`);
+  if (known && closing) lines.push(`${closing} ${closing === 1 ? "position is" : "positions are"} already being closed.`);
+  const others = lines.length ? "Other open positions" : "Open positions";
+  if (!known || unsure) lines.push(`${others} stay open. It is not known right now whether each has a stop, so check WEEX.`);
+  else if (kept) lines.push(`${others} stay open and keep their stop on WEEX.`);
+  return lines.join(" ") || "No copied position is open now.";
 }
 
-/** Live is switched off and nothing is left in it. */
+/** Core says that live is switched off and that nothing is left in it. */
 export const liveOff = (env: CopierEnv, s: CopierStatus) =>
-  env === "production" && !s.live_enabled && !openTrades(s.production).length;
+  env === "production" && !s.live_enabled && s.production !== null && !openTrades(s.production).length;
 
 /** One account's state. Old news never reads as the state now. */
 export function envState(env: CopierEnv, s: CopierStatus, now: number): Label {
