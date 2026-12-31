@@ -109,6 +109,12 @@ test("limits outside the broker's bounds are named", () => {
   assert.equal(runnerPct(["50", "30", "", "", ""]), 20);
   assert.equal(runnerPct(["33.3", "33.3", "33.4", "", ""]), 0);
   for (const bad of ["1,000", "10,000", "1.000"]) assert.equal(parseNumber(bad), null, `${bad} may mean a thousand`);
+  const said = (change) => formIssues(edit(defaultForm("simulation"), change));
+  for (const bad of ["1.440", "1,440"]) assert.match(said((f) => (f.limits.cooldown_ms = bad)).cooldown_ms, /can mean 1440 or 1\.44\./, bad);
+  assert.deepEqual(said((f) => (f.limits.cooldown_ms = "1440")), {});
+  assert.deepEqual(said((f) => (f.limits.sl_min_distance_pct = "1.125")), {}, "a percentage never reaches a thousand");
+  assert.match(said((f) => (f.targets = ["33,333", "", "", "", ""])).targets, /can mean 33333 or 33\.333/);
+  assert.match(said((f) => (f.targets = ["60", "50", "", "", ""])).targets, /add up to/);
   assert.deepEqual(["0,125", "1.125", "0.3333333333", "2,5"].map(parseNumber), [0.125, 1.125, 0.3333333333, 2.5]);
 });
 
@@ -133,6 +139,9 @@ test("every value the broker accepts shows without an error or a long fraction",
   const f = form((m) => Object.assign(m, { max_signal_age_ms: 1, cooldown_ms: 100_000, risk_per_trade_pct: "0.3333333333", daily_loss_pct: "3.000" }));
   assert.deepEqual(formIssues(f), {});
   assert.deepEqual([f.limits.max_signal_age_ms, f.limits.cooldown_ms, f.limits.daily_loss_pct], ["0.001", "1.6667", "3"]);
+  const odd = form((m) => (m.cooldown_ms = 100_020)); // 1.667 minutes
+  assert.deepEqual(formIssues(odd), {});
+  assert.equal(parseNumber(odd.limits.cooldown_ms, 10_080), 1.667);
 });
 
 test("changed limits keep the signed value beside them", () => {

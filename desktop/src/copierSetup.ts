@@ -323,7 +323,8 @@ export function readMandate(x: unknown, env: CopierEnv): { signed: Signed | null
     const v = m[f.key];
     // Percentages are decimal strings, counts and durations are numbers.
     if (f.unit === "%" ? !isDec(v) : !isCount(v)) return null;
-    limits[f.key] = f.scale ? String(Number(((v as number) / f.scale).toFixed(4))) : trimZeros(String(v));
+    const text = f.scale ? String(Number(((v as number) / f.scale).toFixed(4))) : trimZeros(String(v));
+    limits[f.key] = isAmbiguous(text, f.max) ? `${text}0` : text; // a signed value is never in doubt
   }
   const s = m.strategy;
   const mode = ENTRY_MODES.find((e) => e.id === s.entry_mode)?.id;
@@ -341,10 +342,10 @@ export function readMandate(x: unknown, env: CopierEnv): { signed: Signed | null
 /** The signed value of every field that now differs from it, as text. The
  *  number of days is no part of it: it only starts at the next signature. */
 export function changedFrom(signed: MandateForm, form: MandateForm): Record<string, string> {
-  const same = (a: string, b: string) => a.trim() === b.trim() || (parseNumber(a) !== null && parseNumber(a) === parseNumber(b));
+  const same = (a: string, b: string, max = 0) => a.trim() === b.trim() || (parseNumber(a, max) !== null && parseNumber(a, max) === parseNumber(b, max));
   const onOff = (on: boolean) => (on ? "on" : "off");
   const out: Record<string, string> = {};
-  for (const f of LIMIT_FIELDS) if (!same(signed.limits[f.key], form.limits[f.key] ?? "")) out[f.key] = `${signed.limits[f.key]} ${f.unit}`.trim();
+  for (const f of LIMIT_FIELDS) if (!same(signed.limits[f.key], form.limits[f.key] ?? "", f.max)) out[f.key] = `${signed.limits[f.key]} ${f.unit}`.trim();
   if (signed.entry_mode !== form.entry_mode) out.entry_mode = ENTRY_MODES.find((m) => m.id === signed.entry_mode)?.label ?? signed.entry_mode;
   if (!signed.targets.every((t, i) => same(t || "0", form.targets[i]?.trim() || "0"))) out.targets = signed.targets.filter((t) => t).join(" / ") || "none";
   if (signed.tp1_moves_sl_to_entry !== form.tp1_moves_sl_to_entry) out.tp1 = onOff(signed.tp1_moves_sl_to_entry);
@@ -360,11 +361,18 @@ export function activeContracts(d: ChannelDetail, env: CopierEnv): string[] | nu
   return active ? [...new Set(Object.values(active.config.symbols[env]))] : null;
 }
 
+/** "1,000" and "1.000" may mean a thousand. In a field that goes that high,
+ *  so may every other group of three, such as "1.440". */
+const isAmbiguous = (text: string, max = 0) =>
+  /^0*[1-9]\d*(?:,\d{3}|\.000)$/.test(text) || (max >= 1000 && /^[1-9]\d{0,2}\.\d{3}$/.test(text));
+const ambiguousText = (text: string) =>
+  `Unclear: this can mean ${text.replace(/[.,]/, "")} or ${Number(text.replace(",", "."))}. Leave out the separator, or use at most 2 decimals.`;
+
 /** A typed number with "." or "," before the decimals; null for anything
- *  else, also for "1,000" and "1.000", which may mean a thousand. */
-export function parseNumber(text: string): number | null {
+ *  else, also when it can mean two numbers in a field up to `max`. */
+export function parseNumber(text: string, max = 0): number | null {
   const t = text.trim();
-  return /^\d{1,6}(?:[.,]\d{1,28})?$/.test(t) && !/^0*[1-9]\d*(?:,\d{3}|\.000)$/.test(t) ? Number(t.replace(",", ".")) : null;
+  return /^\d{1,6}(?:[.,]\d{1,28})?$/.test(t) && !isAmbiguous(t, max) ? Number(t.replace(",", ".")) : null;
 }
 
 /** What still runs after the targets, in percent; null when a value is wrong. */
@@ -380,9 +388,11 @@ export function formIssues(form: MandateForm): Record<string, string> {
   const issues: Record<string, string> = {};
   const n: Record<string, number | null> = {};
   for (const f of LIMIT_FIELDS) {
-    const v = (n[f.key] = parseNumber(form.limits[f.key] ?? ""));
+    const text = (form.limits[f.key] ?? "").trim();
+    const v = (n[f.key] = parseNumber(text, f.max));
     const range = `${f.above ? "above 0, at most" : `${f.min} to`} ${f.max}`;
-    if (v === null) issues[f.key] = `Enter a number, ${range}.`;
+    if (isAmbiguous(text, f.max)) issues[f.key] = ambiguousText(text);
+    else if (v === null) issues[f.key] = `Enter a number, ${range}.`;
     else if (v < f.min || v > f.max || (f.above && v === 0)) issues[f.key] = `Must be ${range}.`;
     else if (f.whole && !Number.isInteger(v)) issues[f.key] = "Must be a whole number.";
   }
@@ -395,6 +405,8 @@ export function formIssues(form: MandateForm): Record<string, string> {
   less("sl_min_distance_pct", "sl_max_distance_pct", "Must be farther than the closest stop.", false);
   const days = parseNumber(form.days);
   if (days === null || !Number.isInteger(days) || days < 1 || days > 30) issues.days = "Must be 1 to 30 whole days.";
-  if (runnerPct(form.targets) === null) issues.targets = "Use numbers that add up to at most 100.";
+  const unclear = form.targets.map((t) => t.trim()).find((t) => isAmbiguous(t));
+  if (unclear) issues.targets = ambiguousText(unclear);
+  else if (runnerPct(form.targets) === null) issues.targets = "Use numbers that add up to at most 100.";
   return issues;
 }
