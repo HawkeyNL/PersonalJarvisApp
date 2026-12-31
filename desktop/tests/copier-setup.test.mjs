@@ -4,8 +4,9 @@ import test from "node:test";
 
 import {
   LIMIT_FIELDS, activeContracts, authorsOf, buildConfig, cleanText, changedFrom, contractIssue, defaultForm, draftError, editorState, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, printConfig, readChannelDetail, readConfig,
-  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, templateWarnings, unmappedIn,
+  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, templateWarnings, unmappedIn,
 } from "../src/copierSetup.ts";
+import { createSigns } from "../src/copierSign.ts";
 import {
   CHANNELS, channelFixture, guildChannelsFixture, guildsFixture, historyFixture, mandateFixture, newVersionFixture, previewFixture, symbolsFixture,
 } from "../src/copierFixtures.ts";
@@ -196,13 +197,55 @@ test("only changed limits are rebuilt; the rest keeps its exact signed value", (
 });
 
 test("a template shows every hidden character, with the same value", () => {
-  const template = { pattern: "close\u202E all\u200B\uFE0F\u00A0\u{E0041} é \n" };
+  const template = { pattern: "\u2800close\u202E all\u200B\uFE0F\u00A0\u{E0041} é \n" };
   const text = prettyJson(template);
-  assert.match(text, /close\\u202e all\\u200b\\ufe0f\\u00a0\\udb40\\udc41 é \\n/);
+  assert.match(text, /\\u2800close\\u202e all\\u200b\\ufe0f\\u00a0\\udb40\\udc41 é \\n/);
   assert.deepEqual(JSON.parse(text), template);
   const d = channelFixture("demo", CHANNELS[1]);
   d.versions[0].diff[0].to = "a\u202Eb";
   assert.equal(readChannelDetail(d, CHANNELS[1]).versions[0].diff[0].to, '"a\\u202eb"');
+});
+
+test("a first signature lists every limit and choice, a later one what changes", () => {
+  const form = defaultForm("production");
+  const first = signSummary(form, null);
+  assert.equal(first.length, LIMIT_FIELDS.length + 4);
+  for (const f of LIMIT_FIELDS) assert.ok(first.some((l) => l.startsWith(`${f.label}: `)), f.label);
+  assert.match(first.join("\n"), /Stop slippage: 100 bps[^]*Length of the break: 240 min[^]*Two entry prices: Split\nPercent closed at each target: 50 \/ 50 \/ 0 \/ 0 \/ 0; 0% keeps running\nTarget 1 moves the stop to entry: on\n"Trim some"/);
+  assert.equal(signSummary(form, form).length, 6);
+  const next = edit(form, (f) => { f.limits.stop_slippage_bps = "900"; f.tp1_moves_sl_to_entry = false; });
+  assert.deepEqual(signSummary(next, form).slice(6), ["Stop slippage: 900 bps, was 100 bps", "Target 1 moves the stop to entry: off, was on"]);
+});
+
+test("the number of days is written in whole digits", () => {
+  const issue = (days) => formIssues({ ...defaultForm("simulation"), days }).days;
+  for (const ok of ["1", "30", " 7 "]) assert.equal(issue(ok), undefined, ok);
+  for (const bad of ["1,0", "1.0", "0", "31", "", "1e1", "-1", "007"]) assert.ok(issue(bad), bad);
+});
+
+test("letters that are not Latin get a warning", () => {
+  const warn = (pattern) => templateWarnings({ entry_patterns: [pattern] });
+  assert.deepEqual(warn("Größe é long"), []);
+  assert.match(warn("\u0412TC long")[0], /not Latin: \u0412 \(U\+0412\)/);
+  assert.equal(warn("\uff22TC").length, 1);
+});
+
+test("a signature on its way outlives the page and belongs to one Home Node", async () => {
+  let node = "a", finish;
+  const signs = createSigns(() => node);
+  const job = signs.run("x", "Approve version 3", "Done.", () => new Promise((_, no) => (finish = no)));
+  assert.equal(signs.isBusy("x"), true);
+  signs.clear("x");
+  await signs.run("x", "Approve version 2", "Done.", async () => assert.fail("one at a time"));
+  node = "b";
+  assert.equal(signs.get("x"), null);
+  finish("Core refused it");
+  await job;
+  assert.equal(signs.get("x"), null, "not shown for another Home Node");
+  node = "a";
+  assert.deepEqual(signs.get("x").note, { ok: false, text: "Approve version 3: Core refused it." });
+  await signs.run("x", "Approve version 3", "Done.", async () => {});
+  assert.deepEqual(signs.get("x").note, { ok: true, text: "Done." });
 });
 
 test("history says what was edited or forwarded", () => {
@@ -215,6 +258,7 @@ test("signing is guarded; the Discord risk is on the add page", () => {
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
   const sign = src("components/copier/CopierSign.vue");
   assert.match(sign, /signer\.value \? props\.blocked : "This computer cannot sign\. Use Jarvis on a Mac with Touch ID\."/);
+  assert.match(src("components/copier/CopierTemplate.vue"), /<section class="card td-col" :inert="signing"/);
   assert.match(sign, /reason\.value \|\| \(props\.live && !accepted\.value\)\) return;/);
   assert.match(src("components/copier/CopierTemplate.vue"), /if \(differs\.value \|\| !config\.value\) return/);
   assert.match(src("components/copier/CopierMandateForm.vue"), /if \(props\.unsaved\) return/);

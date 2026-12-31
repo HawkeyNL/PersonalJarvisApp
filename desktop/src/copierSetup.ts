@@ -93,7 +93,7 @@ export function readConfig(x: unknown): Config | null {
 /** JSON with every invisible character as its \u escape: the same value, but
  *  the owner sees what a pattern really holds before signing it. */
 export const showHidden = (json: string) =>
-  json.replace(/[\x7f-\x9f\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Co}\p{Cn}]|(?! )\p{Zs}/gu, (c) => c.split("").map((u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+  json.replace(/[\x7f-\x9f\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Co}\p{Cn}\u2800]|(?! )\p{Zs}/gu, (c) => c.split("").map((u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
 export const prettyJson = (x: object) => showHidden(JSON.stringify(x, null, 2));
 const asJson = (x: unknown) => (x === undefined ? "—" : showHidden(JSON.stringify(x)));
 const readDiffRow = (d: unknown): DiffRow | null =>
@@ -237,10 +237,14 @@ export function contractIssue(value: string, listed: string[] | null): string | 
 /** Things Core accepts but the owner should look at before approving. */
 export function templateWarnings(template: Obj | null): string[] {
   const followups = Array.isArray(template?.followups) ? template.followups : [];
-  return followups.flatMap((f, i) =>
+  // Letters of other alphabets, and wide forms of Latin ones, can look the same.
+  const foreign = [...new Set(JSON.stringify(template ?? {}).match(/[\uff21-\uff5a]|(?!\p{Script=Latin})\p{L}/gu) ?? [])];
+  const letters = foreign.slice(0, 8).map((c) => `${c} (U+${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")})`).join(", ");
+  const lookalike = letters ? [`The template has letters that are not Latin: ${letters}${foreign.length > 8 ? " and more" : ""}. They can look like Latin letters and match other messages than you expect.`] : [];
+  return [...lookalike, ...followups.flatMap((f, i) =>
     isObj(f) && Array.isArray(f.actions) && f.actions.length > 1 && typeof f.pattern === "string" && /\.[*+]\??\)*\$?$/.test(f.pattern.trim())
       ? [`Follow-up ${i + 1} combines actions and its pattern ends in ".*" or ".+". It can then match a message that says more, such as "SL to entry, close all later", and act on only part of it. End the pattern after the last word you expect.`]
-      : []);
+      : [])];;
 }
 
 export const REPLAY_FILTERS = ["All", "Signals", "Follow-ups", "Skipped"] as const;
@@ -371,6 +375,25 @@ export function changedFrom(signed: MandateForm, form: MandateForm): Record<stri
   return out;
 }
 
+const KEY_LIMITS = ["risk_per_trade_pct", "daily_loss_pct", "weekly_loss_pct", "max_open_positions", "max_trades_per_day", "max_leverage"];
+/** What the confirm step lists: the main limits and all that changes, or every
+ *  limit and choice when nothing was signed before. */
+export function signSummary(form: MandateForm, signed: MandateForm | null): string[] {
+  const changed = signed ? changedFrom(signed, form) : {};
+  const was = (key: string) => (changed[key] ? `, was ${changed[key]}` : "");
+  const unit = (u: string) => (u === "%" || u === "×" ? u : u && ` ${u}`);
+  const choices = {
+    entry_mode: `Two entry prices: ${ENTRY_MODES.find((m) => m.id === form.entry_mode)?.label ?? form.entry_mode}`,
+    targets: `Percent closed at each target: ${form.targets.map((t) => t.trim() || "0").join(" / ")}; ${runnerPct(form.targets) ?? "?"}% keeps running`,
+    tp1: `Target 1 moves the stop to entry: ${form.tp1_moves_sl_to_entry ? "on" : "off"}`,
+    trim: `"Trim some" moves the stop to entry: ${form.trim_moves_sl_to_entry ? "on" : "off"}`,
+  };
+  return [
+    ...LIMIT_FIELDS.filter((f) => !signed || KEY_LIMITS.includes(f.key) || changed[f.key]).map((f) => `${f.label}: ${form.limits[f.key].trim()}${unit(f.unit)}${was(f.key)}`),
+    ...Object.entries(choices).filter(([key]) => !signed || changed[key]).map(([key, text]) => text + was(key)),
+  ];
+}
+
 /** "0,250" as "0.250" and "05" as "5": the only spelling that is signed. */
 const plainDecimal = (text: string) => text.trim().replace(",", ".").replace(/^0+(?=\d)/, "");
 
@@ -448,8 +471,8 @@ export function formIssues(form: MandateForm): Record<string, string> {
   less("risk_per_trade_pct", "daily_loss_pct", "Cannot be below the risk per trade.");
   less("daily_loss_pct", "weekly_loss_pct", "Cannot be below the 24-hour limit.");
   less("sl_min_distance_pct", "sl_max_distance_pct", "Must be farther than the closest stop.", false);
-  const days = parseNumber(form.days);
-  if (days === null || !Number.isInteger(days) || days < 1 || days > 30) issues.days = "Must be 1 to 30 whole days.";
+  const days = form.days.trim();
+  if (!/^\d{1,2}$/.test(days) || Number(days) < 1 || Number(days) > 30) issues.days = "Must be 1 to 30 whole days.";
   const unclear = form.targets.map((t) => t.trim()).find((t) => isAmbiguous(t));
   if (unclear) issues.targets = ambiguousText(unclear);
   else if (runnerPct(form.targets) === null) issues.targets = "Use numbers that add up to at most 100.";

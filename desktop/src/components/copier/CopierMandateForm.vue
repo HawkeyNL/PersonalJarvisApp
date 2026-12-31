@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
 import { ENV_TEXT, copierFailureText, type CopierEnv } from "../../copier";
-import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, type MandateForm } from "../../copierSetup";
+import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
 import { formatDateTime } from "../../timeFormat";
 
@@ -53,12 +53,7 @@ const blocked = computed(() => {
   if (quietFailure.value) return "The signed limits could not be refreshed. Refresh first.";
   return sha256.value ? null : "This Home Node cannot accept signed limits yet.";
 });
-const KEY_LIMITS = ["risk_per_trade_pct", "daily_loss_pct", "weekly_loss_pct", "max_open_positions", "max_trades_per_day", "max_leverage"];
-const unitText = (value: string, unit: string) => `${value.trim()}${unit === "%" || unit === "×" ? unit : unit && ` ${unit}`}`;
-/** The main limits, then every other value that changes. */
-const summary = computed(() => LIMIT_FIELDS.filter((f) => KEY_LIMITS.includes(f.key) || changed.value[f.key])
-  .map((f) => `${f.label}: ${unitText(form.value.limits[f.key], f.unit)}${changed.value[f.key] ? `, was ${changed.value[f.key]}` : ""}`));
-const OTHER = { entry_mode: "two entry prices", targets: "percent at each target", tp1: "stop after target 1", trim: "trim some" };
+const summary = computed(() => signSummary(form.value, signed.value?.form ?? null));
 const sign = () => copierApi.signMandate(props.channel, buildMandate(form.value, props.env, props.contracts ?? [], signed.value, Date.now()), sha256.value ?? "");
 async function settled(ok: boolean): Promise<void> {
   await reload();
@@ -142,14 +137,15 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
       <p class="t-sm t-2">Nothing you change here is saved or used until you sign it.<template v-if="env === 'production'"> Live trading must also be switched on at the Home Node.</template></p>
       </div>
       <CopierSign
+        :id="`limits ${channel} ${env}`"
         :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" :subject="JSON.stringify([form, contracts, sha256])" :sign="sign"
         :done="`The ${text.name.toLowerCase()} limits are signed.`" @busy="busy = $event" @settled="settled"
       >
         <li>Only for {{ text.name.toLowerCase() }}, {{ text.money.toLowerCase() }}. The other account keeps its own limits.</li>
         <li>Channel: {{ name }} (ID <span class="mono">{{ channel }}</span>)</li>
         <li>May trade: {{ (contracts ?? []).join(", ") }}</li>
+        <li v-if="!signed"><strong>First signature for this account: check every limit below.</strong></li>
         <li v-for="line in summary" :key="line">{{ line }}</li>
-        <template v-for="(label, key) in OTHER" :key="key"><li v-if="changed[key]">Changed: {{ label }}, was {{ changed[key] }}</li></template>
         <li>Valid for {{ form.days.trim() }} days. Trades that are open now stay open.</li>
       </CopierSign>
     </template>

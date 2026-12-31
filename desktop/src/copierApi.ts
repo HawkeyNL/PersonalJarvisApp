@@ -8,6 +8,7 @@ import { getJsonAuth, postJsonAuth } from "./api";
 import { watch } from "vue";
 import { type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
+import { createSigns } from "./copierSign";
 import { type Config, type HistoryDays, type Mandate } from "./copierSetup";
 import { homeNodeConfig } from "./homeNode";
 import { signedIn, useRead } from "./memecoinApi";
@@ -78,6 +79,8 @@ export const copierApi = {
 /** One for the whole app: a halt outlives the page that sent it. */
 export const copierHalts = createHalts(copierApi.halt, () => homeNodeConfig.value.origin);
 watch(devDataSet, copierHalts.reset);
+/** Likewise for signatures. */
+export const copierSigns = createSigns(() => homeNodeConfig.value.origin);
 
 type Fixtures = typeof import("./copierFixtures");
 

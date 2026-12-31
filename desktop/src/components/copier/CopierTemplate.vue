@@ -135,6 +135,7 @@ const missingIn = (instrument: string) => unmappedIn(instrument, config.value?.s
 const sourceText = (id: string) => replay.value?.rows.find((r) => r.message_id === id)?.content ?? null;
 
 // ---- approve ---------------------------------------------------------------------
+const signing = ref(false);
 const approved = computed(() => version.value?.version === props.detail.channel.active_version && props.detail.channel.approval_valid);
 const approveBlocked = computed(() => {
   if (differs.value || !config.value) return `${isSaved.value ? "Refresh to open the draft you saved" : "Save or discard your changes"} before you approve. A signature covers a saved version, not what is in the editor.`;
@@ -155,7 +156,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
   <div class="ct">
     <p v-if="!detail.versions.length" class="card empty t-sm">No template yet. <RouterLink to="/trading/copier/add">Add this channel</RouterLink> again to make a first draft.</p>
     <template v-else-if="version">
-      <section class="card td-col" :aria-labelledby="`${uid}-v`">
+      <section class="card td-col" :inert="signing" :aria-labelledby="`${uid}-v`">
         <div class="td-card-head">
           <h2 :id="`${uid}-v`">Template</h2>
           <span v-if="dirty" class="badge neg"><span class="dot" aria-hidden="true"></span>Unsaved changes</span>
@@ -266,8 +267,8 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
           <p class="t-sm t-2">You sign this hash: <code class="mono ct-hash">{{ version.config_sha256 }}</code></p>
         </template>
         <CopierSign
-          :key="version.version" :label="`Approve version ${version.version}`" :title="`Approve version ${version.version}?`" :live="realMoney" :finished="approved" :blocked="approveBlocked"
-          :subject="`${version.version} ${detail.channel.active_version} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @settled="emit('saved')"
+          :id="`template ${detail.channel.id}`" :label="`Approve version ${version.version}`" :title="`Approve version ${version.version}?`" :live="realMoney" :finished="approved" :blocked="approveBlocked"
+          :subject="`${version.version} ${detail.channel.active_version} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @busy="signing = $event" @settled="emit('saved')"
         >
           <li>Channel: {{ detail.channel.name }} (ID <span class="mono">{{ detail.channel.id }}</span>)</li>
           <li>{{ detail.channel.active_version === null ? "It becomes the first active version." : `It replaces version ${detail.channel.active_version}.` }} Only messages posted after this can open a trade.</li>

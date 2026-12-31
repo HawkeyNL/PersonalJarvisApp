@@ -71,6 +71,7 @@ const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disa
       <p v-if="mandateText(e, now)" class="td-note">{{ mandateText(e, now) }}</p>
       <p v-for="d in disabled" :key="d" class="t-sm td-neg ce-any">{{ d }}</p>
       <CopierSign
+        :id="`resume ${env}`"
         :finished="!e.halted || e.flatten_pending" :label="`Resume ${text.name.toLowerCase()}`" :title="`Resume ${text.name.toLowerCase()}?`" :live="env === 'production'" :blocked="resumeBlocked"
         :subject="`${e.halt_sha256}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. New trades can open again.`" @settled="$emit('resumed')"
       >
