@@ -49,7 +49,7 @@ export const NAV: NavSection[] = [
 export type View =
   | "home" | "overview" | "agents" | "integrations" | "health" | "memory" | "roadmaps" | "roadmap" | "jobs" | "job" | "jobrun"
   | "trading" | "desk" | "stocks" | "stock" | "positions" | "crypto" | "memecoin" | "memestrategies" | "memestrategy"
-  | "memecopy" | "memecopywallet" | "copier" | "copiertrade"
+  | "memecopy" | "memecopywallet" | "copier" | "copiertrade" | "copieradd" | "copierchannel"
   | "tasks" | "context" | "settings";
 
 /** One screen: its path, the view that renders it and the sidebar entry it highlights. */
@@ -91,6 +91,8 @@ export const PAGES: Page[] = [
   { path: "/trading/copier", name: "copier", view: "copier", nav: "copier" },
   // The view checks both again (routes match case-insensitively).
   { path: "/trading/copier/trades/:environment(simulation|production)/:message(\\d{1,20})", name: "copier-trade", view: "copiertrade", nav: "copier" },
+  { path: "/trading/copier/add", name: "copier-add", view: "copieradd", nav: "copier" },
+  { path: "/trading/copier/:channel(\\d{1,20})", name: "copier-channel", view: "copierchannel", nav: "copier" },
 
   // Activity: approvals and runs share the Tasks view, opened on a different node.
   { path: "/approvals", name: "approvals", view: "tasks", nav: "approvals", props: { node: "waiting" } },

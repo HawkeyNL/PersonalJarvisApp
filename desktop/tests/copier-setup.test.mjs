@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  LIMIT_FIELDS, authorsOf, buildConfig, cleanText, contractIssue, defaultForm, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, readChannelDetail, readConfig,
+  readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, templateWarnings, unmappedIn,
+} from "../src/copierSetup.ts";
+import {
+  CHANNELS, channelFixture, guildChannelsFixture, guildsFixture, historyFixture, mandateFixture, newVersionFixture, previewFixture, symbolsFixture,
+} from "../src/copierFixtures.ts";
+
+const SETS = ["demo", "worst", "empty", "halted", "live-off"];
+const edit = (value, change) => { const copy = structuredClone(value); change(copy); return copy; };
+
+test("every dev fixture passes the setup guards", () => {
+  for (const set of SETS) {
+    assert.ok(readGuilds(guildsFixture(set)), set);
+    assert.ok(readGuildChannels(guildChannelsFixture(set, "1100000000000000001")), set);
+    assert.ok(readHistory(historyFixture(set)), set);
+    assert.ok(readReplay(previewFixture(set)), set);
+    assert.ok(readChannelDetail(channelFixture(set, CHANNELS[1]), CHANNELS[1]), set);
+    for (const env of ["simulation", "production"]) {
+      assert.ok(readMandate(mandateFixture(set, env), env), set);
+      assert.ok(readSymbols(symbolsFixture(set, env)), set);
+    }
+  }
+  assert.equal(readNewVersion(newVersionFixture("demo")), 3);
+});
+
+test("setup guards fail closed", () => {
+  const detail = channelFixture("demo", CHANNELS[1]);
+  assert.equal(readChannelDetail(detail, CHANNELS[0]), null, "another channel's answer");
+  for (const change of [
+    (d) => delete d.versions[0].config_sha256, (d) => (d.versions[0].author = "someone"), (d) => (d.versions[0].config.symbols.production.BTCUSD = "btc usdt"),
+    (d) => delete d.versions[0].config.symbols.simulation, (d) => (d.versions[0].diff = "none"), (d) => delete d.channel.approval_valid,
+  ]) assert.equal(readChannelDetail(edit(detail, change), CHANNELS[1]), null, String(change));
+  assert.equal(readHistory(edit(historyFixture("demo"), (h) => delete h.complete)), null);
+  assert.equal(readReplay(edit(previewFixture("demo"), (h) => delete h.messages[0].outcome)), null);
+  assert.equal(readNewVersion({ version: "3" }), null);
+});
+
+test("message text keeps its lines and loses hidden characters", () => {
+  assert.equal(cleanText("BTC long\r\nSL 1\u202E\u200B\u0007x"), "BTC long\nSL 1 x");
+  assert.equal(cleanText("<b>hi</b>"), "<b>hi</b>");
+});
+
+test("authors are counted, busiest first, with their newest text", () => {
+  const [first, second] = authorsOf(readHistory(historyFixture("demo")).messages);
+  assert.deepEqual([first.count, second.count], [5, 1]);
+  assert.match(first.sample, /^ETH short/);
+});
+
+test("a refused call shows Core's reason, anything else a fixed text", () => {
+  assert.equal(setupError({ name: "ApiError", status: 422, body: { error: 'pattern is missing group "sl"' } }), 'Refused: pattern is missing group "sl"');
+  assert.match(setupError({ name: "ApiError", status: 404, body: { error: "x" } }), /not available on this Home Node/);
+  assert.doesNotMatch(setupError({ name: "ApiError", status: 500, body: { error: "secret detail" } }), /secret/);
+  assert.match(setupError({ name: "NetworkError" }), /No answer/);
+});
+
+test("the config keeps only mapped instruments the template has", () => {
+  const { template } = exampleConfig(["1"]);
+  const config = buildConfig(template, { simulation: { BTCUSD: " btcusdt ", GONE: "X1" }, production: { BTCUSD: "" } });
+  assert.deepEqual(config.symbols, { simulation: { BTCUSD: "BTCUSDT" }, production: {} });
+  assert.ok(readConfig(config));
+  assert.deepEqual(unmappedIn("BTCUSD", config.symbols), ["production"]);
+  // Keys that are not instruments never reach the map, such as inherited names.
+  assert.deepEqual(instrumentsOf({ instruments: { constructor: ["x"], __proto__x: [], BTCUSD: ["btc", 1] } }), [{ name: "BTCUSD", aliases: ["btc"] }]);
+  assert.equal(contractIssue("", null), null);
+  assert.match(contractIssue("BTC-USDT", null), /letters and digits/);
+  assert.match(contractIssue("ABCUSDT", ["BTCUSDT"]), /does not list/);
+  assert.equal(contractIssue("btcusdt", ["BTCUSDT"]), null);
+});
+
+test("the editor refuses what is not a JSON object", () => {
+  for (const bad of ["", "{", "[]", "1", "null", `{"a":"${"x".repeat(65 * 1024)}"}`]) assert.ok(parseTemplate(bad).error, bad.slice(0, 10));
+  assert.deepEqual(parseTemplate('{"version":1}').template, { version: 1 });
+});
+
+test("a combined follow-up that ends open gets a warning", () => {
+  const warn = (actions, pattern) => templateWarnings({ followups: [{ actions, pattern }] }).length;
+  assert.equal(warn(["close_all", "cancel"], "close.*"), 1);
+  assert.equal(warn(["close_all", "cancel"], "(?:close.*?)$"), 1);
+  assert.equal(warn(["close_all", "cancel"], "close.+"), 1);
+  assert.equal(warn(["close_all"], "close.*"), 0);
+  assert.equal(warn(["close_all", "cancel"], "close.*now"), 0);
+  assert.deepEqual(templateWarnings({ followups: "x" }), []);
+});
+
+test("the suggested limits are valid, and live starts smaller", () => {
+  for (const env of ["simulation", "production"]) assert.deepEqual(formIssues(defaultForm(env)), {});
+  const sim = defaultForm("simulation").limits, live = defaultForm("production").limits;
+  for (const k of ["risk_per_trade_pct", "daily_loss_pct", "weekly_loss_pct", "max_open_positions"]) assert.ok(Number(live[k]) < Number(sim[k]), k);
+  assert.deepEqual(Object.keys(sim).sort(), LIMIT_FIELDS.map((f) => f.key).sort());
+});
+
+test("limits outside the broker's bounds are named", () => {
+  const issues = (change) => Object.keys(formIssues(edit(defaultForm("simulation"), change)));
+  assert.deepEqual(issues((f) => (f.limits.risk_per_trade_pct = "100")), ["risk_per_trade_pct"]);
+  assert.deepEqual(issues((f) => (f.limits.risk_per_trade_pct = "0")), ["risk_per_trade_pct"]);
+  assert.deepEqual(issues((f) => (f.limits.risk_per_trade_pct = "4")), ["daily_loss_pct"]);
+  assert.deepEqual(issues((f) => (f.limits.weekly_loss_pct = "2")), ["weekly_loss_pct"]);
+  assert.deepEqual(issues((f) => (f.limits.max_leverage = "2.5")), ["max_leverage"]);
+  assert.deepEqual(issues((f) => (f.limits.sl_min_distance_pct = "10")), ["sl_max_distance_pct"]);
+  assert.deepEqual(issues((f) => (f.days = "31")), ["days"]);
+  assert.deepEqual(issues((f) => (f.targets = ["60", "50", "", "", ""])), ["targets"]);
+  assert.equal(parseNumber("0,25"), 0.25);
+  for (const bad of ["", "-1", "1e3", "1,000.5", "NaN"]) assert.equal(parseNumber(bad), null, bad);
+  assert.equal(runnerPct(["50", "30", "", "", ""]), 20);
+  assert.equal(runnerPct(["33.3", "33.3", "33.4", "", ""]), 0);
+});
+
+test("a mandate only fills the form of its own account", () => {
+  const live = mandateFixture("demo", "production");
+  const read = readMandate(live, "production");
+  assert.equal(read.form.limits.max_signal_age_ms, "60");
+  assert.equal(read.form.limits.cooldown_ms, "4");
+  assert.deepEqual(read.form.targets, ["50", "30", "", "", ""]);
+  assert.deepEqual(formIssues(read.form), {});
+  assert.equal(readMandate(live, "simulation"), null);
+  assert.deepEqual(readMandate({ mandate: null }, "production"), { form: null, expires_at_ms: null });
+  assert.equal(readMandate({}, "production"), null);
+  assert.equal(readMandate(edit(live, (m) => (m.mandate.risk_per_trade_pct = 0.25)), "production"), null);
+  assert.equal(readMandate(edit(live, (m) => (m.mandate.strategy.entry_mode = "yolo")), "production"), null);
+});
+
+test("signing stays disabled and says why; the Discord risk is on the add page", () => {
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  assert.match(src("components/copier/CopierTemplate.vue"), /<button type="button" class="btn btn-primary" disabled>Approve and sign<\/button>/);
+  assert.match(src("components/copier/CopierMandateForm.vue"), /disabled>Sign \{\{/);
+  assert.match(src("views/TradingCopierAdd.vue"), /does not allow automated use of personal accounts and may suspend or delete yours/);
+});

@@ -63,6 +63,7 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
     </template>
     <template #actions>
       <button type="button" class="btn btn-secondary" @click="reload">Refresh</button>
+      <RouterLink v-if="!missing" class="btn btn-secondary" to="/trading/copier/add">Add channel</RouterLink>
       <button v-if="!missing" type="button" class="btn btn-danger" @click="halt?.ask('all')">Halt everything</button>
     </template>
 
@@ -134,7 +135,7 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
             <ul v-else class="tc-channels">
               <li v-for="c in channelList" :key="c.id">
                 <div class="tc-channel">
-                  <span class="tc-name">{{ c.name }}</span>
+                  <RouterLink class="tc-name" :to="`/trading/copier/${c.id}`">{{ c.name }}</RouterLink>
                   <span v-if="c.guild_name" class="t-xs t-2">{{ c.guild_name }}</span>
                   <span class="t-xs t-2">{{ channelState(c).detail }} {{ channelAccounts(c.id, s, now) }}</span>
                 </div>
