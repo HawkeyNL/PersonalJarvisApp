@@ -104,9 +104,17 @@ test("the halt text says what stays behind", () => {
   assert.match(text("production", (s) => (s.production.trades[0].protected = false)), /^1 open position has no confirmed stop/);
   assert.match(text("simulation", (s) => (s.production.trades[0].protected = false)), /keep their stop/);
   for (const change of [(s) => (s.as_of_ms = now - 3_600_000), (s) => (s.production.reconciled = false), (s) => (s.production = null)]) assert.match(text("all", change), /not known right now/);
-  assert.match(text("simulation", () => {}, "worst"), /^2 open positions have no confirmed stop/, "a known gap is named, also when the rest is unknown");
+  assert.match(text("simulation", () => {}, "worst"), /^1 open position has no confirmed stop.*not known right now/, "a known gap is named, also when the rest is unknown");
   assert.match(haltKeepText("all", null, now), /not known right now/);
   assert.match(text("all", () => {}, "empty"), /No copied position/);
+  assert.match(text("production", (s) => { s.live_enabled = false; s.production = null; }), /not known right now/, "no data about live is not the same as nothing open");
+  assert.match(text("production", () => {}, "live-off"), /No copied position/);
+  const live = (change) => text("production", (s) => change(s.production.trades[0], s.production));
+  for (const change of [(t) => (t.reconciling = true), (t) => (t.remaining = "0"), (t) => Object.assign(t, { filled: "0", remaining: "0", reconciling: true })]) assert.match(live(change), /not known right now/, String(change));
+  assert.match(live((t) => Object.assign(t, { filled: "0", remaining: "0", protected: false })), /No copied position/);
+  assert.equal(live((t) => (t.phase = "closing")), "1 position is already being closed.");
+  assert.equal(live((t, e) => (e.flatten_pending = true)), "1 position is already being closed.");
+  assert.match(text("all", (s) => (s.production.flatten_pending = true)), /^1 position is already being closed\. Other open positions stay open and keep their stop/);
   assert.match(envState("simulation", readStatus(edit(statusFixture("halted"), (s) => (s.simulation.trades[0].protected = false))), now).detail, /no confirmed stop/);
 });
 
@@ -182,8 +190,8 @@ test("a halt is only confirmed when the broker says so for every account asked",
 /** Halts with answers and a clock in the test's hands. */
 function halts() {
   const calls = [];
-  const clock = { now: 10_000 };
-  const h = createHalts((scope, flatten) => new Promise((resolve) => calls.push({ scope, flatten, resolve })), () => clock.now);
+  const clock = { now: 10_000, origin: "https://a.example" };
+  const h = createHalts((scope, flatten) => new Promise((resolve) => calls.push({ scope, flatten, resolve })), () => clock.origin, () => clock.now);
   const answer = (i, change = {}) => { const s = { halted: true, flatten_pending: calls[i].flatten, persisted: true, ...change }; calls[i].resolve({ simulation: s, production: s }); };
   return { h, calls, clock, answer };
 }
@@ -191,20 +199,48 @@ function halts() {
 test("a double-click never becomes the confirmation of closing positions", () => {
   const { h, calls, clock } = halts();
   h.ask("all");
-  assert.equal(h.confirm(1), null, "too soon after the question opened");
-  clock.now += HALT_HOLD_MS;
-  h.askFlatten(1);
+  h.askFlatten();
   assert.equal(h.confirm(2), null, "the second half of a double-click");
   assert.equal(h.confirm(1), null, "a separate click, still too soon");
   assert.equal(calls.length, 0);
-  assert.equal(h.state.ask.flatten, true, "the question stays open");
+  assert.deepEqual([h.state.ask.flatten, h.state.ask.held], [true, true], "the question stays open and says why");
   clock.now += HALT_HOLD_MS;
   assert.ok(h.confirm(1));
   assert.deepEqual([calls[0].scope, calls[0].flatten], ["all", true]);
   // The keyboard has no double-click, so it is never held back.
-  h.ask("production");
+  h.ask("production", true);
+  assert.equal(h.state.ask.held, false);
   assert.ok(h.confirm(0));
   assert.equal(h.confirm(0), null, "nothing is asked any more");
+});
+
+test("a plain halt goes at the first press, however fast the clicks", () => {
+  for (const detail of [0, 1, 2, 5]) {
+    const { h, calls } = halts();
+    h.ask("all");
+    assert.ok(h.confirm(detail), String(detail));
+    assert.equal(h.confirm(detail + 1), null);
+    assert.deepEqual(calls.map((c) => c.flatten), [false]);
+  }
+});
+
+test("a halt shows only for the Home Node it was sent to", async () => {
+  const { h, clock, answer } = halts();
+  h.ask("all");
+  const failed = h.confirm(0);
+  h.ask("simulation");
+  const pending = h.confirm(0);
+  answer(0, { halted: false });
+  await failed.done;
+  clock.origin = "https://b.example";
+  assert.deepEqual(h.visible(), []);
+  h.ask("all", true);
+  const other = h.confirm(0);
+  answer(2);
+  await other.done;
+  assert.deepEqual(h.visible().map((r) => r.id), [other.id]);
+  clock.origin = "https://a.example";
+  assert.deepEqual(h.visible().map((r) => [r.id, r.outcome?.ok ?? null]), [[pending.id, null], [failed.id, false]], "neither lost nor answered for by another node");
 });
 
 test("a halt on its way never blocks another, and each keeps its own outcome", async () => {

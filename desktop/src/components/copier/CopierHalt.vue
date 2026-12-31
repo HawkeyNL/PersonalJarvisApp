@@ -12,6 +12,7 @@ const cancelBtn = ref<HTMLButtonElement | null>(null);
 const root = ref<HTMLElement | null>(null);
 let opener: HTMLElement | null = null;
 const ask = computed(() => state.ask);
+const requests = computed(copierHalts.visible);
 
 // Every new question starts on Cancel.
 watch(ask, async (next, previous) => {
@@ -37,7 +38,7 @@ async function confirm(event: MouseEvent): Promise<void> {
 </script>
 
 <template>
-  <div v-if="ask || state.requests.length" ref="root" class="ch">
+  <div v-if="ask || requests.length" ref="root" class="ch">
     <section v-if="ask" class="card td-col ch-confirm" role="group" aria-labelledby="ch-title" @keydown.esc="cancel">
       <div class="td-title">
         <h2 id="ch-title">{{ ask.flatten ? `Close every position in ${scopeName(ask.scope)}?` : `Halt ${scopeName(ask.scope)}?` }}</h2>
@@ -61,9 +62,10 @@ async function confirm(event: MouseEvent): Promise<void> {
         <button v-if="!ask.flatten" type="button" class="btn btn-danger" @click="confirm">Halt now</button>
         <button v-else type="button" class="btn btn-danger ch-far" @click="confirm">Halt and close all positions</button>
       </div>
-      <div v-if="!ask.flatten"><button type="button" class="btn btn-danger-quiet" @click="copierHalts.askFlatten($event.detail)">Also close positions…</button></div>
+      <p v-if="ask.held" class="err" role="alert">Not sent yet: that press was part of a double-click or came right after the question. To close all positions, pause a moment and press once.</p>
+      <div v-if="!ask.flatten"><button type="button" class="btn btn-danger-quiet" @click="copierHalts.askFlatten()">Also close positions…</button></div>
     </section>
-    <div v-for="r in state.requests" :key="r.id" :data-halt="r.id" tabindex="-1" class="td-banner t-sm" :class="{ warn: r.outcome && !r.outcome.ok }">
+    <div v-for="r in requests" :key="r.id" :data-halt="r.id" tabindex="-1" class="td-banner t-sm" :class="{ warn: r.outcome && !r.outcome.ok }">
       <p v-if="!r.outcome" role="status"><span class="spinner" aria-hidden="true"></span> {{ r.flatten ? "Halting and closing positions in" : "Halting" }} {{ scopeName(r.scope) }}… Not confirmed yet. You can send another halt meanwhile.</p>
       <template v-else>
         <p :role="r.outcome.ok ? 'status' : 'alert'">{{ r.outcome.message }}</p>

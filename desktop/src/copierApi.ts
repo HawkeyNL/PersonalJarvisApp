@@ -7,6 +7,7 @@ import { watch } from "vue";
 import { type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
 import { type Config, type HistoryDays } from "./copierSetup";
+import { homeNodeConfig } from "./homeNode";
 import { signedIn, useRead } from "./memecoinApi";
 import { COPIER_DATA_SETS, devDataSet, keepDevDataSet, type FixtureSet } from "./tradingApi";
 
@@ -56,7 +57,7 @@ export const copierApi = {
 };
 
 /** One for the whole app: a halt outlives the page that sent it. */
-export const copierHalts = createHalts(copierApi.halt);
+export const copierHalts = createHalts(copierApi.halt, () => homeNodeConfig.value.origin);
 watch(devDataSet, copierHalts.reset);
 
 type Fixtures = typeof import("./copierFixtures");
