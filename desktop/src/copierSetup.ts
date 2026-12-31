@@ -132,6 +132,15 @@ export function setupError(error: unknown): string {
   return copierFailureText(copierFailure(error));
 }
 
+/** Why a draft was not made. Only a refusal proves that nothing was saved;
+ *  after a timeout or a server error it may be there. */
+export function draftError(error: unknown): string {
+  const e = error as { name?: string; status?: number } | null;
+  if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) return `Not saved. ${setupError(error)}`;
+  return `${DRAFT_UNKNOWN} ${setupError(error)}`;
+}
+export const DRAFT_UNKNOWN = "It is unknown whether the draft was saved. Check the channel's versions before you try again.";
+
 // ---- authors ------------------------------------------------------------------
 
 export type Author = { id: string; label: string; count: number; sample: string };
@@ -193,6 +202,19 @@ export function buildConfig(template: Obj, symbols: Config["symbols"]): Config {
   return { template, symbols: { simulation: keep("simulation"), production: keep("production") } };
 }
 
+/** One text per content, whatever the order of the contract map. */
+export const printConfig = (c: Config) => JSON.stringify([c.template, ENVIRONMENTS.map((env) => Object.entries(c.symbols[env]).sort())]);
+
+/** What the editor holds. `shown` is its content (null: not valid JSON),
+ *  `open` the version it started from, `saved` the last draft Core saved with
+ *  exactly the content that was sent. */
+export function editorState(shown: string | null, open: Version | null, saved: { version: number; content: string } | null) {
+  const differs = open !== null && shown !== printConfig(buildConfig(open.config.template, open.config.symbols));
+  /** It holds the saved draft, but that version is not open yet. */
+  const isSaved = differs && saved !== null && shown === saved.content && open?.version !== saved.version;
+  return { differs, isSaved, dirty: differs && !isSaved };
+}
+
 /** What is wrong with one contract name, or null. `listed` null: not known. */
 export function contractIssue(value: string, listed: string[] | null): string | null {
   const v = value.trim().toUpperCase();
@@ -243,7 +265,7 @@ export const LIMIT_FIELDS: LimitField[] = [
   { key: "max_open_positions", label: "Open trades", help: "at once, all channels together", unit: "", min: 1, max: 20, whole: true },
   { key: "max_trades_per_day", label: "Trades per day", help: "accepted signals", unit: "", min: 1, max: 100, whole: true },
   { key: "max_leverage", label: "Highest leverage", help: "isolated margin", unit: "×", min: 1, max: 20, whole: true },
-  { key: "max_signal_age_ms", label: "Oldest signal", help: "older messages are skipped", unit: "s", min: 1, max: 600, scale: 1000 },
+  { key: "max_signal_age_ms", label: "Oldest signal", help: "older messages are skipped", unit: "s", min: 0, max: 600, above: true, scale: 1000 },
   { key: "sl_min_distance_pct", label: "Closest stop", help: "from every entry and the live price", unit: "%", min: 0, max: 50, above: true, more: true },
   { key: "sl_max_distance_pct", label: "Farthest stop", help: "from every entry and the live price", unit: "%", min: 0, max: 50, above: true, more: true },
   { key: "tp_max_distance_pct", label: "Farthest target", help: "catches misread prices", unit: "%", min: 0, max: 100, above: true, more: true },
@@ -252,7 +274,7 @@ export const LIMIT_FIELDS: LimitField[] = [
   { key: "stop_slippage_bps", label: "Stop slippage", help: "budgeted for the stop fill", unit: "bps", min: 1, max: 1000, whole: true, more: true },
   { key: "maintenance_margin_pct", label: "Maintenance margin", help: "assumed when choosing leverage", unit: "%", min: 0, max: 10, above: true, more: true },
   { key: "cooldown_after_losses", label: "Losses before a break", help: "in a row", unit: "", min: 1, max: 50, whole: true, more: true },
-  { key: "cooldown_ms", label: "Length of the break", help: "after the last loss", unit: "h", min: 0, max: 168, scale: 3_600_000, more: true },
+  { key: "cooldown_ms", label: "Length of the break", help: "after the last loss", unit: "min", min: 0, max: 10_080, scale: 60_000, more: true },
 ];
 
 export const ENTRY_MODES = [
@@ -276,7 +298,7 @@ export type MandateForm = {
 const DEFAULT_LIMITS: Record<string, string> = {
   risk_per_trade_pct: "1", daily_loss_pct: "3", weekly_loss_pct: "8", max_open_positions: "3", max_trades_per_day: "10", max_leverage: "5", max_signal_age_ms: "60",
   sl_min_distance_pct: "0.2", sl_max_distance_pct: "10", tp_max_distance_pct: "50", max_entry_deviation_bps: "50", slippage_bps: "30", stop_slippage_bps: "100",
-  maintenance_margin_pct: "2.5", cooldown_after_losses: "3", cooldown_ms: "4",
+  maintenance_margin_pct: "2.5", cooldown_after_losses: "3", cooldown_ms: "240",
 };
 /** Starting values: the broker's defaults, and much smaller ones for real money. */
 export const defaultForm = (env: CopierEnv): MandateForm => ({
@@ -284,36 +306,65 @@ export const defaultForm = (env: CopierEnv): MandateForm => ({
   days: "30", entry_mode: "split", targets: ["50", "50", "", "", ""], tp1_moves_sl_to_entry: true, trim_moves_sl_to_entry: true,
 });
 
-/** The signed mandate as form values (`form` null: none is signed); null
+export type Signed = { form: MandateForm; expires_at_ms: number; /** The contracts it covers. */ instruments: string[] };
+/** "2.500" as "2.5"; the value stays the same. */
+const trimZeros = (d: string) => (d.includes(".") ? d.replace(/\.?0+$/, "") : d);
+
+/** The signed mandate as form values (`signed` null: there is none); null
  *  when it is not Core's shape or is for the other account. */
-export function readMandate(x: unknown, env: CopierEnv): { form: MandateForm | null; expires_at_ms: number | null } | null {
+export function readMandate(x: unknown, env: CopierEnv): { signed: Signed | null } | null {
   if (!isObj(x)) return null;
-  if (x.mandate === null) return { form: null, expires_at_ms: null };
+  if (x.mandate === null) return { signed: null };
   const m = x.mandate;
   if (!isObj(m) || !isEnvironment(m.environment) || m.environment !== env || !isMs(m.expires_at_ms) || !isObj(m.strategy)) return null;
+  if (!isList(m.instruments, SETUP_LIMITS.map, isContract)) return null;
   const limits: Record<string, string> = {};
   for (const f of LIMIT_FIELDS) {
     const v = m[f.key];
     // Percentages are decimal strings, counts and durations are numbers.
     if (f.unit === "%" ? !isDec(v) : !isCount(v)) return null;
-    limits[f.key] = f.scale ? String((v as number) / f.scale) : String(v);
+    limits[f.key] = f.scale ? String(Number(((v as number) / f.scale).toFixed(4))) : trimZeros(String(v));
   }
   const s = m.strategy;
   const mode = ENTRY_MODES.find((e) => e.id === s.entry_mode)?.id;
   if (!mode || !isBool(s.tp1_moves_sl_to_entry) || !isList(s.tp_allocation_pct, 5, isDec) || (s.trim_some !== "move_sl_to_entry" && s.trim_some !== "ignore")) return null;
-  const targets = s.tp_allocation_pct as string[];
-  return {
-    expires_at_ms: m.expires_at_ms as number,
+  const targets = (s.tp_allocation_pct as string[]).map(trimZeros);
+  return { signed: {
+    expires_at_ms: m.expires_at_ms as number, instruments: m.instruments as string[],
     form: {
       limits, days: "30", entry_mode: mode, targets: [...targets, "", "", "", "", ""].slice(0, 5),
       tp1_moves_sl_to_entry: s.tp1_moves_sl_to_entry, trim_moves_sl_to_entry: s.trim_some === "move_sl_to_entry",
     },
-  };
+  } };
 }
 
-/** A typed number with "." or "," as separator; null for anything else. */
+/** The signed value of every field that now differs from it, as text. The
+ *  number of days is no part of it: it only starts at the next signature. */
+export function changedFrom(signed: MandateForm, form: MandateForm): Record<string, string> {
+  const same = (a: string, b: string) => a.trim() === b.trim() || (parseNumber(a) !== null && parseNumber(a) === parseNumber(b));
+  const onOff = (on: boolean) => (on ? "on" : "off");
+  const out: Record<string, string> = {};
+  for (const f of LIMIT_FIELDS) if (!same(signed.limits[f.key], form.limits[f.key] ?? "")) out[f.key] = `${signed.limits[f.key]} ${f.unit}`.trim();
+  if (signed.entry_mode !== form.entry_mode) out.entry_mode = ENTRY_MODES.find((m) => m.id === signed.entry_mode)?.label ?? signed.entry_mode;
+  if (!signed.targets.every((t, i) => same(t || "0", form.targets[i]?.trim() || "0"))) out.targets = signed.targets.filter((t) => t).join(" / ") || "none";
+  if (signed.tp1_moves_sl_to_entry !== form.tp1_moves_sl_to_entry) out.tp1 = onOff(signed.tp1_moves_sl_to_entry);
+  if (signed.trim_moves_sl_to_entry !== form.trim_moves_sl_to_entry) out.trim = onOff(signed.trim_moves_sl_to_entry);
+  return out;
+}
+
+/** The active version's contracts for an account: [] when no version is
+ *  active, null when Core did not list the active one. */
+export function activeContracts(d: ChannelDetail, env: CopierEnv): string[] | null {
+  if (d.channel.active_version === null) return [];
+  const active = d.versions.find((v) => v.version === d.channel.active_version);
+  return active ? [...new Set(Object.values(active.config.symbols[env]))] : null;
+}
+
+/** A typed number with "." or "," before the decimals; null for anything
+ *  else, also for "1,000" and "1.000", which may mean a thousand. */
 export function parseNumber(text: string): number | null {
-  return /^\d{1,6}(?:[.,]\d{1,4})?$/.test(text.trim()) ? Number(text.trim().replace(",", ".")) : null;
+  const t = text.trim();
+  return /^\d{1,6}(?:[.,]\d{1,28})?$/.test(t) && !/^0*[1-9]\d*(?:,\d{3}|\.000)$/.test(t) ? Number(t.replace(",", ".")) : null;
 }
 
 /** What still runs after the targets, in percent; null when a value is wrong. */

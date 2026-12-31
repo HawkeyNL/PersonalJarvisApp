@@ -5,7 +5,7 @@ import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { UNAVAILABLE_TEXT, copierFailureText, timeText } from "../copier";
-import { HISTORY_DAYS, authorsOf, exampleConfig, readGuildChannels, readGuilds, readHistory, readNewVersion, setupError, type History, type HistoryDays, type Named } from "../copierSetup";
+import { DRAFT_UNKNOWN, HISTORY_DAYS, authorsOf, draftError, exampleConfig, readGuildChannels, readGuilds, readHistory, readNewVersion, setupError, type History, type HistoryDays, type Named } from "../copierSetup";
 import { copierApi, useCopierRead } from "../copierApi";
 import { COPIER_DATA_SETS, devDataSet } from "../tradingApi";
 
@@ -30,6 +30,10 @@ const busy = ref<"" | "channels" | "history" | "draft">("");
 const error = ref<{ at: "channels" | "history" | "draft"; text: string } | null>(null);
 const found = computed(() => (history.value ? authorsOf(history.value.messages) : []));
 
+/** Busiest first, so the rest of a busy channel is a press away. */
+const AUTHOR_PAGE = 50;
+const authorLimit = ref(AUTHOR_PAGE);
+
 /** Bumped by every new choice, so an answer to an older one is dropped. */
 let turn = 0;
 onUnmounted(() => turn++);
@@ -42,9 +46,9 @@ async function run<T>(at: "channels" | "history" | "draft", ask: () => Promise<u
   let value: T | null = null;
   try {
     value = read(await ask());
-    if (value === null) failed = copierFailureText("failed");
+    if (value === null) failed = at === "draft" ? DRAFT_UNKNOWN : copierFailureText("failed");
   } catch (e) {
-    failed = setupError(e);
+    failed = at === "draft" ? draftError(e) : setupError(e);
   }
   if (mine !== turn) return;
   busy.value = "";
@@ -68,6 +72,7 @@ watch([channel, days], () => {
   if (error.value?.at !== "channels") error.value = null;
   history.value = null;
   authors.value = [];
+  authorLimit.value = AUTHOR_PAGE;
 });
 watch(devDataSet, () => {
   turn++;
@@ -159,7 +164,7 @@ const oldest = computed(() => {
         <template v-else>
           <p class="t-sm t-2">Only messages from the people you choose can ever lead to a trade. Their text is shown as plain text.</p>
           <div class="ta-options">
-            <label v-for="a in found" :key="a.id" class="ta-option">
+            <label v-for="a in found.slice(0, authorLimit)" :key="a.id" class="ta-option">
               <input v-model="authors" type="checkbox" :value="a.id" />
               <span class="ta-author">
                 <span><strong>{{ a.label }}</strong> <span class="t-sm t-2">{{ a.count }} {{ a.count === 1 ? "message" : "messages" }}</span></span>
@@ -168,6 +173,7 @@ const oldest = computed(() => {
               </span>
             </label>
           </div>
+          <div v-if="found.length > authorLimit"><button type="button" class="btn btn-ghost btn-sm" @click="authorLimit += AUTHOR_PAGE">Show {{ Math.min(AUTHOR_PAGE, found.length - authorLimit) }} more of {{ found.length }}</button></div>
           <div class="ta-actions">
             <button type="button" class="btn btn-primary" :disabled="!authors.length || busy === 'draft'" @click="propose">Let Jarvis propose a template</button>
             <button type="button" class="btn btn-secondary" :disabled="!authors.length || busy === 'draft'" @click="startFromExample">Start from an example</button>

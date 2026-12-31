@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
-  LIMIT_FIELDS, authorsOf, buildConfig, cleanText, contractIssue, defaultForm, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, readChannelDetail, readConfig,
+  LIMIT_FIELDS, activeContracts, authorsOf, buildConfig, cleanText, changedFrom, contractIssue, defaultForm, draftError, editorState, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, printConfig, readChannelDetail, readConfig,
   readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, templateWarnings, unmappedIn,
 } from "../src/copierSetup.ts";
 import {
@@ -108,20 +108,64 @@ test("limits outside the broker's bounds are named", () => {
   for (const bad of ["", "-1", "1e3", "1,000.5", "NaN"]) assert.equal(parseNumber(bad), null, bad);
   assert.equal(runnerPct(["50", "30", "", "", ""]), 20);
   assert.equal(runnerPct(["33.3", "33.3", "33.4", "", ""]), 0);
+  for (const bad of ["1,000", "10,000", "1.000"]) assert.equal(parseNumber(bad), null, `${bad} may mean a thousand`);
+  assert.deepEqual(["0,125", "1.125", "0.3333333333", "2,5"].map(parseNumber), [0.125, 1.125, 0.3333333333, 2.5]);
 });
 
 test("a mandate only fills the form of its own account", () => {
   const live = mandateFixture("demo", "production");
-  const read = readMandate(live, "production");
+  const read = readMandate(live, "production").signed;
+  assert.deepEqual(read.instruments, ["BTCUSDT"]);
   assert.equal(read.form.limits.max_signal_age_ms, "60");
-  assert.equal(read.form.limits.cooldown_ms, "4");
+  assert.equal(read.form.limits.cooldown_ms, "240");
   assert.deepEqual(read.form.targets, ["50", "30", "", "", ""]);
   assert.deepEqual(formIssues(read.form), {});
   assert.equal(readMandate(live, "simulation"), null);
-  assert.deepEqual(readMandate({ mandate: null }, "production"), { form: null, expires_at_ms: null });
+  assert.deepEqual(readMandate({ mandate: null }, "production"), { signed: null });
+  for (const bad of [undefined, "BTCUSDT", ["btc usdt"], [1]]) assert.equal(readMandate(edit(live, (m) => (m.mandate.instruments = bad)), "production"), null, String(bad));
   assert.equal(readMandate({}, "production"), null);
   assert.equal(readMandate(edit(live, (m) => (m.mandate.risk_per_trade_pct = 0.25)), "production"), null);
   assert.equal(readMandate(edit(live, (m) => (m.mandate.strategy.entry_mode = "yolo")), "production"), null);
+});
+
+test("every value the broker accepts shows without an error or a long fraction", () => {
+  const form = (change) => readMandate(edit(mandateFixture("demo", "simulation"), (m) => change(m.mandate)), "simulation").signed.form;
+  const f = form((m) => Object.assign(m, { max_signal_age_ms: 1, cooldown_ms: 100_000, risk_per_trade_pct: "0.3333333333", daily_loss_pct: "3.000" }));
+  assert.deepEqual(formIssues(f), {});
+  assert.deepEqual([f.limits.max_signal_age_ms, f.limits.cooldown_ms, f.limits.daily_loss_pct], ["0.001", "1.6667", "3"]);
+});
+
+test("changed limits keep the signed value beside them", () => {
+  const signed = readMandate(mandateFixture("demo", "production"), "production").signed.form;
+  const changes = (change) => changedFrom(signed, edit(signed, change));
+  assert.deepEqual(changes(() => {}), {});
+  assert.deepEqual(changes((f) => { f.limits.risk_per_trade_pct = "0,250"; f.targets[2] = "0"; f.days = "5"; }), {}, "the same values, written differently");
+  assert.deepEqual(changes((f) => { f.limits.risk_per_trade_pct = "2"; f.limits.max_leverage = ""; f.entry_mode = "split"; f.targets[1] = ""; f.tp1_moves_sl_to_entry = false; }),
+    { risk_per_trade_pct: "0.25 %", max_leverage: "5 ×", entry_mode: "Best price", targets: "50 / 30", tp1: "on" });
+});
+
+test("the active contracts are unknown when Core does not list the active version", () => {
+  const d = readChannelDetail(channelFixture("demo", CHANNELS[1]), CHANNELS[1]);
+  assert.deepEqual(activeContracts(d, "production"), ["BTCUSDT"]);
+  assert.equal(activeContracts({ ...d, versions: d.versions.filter((v) => v.version !== d.channel.active_version) }, "production"), null);
+  assert.deepEqual(activeContracts({ ...d, channel: { ...d.channel, active_version: null } }, "production"), []);
+});
+
+test("edits after a save are never taken for the saved draft", () => {
+  const [open] = readChannelDetail(channelFixture("demo", CHANNELS[1]), CHANNELS[1]).versions;
+  const same = printConfig(open.config), sent = same.replace("BTCUSDT", "ETHUSDT");
+  const saved = { version: open.version + 1, content: sent };
+  assert.notEqual(same, sent);
+  assert.deepEqual(editorState(same, open, null), { differs: false, isSaved: false, dirty: false });
+  assert.deepEqual(editorState(sent, open, null), { differs: true, isSaved: false, dirty: true });
+  assert.deepEqual(editorState(sent, open, saved), { differs: true, isSaved: true, dirty: false });
+  assert.deepEqual(editorState(sent.replace("ETHUSDT", "SOLUSDT"), open, saved), { differs: true, isSaved: false, dirty: true });
+  assert.equal(editorState(null, open, saved).dirty, true, "broken JSON is an edit too");
+});
+
+test("only a refusal says a draft was not saved", () => {
+  assert.match(draftError({ name: "ApiError", status: 422, body: { error: "bad" } }), /^Not saved\. Refused: bad/);
+  for (const e of [{ name: "NetworkError", kind: "timeout" }, { name: "ApiError", status: 500 }, { name: "ApiError", status: 504 }, new Error("x")]) assert.match(draftError(e), /^It is unknown whether/);
 });
 
 test("signing stays disabled and says why; the Discord risk is on the add page", () => {

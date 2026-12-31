@@ -177,7 +177,7 @@ function posts(set: FixtureSet) {
   if (set !== "worst") return list;
   return [
     post(90, 1, HOSTILE, { author_id: AUTHORS[2], author_name: null }), post(91, 2, "", { has_attachments: true }), post(92, 3, "x".repeat(4000)), ...list,
-    ...Array.from({ length: 400 }, (_, i) => post(100 + i, 400 + i * 60, `SOL long around here, SL tight (${i})`)),
+    ...Array.from({ length: 400 }, (_, i) => post(100 + i, 400 + i * 60, `SOL long around here, SL tight (${i})`, i % 3 ? {} : { author_id: `${1130000000000000000n + BigInt(i)}`, author_name: `member_${i}` })),
   ];
 }
 export const historyFixture = (set: FixtureSet) =>
@@ -232,7 +232,7 @@ export function mandateFixture(set: FixtureSet, environment: CopierEnv) {
   const live = environment === "production";
   return {
     mandate: {
-      environment, expires_at_ms: ahead(live ? 14 : 30), instruments: ["BTCUSDT"], risk_per_trade_pct: live ? "0.25" : "1", daily_loss_pct: live ? "1" : "3",
+      environment, expires_at_ms: ahead(set === "worst" ? -1 : live ? 14 : 30), instruments: ["BTCUSDT"], risk_per_trade_pct: live ? "0.25" : "1", daily_loss_pct: live ? "1" : "3",
       weekly_loss_pct: live ? "2" : "8", max_open_positions: live ? 1 : 3, max_trades_per_day: 10, max_leverage: 5, sl_min_distance_pct: "0.2", sl_max_distance_pct: "10",
       tp_max_distance_pct: "50", max_signal_age_ms: 60_000, max_entry_deviation_bps: 50, slippage_bps: 30, stop_slippage_bps: 100, maintenance_margin_pct: "2.5",
       cooldown_after_losses: 3, cooldown_ms: 14_400_000,

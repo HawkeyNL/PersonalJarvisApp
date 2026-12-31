@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, useId, watch } from "vue";
 import { ENVIRONMENTS, ENV_TEXT, copierFailureText, isoTime, outcomeText, timeText } from "../../copier";
 import {
-  HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, instrumentsOf, parseTemplate, readNewVersion, readReplay, readSymbols, replayKind, setupError, templateWarnings,
+  DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, readNewVersion, readReplay, readSymbols, replayKind, setupError, templateWarnings,
   unmappedIn, type ChannelDetail, type Config, type HistoryDays, type Replay, type ReplayFilter,
 } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
@@ -12,7 +12,7 @@ import { devDataSet } from "../../tradingApi";
 // the active version and test on past messages. Saving makes a new draft;
 // a draft trades nothing.
 const props = defineProps<{ detail: ChannelDetail; now: number }>();
-const emit = defineEmits<{ saved: [version: number] }>();
+const emit = defineEmits<{ saved: [] }>();
 const uid = useId();
 
 const sim = useCopierRead({ live: () => copierApi.symbols("simulation"), fixture: (f, set) => f.symbolsFixture(set, "simulation"), read: readSymbols });
@@ -39,16 +39,21 @@ const config = computed(() => (parsed.value.template ? buildConfig(parsed.value.
 const instruments = computed(() => instrumentsOf(parsed.value.template));
 const warnings = computed(() => templateWarnings(parsed.value.template));
 const malformed = computed(() => ENVIRONMENTS.some((env) => instruments.value.some((i) => contractIssue(symbols.value[env][i.name] ?? "", null))));
-const dirty = computed(() => {
-  const v = version.value;
-  if (!v) return false;
-  const c = config.value;
-  const map = (x: Config["symbols"]) => JSON.stringify(ENVIRONMENTS.map((env) => Object.entries(x[env]).sort()));
-  return !c || JSON.stringify(c.template) !== JSON.stringify(v.config.template) || map(c.symbols) !== map(buildConfig(v.config.template, v.config.symbols).symbols);
-});
+const shown = computed(() => (config.value ? printConfig(config.value) : null));
+/** The last draft Core saved and exactly what was sent for it. */
+const saved = ref<{ version: number; content: string } | null>(null);
+const editor = computed(() => editorState(shown.value, version.value, saved.value));
+const isSaved = computed(() => editor.value.isSaved);
+const differs = computed(() => editor.value.differs);
+const dirty = computed(() => editor.value.dirty);
 
-// Newest first. A reload never throws away edits.
+// Newest first. A reload never throws away edits, and opens a saved draft
+// only while the editor still holds what was saved.
 watch(() => props.detail.versions, (list) => {
+  if (isSaved.value) {
+    if (list.some((v) => v.version === saved.value?.version)) selected.value = saved.value?.version ?? null;
+    return;
+  }
   if (version.value && dirty.value) return;
   if (!version.value) selected.value = list[0]?.version ?? null;
   reset();
@@ -58,7 +63,6 @@ watch(selected, reset);
 // ---- save, test ------------------------------------------------------------------
 const busy = ref<"" | "save" | "test">("");
 const error = ref<{ at: "save" | "test"; text: string } | null>(null);
-const saved = ref<number | null>(null);
 const days = ref<HistoryDays>(30);
 const replay = ref<Replay | null>(null);
 let turn = 0;
@@ -80,13 +84,15 @@ async function save(): Promise<void> {
   busy.value = "save";
   error.value = null;
   saved.value = null;
+  // The editor is read-only until Core answers, so this is what it holds then.
+  const content = printConfig(config.value);
   let failed = "";
   let made: number | null = null;
   try {
     made = readNewVersion(await copierApi.saveVersion(props.detail.channel.id, props.detail.channel.guild_id, config.value));
-    if (made === null) failed = "Core answered, but did not confirm the draft. Refresh to check it.";
+    if (made === null) failed = DRAFT_UNKNOWN;
   } catch (e) {
-    failed = `Not saved. ${setupError(e)}`;
+    failed = draftError(e);
   }
   if (mine !== turn) return;
   busy.value = "";
@@ -94,15 +100,9 @@ async function save(): Promise<void> {
     error.value = { at: "save", text: failed };
     return;
   }
-  saved.value = made;
-  reset(); // the edits live on in the new version
-  emit("saved", made);
+  saved.value = { version: made, content };
+  emit("saved");
 }
-/** Called by the page once the new version is in the list. */
-function select(n: number): void {
-  if (props.detail.versions.some((v) => v.version === n)) selected.value = n;
-}
-defineExpose({ select });
 
 const filter = ref<ReplayFilter>("All");
 const PAGE = 50;
@@ -145,14 +145,14 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
           <span v-if="dirty" class="badge neg"><span class="dot" aria-hidden="true"></span>Unsaved changes</span>
         </div>
         <label class="field ct-version"><span class="label">Version</span>
-          <select v-model="selected" class="input" :disabled="dirty">
+          <select v-model="selected" class="input" :disabled="dirty || isSaved || busy === 'save'">
             <option v-for="v in detail.versions" :key="v.version" :value="v.version">{{ versionLabel(v.version, v.author) }}</option>
           </select>
         </label>
         <p class="td-note">Made <time :datetime="isoTime(version.created_at_ms)">{{ timeText(version.created_at_ms, now) }}</time>.<template v-if="dirty"> Save or discard your changes to open another version.</template></p>
 
         <label class="field"><span class="label">Rules as JSON</span>
-          <textarea v-model="text" class="input mono ct-json" rows="18" spellcheck="false" autocomplete="off" :aria-invalid="!!parsed.error" :aria-describedby="`${uid}-json`"></textarea>
+          <textarea v-model="text" class="input mono ct-json" :readonly="busy === 'save'" rows="18" spellcheck="false" autocomplete="off" :aria-invalid="!!parsed.error" :aria-describedby="`${uid}-json`"></textarea>
         </label>
         <p :id="`${uid}-json`" :class="parsed.error ? 'err' : 'td-note'" role="status">{{ parsed.error ?? "Core checks the patterns when you test or save." }}</p>
         <p v-for="w in warnings" :key="w" class="td-banner warn t-sm" role="alert">{{ w }}</p>
@@ -167,7 +167,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
                 <td class="ct-name"><span class="mono">{{ i.name }}</span><span class="t-xs t-2">{{ i.aliases.join(", ") }}</span></td>
                 <td v-for="env in ENVIRONMENTS" :key="env">
                   <input
-                    v-model="symbols[env][i.name]" class="input mono" type="text" autocomplete="off" spellcheck="false" placeholder="Not traded" :list="`${uid}-${env}`"
+                    v-model="symbols[env][i.name]" class="input mono" type="text" autocomplete="off" spellcheck="false" placeholder="Not traded" :readonly="busy === 'save'" :list="`${uid}-${env}`"
                     :aria-label="`${i.name} contract, ${ENV_TEXT[env].name}, ${ENV_TEXT[env].money}`" :aria-invalid="!!contractIssue(symbols[env][i.name] ?? '', listed[env])"
                   />
                   <span v-if="contractIssue(symbols[env][i.name] ?? '', listed[env])" class="err">{{ contractIssue(symbols[env][i.name] ?? "", listed[env]) }}</span>
@@ -184,7 +184,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
             <span v-if="busy === 'save'" class="spinner" aria-hidden="true"></span>{{ busy === "save" ? "Saving…" : "Save as a new draft" }}
           </button>
           <button v-if="dirty" type="button" class="btn btn-secondary" :disabled="busy === 'save'" @click="reset">Discard changes</button>
-          <span v-if="saved !== null && !dirty" class="t-sm" role="status">Saved as version {{ saved }}. It trades nothing until you approve it.</span>
+          <span v-if="saved && busy !== 'save'" class="t-sm" role="status">Saved as version {{ saved.version }}. It trades nothing until you approve it.{{ isSaved ? " It is not in the list yet; refresh to open it." : dirty ? " The changes you made after that are not saved." : "" }}</span>
         </div>
         <p v-if="error?.at === 'save'" class="err" role="alert">{{ error.text }}</p>
       </section>
@@ -192,7 +192,8 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
       <section class="card td-col" :aria-labelledby="`${uid}-d`">
         <h2 :id="`${uid}-d`">Changes from the active version</h2>
         <p v-if="version.version === detail.channel.active_version" class="t-sm t-2">Version {{ version.version }} is the active version.</p>
-        <p v-else-if="version.diff === null" class="t-sm t-2">No version is active yet, so there is nothing to compare with.</p>
+        <p v-else-if="detail.channel.active_version === null" class="t-sm t-2">No version is active yet, so there is nothing to compare with.</p>
+        <p v-else-if="version.diff === null" class="t-sm td-neg">Core sent no comparison with active version {{ detail.channel.active_version }}. Compare them yourself before you approve.</p>
         <p v-else-if="!version.diff.length" class="t-sm t-2">Nothing changed.</p>
         <div v-else class="td-scroll" tabindex="0" role="region" :aria-label="`Changes in version ${version.version}`">
           <table class="tbl" style="min-width: 560px">
@@ -241,6 +242,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
       <section class="card td-col" :aria-labelledby="`${uid}-a`">
         <h2 :id="`${uid}-a`">Approve version {{ version.version }}</h2>
         <p v-if="version.version === detail.channel.active_version && detail.channel.approval_valid" class="t-sm t-2">You already approved this version.</p>
+        <p v-else-if="differs" class="t-sm">{{ isSaved ? "Refresh to open the draft you saved" : "Save or discard your changes" }} before you approve. A signature covers a saved version, not what is in the editor.</p>
         <template v-else>
           <p class="t-sm">Approving needs a signature from this device. This version of the app cannot sign templates yet, so nothing can be approved here.</p>
           <p class="t-sm t-2">You sign this hash: <code class="mono ct-hash">{{ version.config_sha256 }}</code></p>

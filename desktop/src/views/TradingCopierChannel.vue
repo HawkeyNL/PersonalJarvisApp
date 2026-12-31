@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import CopierMandateForm from "../components/copier/CopierMandateForm.vue";
 import CopierSignals from "../components/copier/CopierSignals.vue";
@@ -8,8 +8,8 @@ import JvSegmented from "../components/jv/JvSegmented.vue";
 import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
-import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, readSignals, type CopierEnv } from "../copier";
-import { readChannelDetail } from "../copierSetup";
+import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, readSignals } from "../copier";
+import { activeContracts, readChannelDetail } from "../copierSetup";
 import { copierApi, useCopierRead } from "../copierApi";
 import { COPIER_DATA_SETS } from "../tradingApi";
 
@@ -29,21 +29,10 @@ watch(id, () => {
 
 const TABS = [{ id: "template", label: "Template" }, { id: "settings", label: "Settings" }, { id: "signals", label: "Messages" }];
 const tab = ref("template");
-const template = ref<InstanceType<typeof CopierTemplate> | null>(null);
+const forms = ref<InstanceType<typeof CopierMandateForm>[]>([]);
 const d = computed(() => (state.value.kind === "ok" ? state.value.data : null));
 const own = computed(() => (signals.state.value.kind === "ok" ? signals.state.value.data.filter((s) => s.channel_id === id.value) : []));
-/** The contracts a mandate would cover: those of the active version. */
-const contracts = (env: CopierEnv) => {
-  const active = d.value?.versions.find((v) => v.version === d.value?.channel.active_version);
-  return active ? [...new Set(Object.values(active.config.symbols[env]))] : [];
-};
-
-async function onSaved(version: number): Promise<void> {
-  await reload();
-  await nextTick();
-  template.value?.select(version);
-}
-const refresh = () => Promise.all([reload(), signals.reload()]);
+const refresh = () => Promise.all([reload(), signals.reload(), ...forms.value.map((f) => f.reload())]);
 
 const now = ref(Date.now());
 const timer = window.setInterval(() => (now.value = Date.now()), 30_000);
@@ -71,10 +60,10 @@ onUnmounted(() => window.clearInterval(timer));
       <p class="t-sm t-2">{{ channelState(d.channel).detail }}</p>
       <JvSegmented v-model="tab" class="td-seg tc-tabs" :items="TABS" label="Channel" controls="tc-panel" />
       <div id="tc-panel" role="tabpanel" :aria-label="TABS.find((t) => t.id === tab)?.label">
-        <CopierTemplate v-show="tab === 'template'" :key="`t-${id}`" ref="template" :detail="d" :now="now" @saved="onSaved" />
+        <CopierTemplate v-show="tab === 'template'" :key="`t-${id}`" :detail="d" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade.</p>
-          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" :channel="id" :env="env" :contracts="contracts(env)" /></div>
+          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :env="env" :now="now" :contracts="activeContracts(d, env)" /></div>
         </div>
         <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>
