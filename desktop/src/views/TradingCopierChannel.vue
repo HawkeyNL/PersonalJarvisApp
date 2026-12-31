@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import CopierMandateForm from "../components/copier/CopierMandateForm.vue";
 import CopierSignals from "../components/copier/CopierSignals.vue";
+import CopierStop from "../components/copier/CopierStop.vue";
 import CopierTemplate from "../components/copier/CopierTemplate.vue";
 import JvSegmented from "../components/jv/JvSegmented.vue";
 import PageShell from "../components/PageShell.vue";
@@ -65,6 +66,7 @@ onUnmounted(() => window.clearInterval(timer));
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade. Halting or letting limits expire stops new trades; it does not close open ones.</p>
           <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" /></div>
+          <CopierStop :key="id" :channel="d.channel" @settled="reload" />
         </div>
         <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>

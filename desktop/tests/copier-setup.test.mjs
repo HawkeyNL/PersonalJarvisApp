@@ -4,7 +4,7 @@ import test from "node:test";
 
 import {
   LIMIT_FIELDS, activeContracts, authorsOf, buildConfig, cleanText, changedFrom, contractIssue, defaultForm, draftError, editorState, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, printConfig, readChannelDetail, readConfig,
-  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, templateWarnings, unmappedIn,
+  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, stopCopying, templateWarnings, unmappedIn,
 } from "../src/copierSetup.ts";
 import { createSigns } from "../src/copierSign.ts";
 import {
@@ -246,6 +246,16 @@ test("a signature on its way outlives the page and belongs to one Home Node", as
   assert.deepEqual(signs.get("x").note, { ok: false, text: "Approve version 3: Core refused it." });
   await signs.run("x", "Approve version 3", "Done.", async () => {});
   assert.deepEqual(signs.get("x").note, { ok: true, text: "Done." });
+});
+
+test("a channel only reads as stopped when Core confirms this channel", async () => {
+  const stop = (answer) => stopCopying("12", async () => { if (answer.name) throw answer; return answer; });
+  await stop({ status: "inactive", channel_id: "12" });
+  const unknown = /may still open\. Refresh.*use Halt/;
+  for (const a of [{ status: "inactive", channel_id: "13" }, { status: "active", channel_id: "12" }, {}, { name: "NetworkError" }, { name: "ApiError", status: 503 }]) {
+    await assert.rejects(stop(a), (e) => unknown.test(e), JSON.stringify(a));
+  }
+  await assert.rejects(stop({ name: "ApiError", status: 429 }), (e) => /^Not stopped\. Too many requests.*use Halt/.test(e));
 });
 
 test("history says what was edited or forwarded", () => {
