@@ -15,7 +15,7 @@ import {
   isBool, isCount, isDec, isList, isObj, isText, memeFailure, nullable, type MemeFailure, type Obj,
 } from "./memecoin.ts";
 import { humanizeCode, isCode, plain } from "./memeStrategies.ts";
-import { asOfText, chartNumber, decimalSign, formatDecimal, type Decimal } from "./trading.ts";
+import { ageText, asOfText, chartNumber, decimalSign, formatDecimal, type Decimal } from "./trading.ts";
 import { formatDateTime, formatTime } from "./timeFormat.ts";
 
 export const ENVIRONMENTS = ["simulation", "production"] as const;
@@ -142,6 +142,10 @@ export type Signal = {
 };
 
 export type TradeDetail = {
+  /** When Core read the trade from the broker. */
+  as_of_ms: number;
+  /** This account's open trades match the exchange (see EnvStatus). */
+  reconciled: boolean;
   trade: Trade;
   channel: CopierChannel | null;
   signal: Signal | null;
@@ -160,6 +164,9 @@ export const isMs = (x: unknown) => isCount(x) && (x as number) > 0 && (x as num
 const isSymbol = (x: unknown) => typeof x === "string" && /^[A-Z0-9_]{2,32}$/.test(x);
 export const isVersionNumber = (x: unknown) => isCount(x) && (x as number) >= 1;
 const isCodeText = (x: unknown) => isCode(x, 64);
+/** Prices and levels; a quantity may also be 0. */
+const isAbove0 = (x: unknown) => isDec(x) && decimalSign(x) === 1;
+const isQuantity = (x: unknown) => isDec(x) && decimalSign(x) !== -1;
 const isSide = (x: unknown) => x === "LONG" || x === "SHORT";
 const orNull = <T>(x: unknown) => (x ?? null) as T | null;
 /** `dc-<channel id>`: one channel is one strategy. */
@@ -170,10 +177,13 @@ function readTrade(t: unknown): Trade | null {
   const channel_id = strategyChannel(t.strategy_id);
   if (channel_id === null || !isSnowflake(t.message_id) || !isSymbol(t.symbol) || !isSide(t.side)) return null;
   if (!["open", "closing", "closed"].includes(t.phase as string) || !isBool(t.reconciling) || !isBool(t.protected)) return null;
-  if (![t.filled, t.remaining, t.entry, t.stop_loss].every(isDec) || !isMs(t.opened_at_ms) || !nullable(t.closed_at_ms, isMs)) return null;
-  if (![t.moving_stop_to, t.realized_pnl, t.mark_price, t.unrealized_pnl].every((d) => nullable(d, isDec))) return null;
+  // `remaining` may be above `filled`: the broker counts an entry order whose
+  // outcome is still unknown towards the position.
+  if (![t.filled, t.remaining].every(isQuantity) || ![t.entry, t.stop_loss].every(isAbove0)) return null;
+  if (!isMs(t.opened_at_ms) || !nullable(t.closed_at_ms, isMs) || (t.phase === "closed") !== (t.closed_at_ms != null)) return null;
+  if (![t.moving_stop_to, t.mark_price].every((d) => nullable(d, isAbove0)) || ![t.realized_pnl, t.unrealized_pnl].every((d) => nullable(d, isDec))) return null;
   if (!nullable(t.issue, isCodeText) || !nullable(t.leverage, isVersionNumber)) return null;
-  if (!nullable(t.take_profits, (l) => isList(l, COPIER_LIMITS.tps, isDec))) return null;
+  if (!nullable(t.take_profits, (l) => isList(l, COPIER_LIMITS.tps, isAbove0))) return null;
   return {
     channel_id, message_id: t.message_id, symbol: t.symbol as string, side: t.side as Trade["side"], phase: t.phase as Trade["phase"],
     reconciling: t.reconciling, protected: t.protected, filled: t.filled as string, remaining: t.remaining as string,
@@ -296,15 +306,18 @@ export function readSignal(s: unknown): Signal | null {
 
 export const readSignals = (x: unknown) => (isObj(x) ? readList(x.signals, COPIER_LIMITS.signals, readSignal) : null);
 
-/** Null also when Core answers for another account or message. */
+/** Null also when Core answers for another account, message or channel. */
 export function readTradeDetail(x: unknown, environment: CopierEnv, message: string): TradeDetail | null {
-  if (!isObj(x) || x.environment !== environment) return null;
+  if (!isObj(x) || x.environment !== environment || !isMs(x.as_of_ms) || !isBool(x.reconciled)) return null;
   const trade = readTrade(x.trade);
   const channel = x.channel == null ? null : readChannel(x.channel);
   const signal = x.signal == null ? null : readSignal(x.signal);
   const followups = readList(x.followups, COPIER_LIMITS.followups, readSignal);
   if (!trade || trade.message_id !== message || !followups || (x.channel != null && !channel) || (x.signal != null && !signal)) return null;
-  return { trade, channel, signal, followups };
+  if (channel && channel.id !== trade.channel_id) return null;
+  if (signal && (signal.message_id !== message || signal.channel_id !== trade.channel_id)) return null;
+  if (!followups.every((f) => f.target_message_id === message && f.channel_id === trade.channel_id)) return null;
+  return { as_of_ms: x.as_of_ms as number, reconciled: x.reconciled, trade, channel, signal, followups };
 }
 
 // ---- failures ---------------------------------------------------------------
@@ -332,32 +345,54 @@ const lookup = (map: Record<string, string>, code: string) => (Object.prototype.
 
 /** Core reads the broker at least every 60 s; three misses is stale. */
 export const COPIER_STALE_MS = 3 * 60_000;
-/** Age in ms once the status is too old to trust, otherwise null. */
-export const staleAge = (s: CopierStatus, now: number) => (now - s.as_of_ms > COPIER_STALE_MS ? now - s.as_of_ms : null);
+/** Clocks may differ this much; a report further ahead has no known age. */
+export const COPIER_AHEAD_MS = 60_000;
+export const isCurrent = (asOf: number, now: number) => now - asOf <= COPIER_STALE_MS && asOf - now <= COPIER_AHEAD_MS;
+/** Why a report cannot be trusted as the state now; null when it can. */
+export const ageNotice = (asOf: number, now: number): string | null =>
+  isCurrent(asOf, now) ? null : asOf > now ? "This report is dated in the future, so its age is unknown." : `This is ${ageText(now - asOf)} old.`;
 
 export const openTrades = (e: EnvStatus | null) => (e ? e.trades.filter((t) => t.phase !== "closed") : []);
 const activeStrategies = (e: EnvStatus, now: number) => e.strategies.filter((s) => s.enabled && s.expires_at_ms > now);
+
+/** Something is held on the exchange. `filled` alone does not say so: it also
+ *  counts what was closed again, and misses a fill that is still unknown. */
+const isExposed = (t: Trade) => t.phase !== "closed" && decimalSign(t.remaining) === 1;
+
+/** What a halt without closing leaves behind, from what is known now. */
+export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: number): string {
+  const envs = (scope === "all" ? ENVIRONMENTS : [scope]).filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
+  const open = envs.flatMap((e) => openTrades(e)).filter(isExposed);
+  const bare = open.filter((t) => !t.protected).length;
+  if (bare) return `${bare} open ${bare === 1 ? "position has" : "positions have"} no confirmed stop on WEEX. A halt does not close ${bare === 1 ? "it" : "them"}.`;
+  if (!s || !isCurrent(s.as_of_ms, now) || !envs.every((e) => e?.reconciled)) return "Open positions stay open. It is not known right now whether each has a stop, so check WEEX.";
+  return open.length ? "Open positions stay open and keep their stop on WEEX." : "No copied position is open now.";
+}
 
 /** Live is switched off and nothing is left in it. */
 export const liveOff = (env: CopierEnv, s: CopierStatus) =>
   env === "production" && !s.live_enabled && !openTrades(s.production).length;
 
-/** One account's state, most restrictive first. */
+/** One account's state. Old news never reads as the state now. */
 export function envState(env: CopierEnv, s: CopierStatus, now: number): Label {
+  const st = reportedState(env, s, now);
+  return !s[env] || isCurrent(s.as_of_ms, now) ? st : { ...st, label: `${st.label} at last report`, tone: st.tone === "dng" ? "dng" : "neg" };
+}
+
+/** Most restrictive first. */
+function reportedState(env: CopierEnv, s: CopierStatus, now: number): Label {
   const e = s[env];
   if (!e) return { label: "Unknown", tone: "neg", detail: "Core cannot reach the broker, so this account's state is unknown." };
   if (env === "production" && !s.live_enabled) {
-    return { label: "Off", tone: "", detail: openTrades(e).length
-      ? "Live trading is switched off at the Home Node, but trades are still open. Check them on WEEX."
-      : "Live trading is switched off at the Home Node. No real money is used." };
+    return openTrades(e).length
+      ? { label: "Off, trades still open", tone: "dng", detail: "Live trading is switched off at the Home Node, but real-money trades are still open. Check them on WEEX." }
+      : { label: "Off", tone: "", detail: "Live trading is switched off at the Home Node. No real money is used." };
   }
   if (e.flatten_pending) return { label: "Halted, closing positions", tone: "dng", detail: "No new trades. The broker is closing the open positions." };
-  if (e.halted) return { label: "Halted", tone: "dng", detail: "No new trades. Open positions keep their stop. Resuming needs your signature, which this app cannot give yet." };
+  if (e.halted) return { label: "Halted", tone: "dng", detail: `No new trades. ${haltKeepText(env, s, now)} Resuming needs your signature, which this app cannot give yet.` };
   if (!e.credentials || !e.available) return { label: "Not connected", tone: "neg", detail: "The broker has no working WEEX key for this account." };
   if (!e.reconciled) return { label: "Checking WEEX", tone: "neg", detail: "New trades wait until the open trades match WEEX." };
   if (!activeStrategies(e, now).length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
-  // Old news must not read as "all is well".
-  if (staleAge(s, now) !== null) return { label: "Trading at last report", tone: "neg" };
   return { label: "Trading", tone: "pos" };
 }
 
@@ -428,16 +463,21 @@ export const usdt = (value: Decimal | null, sign = false) => (value === null ? "
 export const price = (value: Decimal) => formatDecimal(value);
 export const quantity = (value: Decimal) => formatDecimal(value, { maxPlaces: 18 });
 
-/** Some of the entry filled, so there is a position. */
-export const isFilled = (t: Trade) => decimalSign(t.filled) === 1;
+/** Some of the entry filled. */
+export const isFilled = (t: Trade) => decimalSign(t.filled) === 1 || decimalSign(t.remaining) === 1;
 
-export function tradeState(t: Trade): Label {
+/** What a trade's state rests on: a recent report of an account that matched
+ *  the exchange. Without both, nothing reads as protected. */
+export type Trust = { current: boolean; reconciled: boolean };
+
+export function tradeState(t: Trade, { current, reconciled }: Trust): Label {
   if (t.phase === "closed") return { label: "Closed", tone: "" };
-  if (t.phase === "closing") return { label: "Closing", tone: "neg" };
-  const filled = isFilled(t);
-  if (filled && !t.protected) return { label: "No confirmed stop", tone: "dng" };
-  if (t.reconciling) return { label: "Checking WEEX", tone: "neg" };
-  return filled ? { label: "Stop on WEEX", tone: "pos" } : { label: "Waiting for entry", tone: "acc" };
+  const bare = isExposed(t) && !t.protected;
+  if (t.phase === "closing") return bare ? { label: "Closing, no confirmed stop", tone: "dng" } : { label: current ? "Closing" : "Closing at last report", tone: "neg" };
+  if (bare) return { label: "No confirmed stop", tone: "dng" };
+  if (!current) return { label: isExposed(t) ? "Stop at last report" : "Unknown", tone: "neg" };
+  if (t.reconciling || !reconciled || (isFilled(t) && !isExposed(t))) return { label: "Checking WEEX", tone: "neg" };
+  return isExposed(t) ? { label: "Stop on WEEX", tone: "pos" } : { label: "Waiting for entry", tone: "acc" };
 }
 
 /** Result while open, or once closed; null when Core sent none. */
@@ -578,10 +618,10 @@ export const wasTraded = (s: Signal) => s.dispatches.some(isDone);
 export function signalState(s: Signal): Label {
   if (!s.dispatches.length) return s.outcome.kind === "skipped" && s.outcome.reason === "no_match" ? { label: "No action", tone: "" } : { label: "Skipped", tone: "neg" };
   const done = s.dispatches.filter(isDone).length;
-  if (done && done < s.dispatches.length) return { label: "Partly", tone: "acc" };
+  const failed = s.dispatches.some((d) => dispatchLabel(d).tone === "dng");
+  if (done && done < s.dispatches.length) return failed ? { label: "Failed in one account", tone: "dng" } : { label: "Partly", tone: "acc" };
   if (done) return { label: s.outcome.kind === "followup" ? "Applied" : "Opened", tone: "pos" };
-  const worst = s.dispatches.map(dispatchLabel);
-  if (worst.some((d) => d.tone === "dng")) return { label: "Failed", tone: "dng" };
+  if (failed) return { label: "Failed", tone: "dng" };
   return s.dispatches.some((d) => d.result === "pending") ? { label: "No answer yet", tone: "neg" } : { label: "Not traded", tone: "neg" };
 }
 
@@ -629,11 +669,19 @@ export async function sendHalt(scope: HaltScope, flatten: boolean, post: () => P
     return no(`The halt failed at ${at}${status}. It is not confirmed, so trading may continue. Halt again, or close positions on WEEX yourself.`);
   }
   const at = formatTime(now(), { second: "2-digit" });
-  const states = (scope === "all" ? ENVIRONMENTS : [scope]).map((env) => (isObj(answer) && isObj(answer[env]) ? answer[env] : null));
-  if (!states.every((s): s is Obj => s !== null && s.halted === true && isBool(s.flatten_pending) && isBool(s.persisted))) {
-    return no(`Core answered at ${at}, but did not confirm the halt for ${scopeName(scope)}. Trading may continue. Halt again and check the state below.`);
-  }
-  if (states.some((s) => !s.persisted)) return no(`Halted at ${at}, but the broker could not save it. A restart may undo it, so halt again.`);
-  const closing = !flatten ? "Open positions keep their stop." : states.some((s) => s.flatten_pending) ? "The broker is closing the open positions." : "No position is waiting to be closed.";
-  return { ok: true, message: `Halted ${scopeName(scope)} at ${at}. ${closing}` };
+  const states = (scope === "all" ? ENVIRONMENTS : [scope]).map((env) => ({ env, s: isObj(answer) && isObj(answer[env]) ? answer[env] : null }));
+  /** The accounts for which this holds, by name; "" when there are none. */
+  const where = (test: (s: Obj | null) => boolean) => states.filter(({ s }) => test(s)).map(({ env }) => scopeName(env)).join(" and ");
+  const unconfirmed = where((s) => !s || s.halted !== true || !isBool(s.flatten_pending) || !isBool(s.persisted));
+  if (unconfirmed) return no(`Core answered at ${at}, but did not confirm the halt for ${unconfirmed}. Trading may continue there. Halt again and check the state below.`);
+  // The broker answers true for every account it was asked to close.
+  const refused = flatten ? where((s) => !s?.flatten_pending) : "";
+  const unsaved = where((s) => !s?.persisted);
+  const problems = [
+    ...(refused ? [`the broker did not confirm that it closes positions in ${refused}. They may stay open. Try again, or close them on WEEX yourself.`] : []),
+    ...(unsaved ? [`the broker could not save it for ${unsaved}. A restart may undo it, so halt again.`] : []),
+  ];
+  if (problems.length) return no(`Halted at ${at}, but ${problems.join(" Also, ")}`);
+  const closing = where((s) => s?.flatten_pending === true);
+  return { ok: true, message: `Halted ${scopeName(scope)} at ${at}. ${closing ? `The broker is closing the open positions in ${closing}.` : "Open positions were not closed."}` };
 }

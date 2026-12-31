@@ -10,13 +10,13 @@ import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { coalesce } from "../coalesce";
 import {
-  ENVIRONMENTS, ENV_TEXT, UNAVAILABLE_TEXT, channelAccounts, channelState, copierFailureText, isFilled, issueText, openTrades, quantity, readChannels, readSignals, readStatus,
-  readerIssueText, readerState, sideText, staleAge, tradeIssueText, tradePnl, tradeState, usdt,
+  ENVIRONMENTS, ENV_TEXT, UNAVAILABLE_TEXT, ageNotice, channelAccounts, channelState, copierFailureText, isCurrent, isFilled, issueText, openTrades, quantity, readChannels, readSignals, readStatus,
+  readerIssueText, readerState, sideText, tradeIssueText, tradePnl, tradeState, usdt, type CopierEnv,
 } from "../copier";
-import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
+import { COPIER_REFRESH_MS, copierApi, copierHalts, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
 import { autoRefresher } from "../memecoin";
-import { ageText, signTone } from "../trading";
+import { signTone } from "../trading";
 import { COPIER_DATA_SETS } from "../tradingApi";
 
 // The signal copier at a glance. Halting stays possible whenever Core may have
@@ -26,6 +26,9 @@ const channels = useCopierRead({ live: copierApi.channels, fixture: (f, set) => 
 const signals = useCopierRead({ live: copierApi.signals, fixture: (f, set) => f.signalsFixture(set), read: readSignals, keepShown: true });
 const reads = [status, channels, signals];
 const reload = coalesce(() => Promise.all(reads.map((r) => r.reload())).then(() => {}));
+
+// After a halt the accounts are read at once, whatever else is still loading.
+watch(() => copierHalts.state.settled, () => void status.reload());
 
 const now = ref(Date.now());
 const timer = window.setInterval(() => (now.value = Date.now()), 15_000);
@@ -47,12 +50,12 @@ const answer = computed(() => (status.state.value.kind === "ok" ? status.state.v
 const s = computed(() => (answer.value?.enabled ? answer.value : null));
 const failure = computed(() => (status.state.value.kind === "failed" ? status.state.value.failure : null));
 const missing = computed(() => failure.value === "no-api" || answer.value?.enabled === false);
-const stale = computed(() => (s.value ? staleAge(s.value, now.value) : null));
+const old = computed(() => (s.value ? ageNotice(s.value.as_of_ms, now.value) : null));
+const trust = (env: CopierEnv) => ({ current: !!s.value && isCurrent(s.value.as_of_ms, now.value), reconciled: s.value?.[env]?.reconciled === true });
 const quiet = computed(() => reads.map((r) => r.quietFailure.value).find((f) => f !== null) ?? null);
 const problems = computed(() => (s.value ? [...new Set([...s.value.issues.map(issueText), ...(s.value.reader?.issues ?? []).map(readerIssueText)])] : []));
 const channelList = computed(() => (channels.state.value.kind === "ok" ? channels.state.value.data : []));
 const trades = computed(() => ENVIRONMENTS.flatMap((env) => openTrades(s.value?.[env] ?? null).map((t) => ({ env, t }))));
-const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
 </script>
 
 <template>
@@ -63,8 +66,10 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
     </template>
     <template #actions>
       <button type="button" class="btn btn-secondary" @click="reload">Refresh</button>
-      <button v-if="!missing" type="button" class="btn btn-danger" @click="halt?.ask('all')">Halt everything</button>
+      <button v-if="!missing" type="button" class="btn btn-danger" @click="copierHalts.ask('all')">Halt everything</button>
     </template>
+
+    <CopierHalt :status="s" :now="now" />
 
     <section v-if="missing" class="card empty" role="status">
       <span class="tile" aria-hidden="true"><NavIcon name="repeat" /></span>
@@ -72,7 +77,8 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
       <p class="t-sm">{{ UNAVAILABLE_TEXT }}</p>
     </section>
     <template v-else>
-      <CopierHalt ref="halt" @done="reload" />
+      <!-- One account can always be halted, also when its card cannot be shown. -->
+      <div v-if="!s" class="tc-halts"><button v-for="env in ENVIRONMENTS" :key="env" type="button" class="btn btn-danger-quiet btn-sm" @click="copierHalts.ask(env)">Halt {{ ENV_TEXT[env].name.toLowerCase() }}</button></div>
 
       <div v-if="status.state.value.kind === 'loading'" class="card td-col" role="status">
         <span class="sr-only">Loading copy trading…</span>
@@ -85,10 +91,10 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
         <div><button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button></div>
       </div>
       <template v-else-if="s">
-        <div v-if="stale !== null || quiet" class="td-banner warn" role="status">
+        <div v-if="old || quiet" class="td-banner warn" role="status">
           <span class="t-sm">
-            <strong>{{ stale !== null ? `This is ${ageText(stale)} old.` : "Could not refresh." }}</strong>
-            {{ quiet ? copierFailureText(quiet) : "Core got no newer report from the broker." }} The real state may differ.
+            <strong>{{ old ?? "Could not refresh." }}</strong>
+            {{ quiet ? copierFailureText(quiet) : "Core sent no usable newer report." }} The real state may differ.
           </span>
           <button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button>
         </div>
@@ -97,7 +103,7 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
         </section>
 
         <div class="tc-accounts">
-          <CopierEnvCard v-for="env in ENVIRONMENTS" :key="env" :env="env" :status="s" :channels="channelList" :now="now" @halt="(close) => halt?.ask(env, close)" />
+          <CopierEnvCard v-for="env in ENVIRONMENTS" :key="env" :env="env" :status="s" :channels="channelList" :now="now" @halt="(close) => copierHalts.ask(env, close)" />
         </div>
 
         <section class="card td-tight" aria-labelledby="tc-open">
@@ -112,7 +118,7 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
                   <td><span class="badge" :class="ENV_TEXT[env].badge">{{ env === "production" ? "Live, real money" : "Simulation" }}</span></td>
                   <td class="tc-levels"><CopierLevels :trade="t" /></td>
                   <td class="r" :class="`td-${signTone(tradePnl(t))}`">{{ usdt(tradePnl(t), true) }}</td>
-                  <td class="tc-protection"><span class="badge" :class="tradeState(t).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t).label }}</span><span v-if="t.issue" class="t-xs td-neg">{{ tradeIssueText(t.issue) }}</span></td>
+                  <td class="tc-protection"><span class="badge" :class="tradeState(t, trust(env)).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t, trust(env)).label }}</span><span v-if="t.issue" class="t-xs td-neg">{{ tradeIssueText(t.issue) }}</span></td>
                 </tr>
               </tbody>
             </table>
@@ -152,6 +158,7 @@ const halt = ref<InstanceType<typeof CopierHalt> | null>(null);
 
 <style scoped>
 .tc-accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 16px; }
+.tc-halts { display: flex; flex-wrap: wrap; gap: 8px; }
 .tc-problems { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .tc-symbol { max-width: 220px; overflow-wrap: anywhere; }
 .tc-symbol > span, .tc-protection > .t-xs { display: block; }

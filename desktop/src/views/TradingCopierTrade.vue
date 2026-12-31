@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import CopierLevels from "../components/copier/CopierLevels.vue";
@@ -7,7 +7,7 @@ import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import {
-  ENV_TEXT, copierFailureText, discordUrl, dispatchText, isEnvironment, isSnowflake, isoTime, outcomeText, preciseTime, price, quantity, readTradeDetail,
+  ENV_TEXT, ageNotice, copierFailureText, discordUrl, dispatchText, isCurrent, isEnvironment, isSnowflake, isoTime, outcomeText, preciseTime, price, quantity, readTradeDetail,
   sideText, tradeIssueText, tradePnl, tradeState, usdt, type Signal,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
@@ -38,11 +38,15 @@ watch(key, () => {
 const auto = autoRefresher(refresh, COPIER_REFRESH_MS);
 const syncAuto = () => auto.setActive(document.visibilityState === "visible" && !locked.value);
 watch(locked, syncAuto);
+const now = ref(Date.now());
+const timer = window.setInterval(() => (now.value = Date.now()), 15_000);
+watch(state, () => (now.value = Date.now()));
 onMounted(() => {
   document.addEventListener("visibilitychange", syncAuto);
   syncAuto();
 });
 onUnmounted(() => {
+  window.clearInterval(timer);
   document.removeEventListener("visibilitychange", syncAuto);
   auto.setActive(false);
 });
@@ -50,6 +54,8 @@ onUnmounted(() => {
 const env = computed(() => (target.value ? ENV_TEXT[target.value.environment] : null));
 const d = computed(() => (state.value.kind === "ok" ? state.value.data : null));
 const t = computed(() => d.value?.trade ?? null);
+const old = computed(() => (d.value && t.value?.phase !== "closed" ? ageNotice(d.value.as_of_ms, now.value) : null));
+const st = computed(() => (d.value ? tradeState(d.value.trade, { current: isCurrent(d.value.as_of_ms, now.value), reconciled: d.value.reconciled }) : null));
 const link = computed(() => (d.value?.channel ? discordUrl(d.value.channel.guild_id, d.value.channel.id, d.value.trade.message_id) : null));
 
 type Event = { at: number; title: string; detail: string };
@@ -78,7 +84,7 @@ const events = computed<Event[]>(() => {
       <span v-if="env" class="badge" :class="env.badge">{{ env.name }}, {{ env.money.toLowerCase() }}</span>
       <template v-if="t">
         <span class="badge">{{ sideText(t.side) }}</span>
-        <span class="badge" :class="tradeState(t).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t).label }}</span>
+        <span v-if="st" class="badge" :class="st.tone"><span class="dot" aria-hidden="true"></span>{{ st.label }}</span>
       </template>
     </template>
     <template #subtitle><p v-if="d" class="td-sub">{{ d.channel ? `From ${d.channel.name}` : "From a channel you removed" }}, started {{ preciseTime(d.trade.opened_at_ms) }}</p></template>
@@ -95,7 +101,7 @@ const events = computed<Event[]>(() => {
       <div><button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button></div>
     </div>
     <template v-else-if="t && d">
-      <div v-if="quietFailure" class="td-banner warn" role="status"><span class="t-sm"><strong>Could not refresh.</strong> {{ copierFailureText(quietFailure) }} Showing the last answer.</span></div>
+      <div v-if="old || quietFailure" class="td-banner warn" role="status"><span class="t-sm"><strong>{{ old ?? "Could not refresh." }}</strong> {{ quietFailure ? copierFailureText(quietFailure) : "The real state may differ." }} Showing the last answer.</span></div>
       <p v-if="t.issue" class="td-banner warn t-sm" role="alert">{{ tradeIssueText(t.issue) }}</p>
 
       <dl class="card tt-figures">
