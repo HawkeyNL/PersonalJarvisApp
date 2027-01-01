@@ -238,6 +238,7 @@ test("a channel switched off over an order is not certain when its trade names a
   }
   assert.match(channelEntriesText("12", s(), 5), /^The last report shows no entry order/, "another channel");
   assert.doesNotMatch(channelEntriesText("11", s(LOST), 5), /switched off/, "the trade says it already");
+  assert.match(haltKeepText("simulation", s({ ...LOST, strategy_id: "dc-12" }), 5), /1 trade has .* never found.* A channel was switched off/, "another channel's trade does not hide it");
 });
 
 test("an unresolved order is only called never found when it is given up", () => {

@@ -385,8 +385,8 @@ const isExposed = (t: Trade) => t.phase !== "closed" && decimalSign(t.remaining)
 /** Given up, not ruled out: the broker never found the order. */
 const isLost = (t: Trade) => t.issue === "order_unresolved" && (t.phase === "closed" || t.entries_resting === false);
 /** What is known of an account's entry orders, of one channel or of all.
- *  `stopped`: the broker switched a channel off over an order, and no trade
- *  says so any more, because a later issue took its place. */
+ *  `stopped`: the broker switched a channel off over an order, and none of
+ *  its trades says so any more, because a later issue took its place. */
 function entryOrders(e: EnvStatus | null, channel?: string) {
   const mine = (x: { channel_id: string | null }) => channel === undefined || x.channel_id === channel;
   const trades = (e?.trades ?? []).filter(mine), open = openTrades(e).filter(mine);
@@ -394,7 +394,7 @@ function entryOrders(e: EnvStatus | null, channel?: string) {
     resting: open.filter((t) => t.entries_resting === true).length,
     unknown: open.filter((t) => t.entries_resting === null).length,
     lost: trades.filter(isLost).length,
-    stopped: !trades.some((t) => t.issue === "order_unresolved") && (e?.strategies ?? []).some((s) => mine(s) && s.disabled_reason === "order_unresolved"),
+    stopped: (e?.strategies ?? []).some((s) => mine(s) && s.disabled_reason === "order_unresolved" && !trades.some((t) => t.strategy === s.strategy && t.issue === "order_unresolved")),
   };
 }
 const lostText = (n: number) => `${n} ${n === 1 ? "trade has" : "trades have"} an entry order that was never found. Check WEEX.`;
