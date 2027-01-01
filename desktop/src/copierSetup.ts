@@ -154,6 +154,16 @@ export function draftError(error: unknown): string {
 export const DRAFT_UNKNOWN = "It is unknown whether the draft was saved. Check the channel's versions before you try again.";
 
 export const STOP_LABEL = "Stop copying this channel";
+/** What a stop does: in the confirm step and again in its outcome. */
+export const STOP_FACTS = [
+  "No new signals are copied. An entry that was already sent can still open.",
+  "Trades that are open now stay open and keep the stop they have on WEEX. This closes nothing.",
+  "After you stop, do not count on follow-ups to close or protect these trades. Check them on WEEX yourself.",
+];
+/** The outcome of a stop and whether Core still reports it: a new approval ends it. */
+export const stopState = (c: { name: string; active_version: number | null }) => ({
+  done: `Stopped copying ${c.name}. ${STOP_FACTS.join(" ")}`, reported: `${c.active_version}`, agrees: c.active_version === null,
+});
 /** Stop one channel. Rejects with a sentence unless Core confirms this one. */
 export async function stopCopying(channel: string, send: () => Promise<unknown>): Promise<void> {
   let answer: unknown;

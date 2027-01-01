@@ -4,7 +4,7 @@ import test from "node:test";
 
 import {
   LIMIT_FIELDS, activeContracts, authorsOf, buildConfig, cleanText, changedFrom, contractIssue, defaultForm, draftError, editorState, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, printConfig, readChannelDetail, readConfig,
-  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, stopCopying, templateWarnings, unmappedIn,
+  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, STOP_FACTS, stopCopying, stopState, templateWarnings, unmappedIn,
 } from "../src/copierSetup.ts";
 import { createSigns } from "../src/copierSign.ts";
 import {
@@ -276,6 +276,17 @@ test("a success shows only while Core reports the state it led to", async () => 
   // A failure stays, whatever Core reports.
   await run(false);
   for (const h of ["h1", "h2", "h3"]) assert.equal(see(h, h === "h2"), "Resume live: Refused.");
+});
+
+test("a stop says what it leaves open, and only until a new approval", async () => {
+  const signs = createSigns(() => "a");
+  const see = (active_version) => { const s = stopState({ name: "calls", active_version }); signs.report("stop", s.reported); return signs.shown("stop", s)?.text ?? null; };
+  const before = stopState({ name: "calls", active_version: 2 });
+  await signs.run("stop", "Stop", before.done, async () => {}, before.reported);
+  const text = see(null);
+  assert.ok(text.startsWith("Stopped copying calls. ") && STOP_FACTS.every((f) => text.includes(f)), text);
+  assert.equal(see(3), null);
+  assert.equal(see(null), null);
 });
 
 test("history says what was edited or forwarded", () => {
