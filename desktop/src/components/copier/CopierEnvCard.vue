@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, isCurrent, isoTime, liveOff, mandateText, openTrades, timeText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
-import { copierApi } from "../../copierApi";
-import { chartNumber, formatDecimal, signTone } from "../../trading";
+import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
+import { copierApi, useCopierRead } from "../../copierApi";
+import { readMandate } from "../../copierSetup";
+import { signTone } from "../../trading";
 
 // One account. Simulation and live never share a card, a total or a button.
 const props = defineProps<{ env: CopierEnv; status: CopierStatus; channels: CopierChannel[]; now: number }>();
@@ -20,17 +21,27 @@ const resumeBlocked = computed(() => {
   if (!isCurrent(props.status.as_of_ms, props.now)) return "Resuming needs a recent report. Refresh first.";
   return e.value?.halt_sha256 ? null : "This Home Node cannot accept a signed resume yet.";
 });
+// The loss limits are in each channel's mandate, not in the status. Read once
+// per signature; a mandate with another end date is not the one in use.
+// ponytail: up to 5 channels, as Core allows 30 such reads a minute.
+const active = computed(() => (e.value ? activeStrategies(e.value, props.now) : []));
+const signed = useCopierRead({
+  live: () => Promise.all(active.value.length > 5 ? [] : active.value.map((s) => copierApi.mandate(s.channel_id, props.env))),
+  fixture: (f, set) => active.value.map(() => f.mandateFixture(set, props.env)),
+  read: (x) => (x as unknown[]).map((m) => readMandate(m, props.env)?.signed ?? null),
+});
+watch(() => active.value.map((s) => `${s.channel_id} ${s.expires_at_ms}`).join(), () => void signed.reload());
+function signedLimits(key: "daily_loss_pct" | "weekly_loss_pct"): string[] | null {
+  const list = signed.state.value.kind === "ok" ? signed.state.value.data : [];
+  return list.length === active.value.length && active.value.every((s, i) => list[i]?.expires_at_ms === s.expires_at_ms) ? list.map((m) => String(m?.mandate[key])) : null;
+}
 const limits = computed(() => {
   const a = account.value;
   if (!a) return [];
   return [
-    { label: "24-hour loss limit used", used: a.daily_used_pct, limit: a.daily_limit_pct },
-    { label: "7-day loss limit used", used: a.weekly_used_pct, limit: a.weekly_limit_pct },
-  ].map(({ label, used, limit }) => {
-    const u = chartNumber(used), l = chartNumber(limit);
-    if (u === null || l === null || l <= 0) return { label, text: u === null ? "unknown" : `${formatDecimal(used, { maxPlaces: 2 })}% of an unknown limit`, pct: null, over: false };
-    return { label, text: `${formatDecimal(used, { maxPlaces: 2 })} of ${formatDecimal(limit, { maxPlaces: 2 })}%`, pct: Math.min(100, Math.max(0, (u / l) * 100)), over: u >= l };
-  });
+    { label: "24-hour loss and open risk", ...limitUse(a.daily_used_pct, a.daily_limit_pct === null ? signedLimits("daily_loss_pct") : [a.daily_limit_pct]) },
+    { label: "7-day loss and open risk", ...limitUse(a.weekly_used_pct, a.weekly_limit_pct === null ? signedLimits("weekly_loss_pct") : [a.weekly_limit_pct]) },
+  ];
 });
 const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disabled_reason !== null).map((s) => {
   const name = props.channels.find((c) => c.id === s.channel_id)?.name ?? `Channel ${s.channel_id}`;
@@ -65,7 +76,7 @@ const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disa
           <div v-if="l.pct !== null" class="td-meter" aria-hidden="true"><i :class="{ over: l.over }" :style="{ width: `${l.pct}%` }"></i></div>
         </div>
       </div>
-      <p v-if="limits.some((l) => l.over)" class="t-sm td-neg">A loss limit is reached, so the broker refuses new trades for now. Only a channel named here as switched off stays off until you sign its limits again.</p>
+      <p v-if="limits.some((l) => l.over)" class="t-sm td-neg">A loss limit is reached, so the broker refuses new trades for the channels with that limit. Only a channel named here as switched off stays off until you sign its limits again.</p>
       <p v-if="account" class="t-sm" :class="isCurrent(figuresAt, now) ? 't-2' : 'td-neg'">Figures from <time :datetime="isoTime(figuresAt)">{{ timeText(figuresAt, now) }}</time>.<template v-if="ageNotice(figuresAt, now)"> They are old; check WEEX for the amounts now.</template></p>
       <p v-if="!account" class="td-note">Core has no account figures for this yet.</p>
       <p v-if="mandateText(e, now)" class="td-note">{{ mandateText(e, now) }}</p>

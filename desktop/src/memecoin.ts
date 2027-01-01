@@ -469,7 +469,8 @@ export function memeFailure(error: unknown): MemeFailure {
   if (e?.name === "ApiError") {
     if (e.status === 404 || e.status === 405 || e.status === 501) return "no-api";
     if (e.status === 401) return "signin";
-    if (e.status === 503) return "unavailable";
+    // Busy or no answer from what Core asks: worth another try.
+    if ([429, 503, 504].includes(e.status ?? 0)) return "unavailable";
   }
   return "failed";
 }

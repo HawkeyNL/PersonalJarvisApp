@@ -358,7 +358,7 @@ fn outcome(status: u16, confirmed: bool) -> Result<(), String> {
         }
         404 | 405 | 501 => "This Home Node cannot accept this signature. Nothing changed.",
         409 => {
-            "Something changed after you opened this page, or the approval expired. Nothing was approved; refresh and review it again."
+            "Core refused it: something changed after you opened this page, the approval expired, or this account cannot be used now. Nothing was approved; refresh and review it again."
         }
         429 => "Too many changes. Nothing changed; wait a minute, then try again.",
         _ => {

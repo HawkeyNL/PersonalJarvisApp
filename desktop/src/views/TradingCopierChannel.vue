@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import CopierMandateForm from "../components/copier/CopierMandateForm.vue";
 import CopierSignals from "../components/copier/CopierSignals.vue";
@@ -9,9 +9,11 @@ import JvSegmented from "../components/jv/JvSegmented.vue";
 import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
-import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, readSignals } from "../copier";
+import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, partFailureText, readSignals, readStatus } from "../copier";
 import { activeContracts, readChannelDetail } from "../copierSetup";
-import { copierApi, useCopierRead } from "../copierApi";
+import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
+import { locked } from "../lock";
+import { autoRefresher } from "../memecoin";
 import { COPIER_DATA_SETS } from "../tradingApi";
 
 // One channel: its template, its limits per account and its messages. Tabs
@@ -23,6 +25,9 @@ const { state, quietFailure, reload } = useCopierRead({
   fixture: (f, set) => f.channelFixture(set, id.value), read: (x) => readChannelDetail(x, id.value), keepShown: true,
 });
 const signals = useCopierRead({ live: copierApi.signals, fixture: (f, set) => f.signalsFixture(set), read: readSignals, keepShown: true });
+// Whether the signed limits are switched on, kept recent while in view.
+const status = useCopierRead({ live: copierApi.status, fixture: (f, set) => f.statusFixture(set), read: readStatus, keepShown: true });
+const report = computed(() => (status.state.value.kind === "ok" && status.state.value.data.enabled ? status.state.value.data : null));
 watch(id, () => {
   state.value = { kind: "loading" };
   void reload();
@@ -34,11 +39,23 @@ const template = ref<InstanceType<typeof CopierTemplate> | null>(null);
 const forms = ref<InstanceType<typeof CopierMandateForm>[]>([]);
 const d = computed(() => (state.value.kind === "ok" ? state.value.data : null));
 const own = computed(() => (signals.state.value.kind === "ok" ? signals.state.value.data.filter((s) => s.channel_id === id.value) : []));
-const refresh = () => Promise.all([reload(), signals.reload(), ...forms.value.map((f) => f.reload())]);
+const refresh = () => Promise.all([reload(), signals.reload(), status.reload(), ...forms.value.map((f) => f.reload())]);
 
 const now = ref(Date.now());
 const timer = window.setInterval(() => (now.value = Date.now()), 30_000);
-onUnmounted(() => window.clearInterval(timer));
+watch(status.state, () => (now.value = Date.now()));
+const auto = autoRefresher(status.refresh, COPIER_REFRESH_MS);
+const syncAuto = () => auto.setActive(document.visibilityState === "visible" && !locked.value);
+watch(locked, syncAuto);
+onMounted(() => {
+  document.addEventListener("visibilitychange", syncAuto);
+  syncAuto();
+});
+onUnmounted(() => {
+  window.clearInterval(timer);
+  document.removeEventListener("visibilitychange", syncAuto);
+  auto.setActive(false);
+});
 </script>
 
 <template>
@@ -65,12 +82,12 @@ onUnmounted(() => window.clearInterval(timer));
         <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade. Halting or letting limits expire stops new trades; it does not close open ones.</p>
-          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" /></div>
+          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :status="report" @settled="status.reload" /></div>
           <CopierStop :key="id" :channel="d.channel" @settled="reload" />
         </div>
         <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>
-          <p v-if="signals.state.value.kind === 'failed'" class="td-inline t-sm" role="alert">Could not load messages. {{ copierFailureText(signals.state.value.failure) }}</p>
+          <p v-if="signals.state.value.kind === 'failed'" class="td-inline t-sm" role="status">{{ partFailureText("Messages", signals.state.value.failure) }}</p>
           <p v-else-if="signals.state.value.kind === 'loading'" class="td-inline t-sm t-2" role="status">Loading messages…</p>
           <CopierSignals v-else :signals="own" :channels="[d.channel]" :now="now" hide-channel />
         </section>

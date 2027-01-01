@@ -1,0 +1,167 @@
+// What Core really sends, copied from its own tests at PersonalJarvis 7f5b4d98:
+//   J  jarvis-api/tests/copier/broker.rs and mod.rs, as routes/copier/trading.rs
+//      passes it on
+//   W  crates/copier-broker/tests/wire.rs, which pins every shape and code; its
+//      strategy "alpha" is "dc-11" here
+// When Core changes one of these, copy it again: a guard that no longer fits
+// must fail here and not on the owner's screen.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  copierFailure, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
+  channelAccounts, sendHalt, tradeIssueText, tradePnl,
+} from "../src/copier.ts";
+import { draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
+import { humanizeCode } from "../src/memeStrategies.ts";
+
+const SHA = "ab".repeat(32);
+// J: environment()
+const trade = (id) => ({
+  strategy_id: "dc-11", message_id: String(id), symbol: "XAUTUSDT", side: "LONG", phase: "open", reconciling: false, protected: true,
+  filled: "1", remaining: "1", entry: "2450", stop_loss: "2400", moving_stop_to: null, take_profits: ["2500"], leverage: 5,
+  opened_at_ms: 1, closed_at_ms: null, realized_pnl: null, issue: null,
+});
+const environment = (production) => ({
+  available: true, credentials: true, halted: production, flatten_pending: false, halt_persisted: true, halt_sha256: SHA, reconciled: true,
+  strategies: [{ id: "dc-11", enabled: true, expires_at_ms: 9, disabled_reason: null }],
+  trades: Array.from({ length: production ? 100 : 1 }, (_, i) => trade(i + 1)),
+  account: {
+    equity: production ? "1000" : null, pnl_24h: "-10", pnl_7d: "0", daily_used_pct: production ? "1.50" : null, weekly_used_pct: production ? "2.00" : null,
+    daily_limit_pct: null, weekly_limit_pct: null, max_open_trades: null, as_of_ms: production ? 5 : null,
+  },
+});
+const STATUS = {
+  enabled: true, as_of_ms: 5, live_enabled: true, issues: ["ingest_off", "ledger_reset", "trades_not_all_listed"], reader: null,
+  simulation: environment(false), production: environment(true),
+};
+const NO_BROKER = { enabled: true, as_of_ms: 5, live_enabled: false, issues: ["ingest_off", "broker_unavailable"], reader: null, simulation: null, production: null };
+// W: MANDATE, OPEN_TRADE, CLOSED_TRADE
+const MANDATE = JSON.parse('{"environment":"simulation","expires_at_ms":1800000000000,"instruments":["BTCUSDT"],"risk_per_trade_pct":"0.5","daily_loss_pct":"3","weekly_loss_pct":"8","max_open_positions":3,"max_trades_per_day":10,"max_leverage":5,"sl_min_distance_pct":"0.2","sl_max_distance_pct":"10","tp_max_distance_pct":"50","max_signal_age_ms":60000,"max_entry_deviation_bps":50,"slippage_bps":30,"stop_slippage_bps":100,"maintenance_margin_pct":"2.5","cooldown_after_losses":3,"cooldown_ms":14400000,"strategy":{"entry_mode":"split","tp1_moves_sl_to_entry":true,"tp_allocation_pct":["50","50"],"trim_some":"move_sl_to_entry"}}');
+const OPEN_TRADE = JSON.parse('{"strategy_id":"dc-11","message_id":"1200","symbol":"BTCUSDT","side":"LONG","phase":"open","reconciling":false,"protected":true,"filled":"0.02","remaining":"0.01","entry":"50000.5","stop_loss":"49000","moving_stop_to":"50000.5","take_profits":["51000","52000"],"leverage":5,"opened_at_ms":1800000000000,"closed_at_ms":null,"realized_pnl":null,"issue":null}');
+const CLOSED_TRADE = JSON.parse('{"strategy_id":"dc-11","message_id":"1100-e5","symbol":"BTCUSDT","side":"SHORT","phase":"closed","reconciling":false,"protected":false,"filled":"0.02","remaining":"0","entry":"50000","stop_loss":"51000","moving_stop_to":null,"take_profits":[],"leverage":null,"opened_at_ms":1,"closed_at_ms":2,"realized_pnl":"-1.5","issue":"pnl_estimated"}');
+
+test("Core's status passes, without prices, results or limits it does not send", () => {
+  const s = readStatus(STATUS);
+  assert.equal(s?.production.trades.length, 100);
+  assert.equal(s.production.trades[0].mark_price, null);
+  assert.equal(tradePnl(s.production.trades[0]), null);
+  assert.equal(s.production.account.daily_limit_pct, null);
+  assert.equal(s.simulation.account.equity, null);
+  assert.equal(readerState(s.reader, s.issues).label, "Discord reader off");
+  // The id of a message that was edited before it was copied.
+  const read = readStatus({ ...STATUS, simulation: { ...STATUS.simulation, trades: [OPEN_TRADE, CLOSED_TRADE] } });
+  assert.deepEqual(read?.simulation.trades.map((t) => t.message_id), ["1200", "1100"]);
+  const wrong = (message_id) => readStatus({ ...STATUS, simulation: { ...STATUS.simulation, trades: [{ ...OPEN_TRADE, message_id }] } });
+  for (const id of ["1200-e", "1200-x", "../1", "-d"]) assert.equal(wrong(id), null, id);
+});
+
+test("without an answer from the broker nothing reads as off, closed or unsigned", () => {
+  const s = readStatus(NO_BROKER);
+  assert.ok(s?.enabled);
+  for (const env of ["simulation", "production"]) assert.equal(envState(env, s, 5).label, "Unknown");
+  assert.match(haltKeepText("production", s, 5), /not known right now/);
+  assert.match(channelAccounts("11", s, 5), /unknown/);
+  assert.match(channelAccounts("11", readStatus(STATUS), 5), /^Signed for simulation and live/);
+});
+
+test("every code Core can send has its own text", () => {
+  const own = (text, codes) => { for (const c of codes.split(" ")) assert.notEqual(text(c), humanizeCode(c), c); };
+  // routes/copier/trading.rs, then W: Issue
+  own(issueText, "broker_unavailable broker_timeout broker_busy ingest_off ingest_unavailable trades_not_all_listed");
+  own(issueText, "credentials_missing trusted_keys_missing state_reset halt_not_persisted production_mandates_while_live_disabled ledger_reset ledger_not_persisted strategy_auto_disabled trade_needs_attention");
+  own(readerIssueText, "channel_list_not_applied channel_list_unknown no_credentials session_refused state_reset subscription_refused");
+  own((state) => readerState({ state, issues: [] }).label, "no_credentials idle connecting connected backing_off stopped");
+  own(disabledText, "weekly_limit stop_failed order_unresolved close_failed");
+  own(tradeIssueText, "entry_rejected order_unresolved take_profit_missing foreign_quantity stop_missing stop_move_failed partial_close_failed close_failed pnl_estimated");
+  own(reasonText, "invalid_mandate halted expired environment_mismatch weekly_limit invalid_state instrument_not_allowed symbol_rules_missing invalid_market sl_missing sl_wrong_side sl_distance tp_distance signal_too_old signal_from_future too_many_take_profits invalid_levels entry_deviation entry_beyond_tp leverage size_below_min liquidation_before_sl open_positions_limit instrument_already_open daily_budget trades_per_day cooldown weekly_budget risk_increasing stop_beyond_market invalid_followup");
+  own(reasonText, "not_allowed_for_link no_position foreign_quantity too_many_followups closing_all");
+});
+
+test("mandates, contracts, channels and history as Core sends them", () => {
+  assert.deepEqual(readMandate({ mandate: null, mandate_sha256: SHA }, "simulation"), { signed: null, sha256: SHA });
+  const { signed } = readMandate({ mandate: MANDATE, mandate_sha256: SHA }, "simulation");
+  assert.equal(signed.form.limits.daily_loss_pct, "3");
+  assert.deepEqual(readSymbols({ symbols: [] }), []);
+  assert.deepEqual(readSymbols({ symbols: ["XAUTUSDT"] }), ["XAUTUSDT"]);
+  // J: mod.rs
+  assert.ok(readGuilds({ guilds: [{ id: "1", name: "Server" }] }));
+  assert.ok(readGuildChannels({ channels: [{ id: "11", name: "signals" }] }));
+  assert.deepEqual(readChannels({ channels: [] }), []);
+  const config = {
+    template: {
+      version: 1, authors: ["31"], instruments: { XAUUSD: ["gold"] },
+      entry_patterns: ["(?P<side>buy|sell) (?P<instrument>gold) sl (?P<sl>[0-9.]+) tp (?P<tp1>[0-9.]+)"],
+      side_words: { buy: ["buy"], sell: ["sell"] }, followups: [{ actions: ["move_sl_to_entry"], pattern: "sl to entry" }], decimal_separator: ".",
+    },
+    symbols: { simulation: { XAUUSD: "XAUTUSDT" }, production: {} },
+  };
+  const row = (version, diff) => ({ version, author: "owner", created_at_ms: 1_700_000_000_000, config_sha256: SHA, config, diff });
+  const channel = { id: "11", guild_id: "1", guild_name: null, name: "signals", active_version: 1, latest_version: 2, approval_valid: true };
+  assert.ok(readChannelDetail({ channel, versions: [row(2, [{ field: "symbols.simulation.XAUUSD", from: "XAUTUSDT", to: "XAUUSDT" }]), row(1, [])] }, "11"));
+  assert.ok(readChannelDetail({ channel: { ...channel, active_version: null, approval_valid: false }, versions: [row(1, null)] }, "11"));
+  const message = (message_id, content) => ({ message_id, author_id: "31", author_name: null, content, created_at_ms: 1_700_000_000_000, edited_at_ms: null, has_attachments: false, forwarded: false });
+  assert.ok(readHistory({ messages: [message("22", "sl to entry"), message("21", "x")], complete: true }));
+  assert.ok(readReplay({ complete: true, messages: [
+    { ...message("22", "sl to entry"), outcome: { followup: { reply_to: null, actions: ["move_sl_to_entry"] } }, target_message_id: "21" },
+    { ...message("21", "x"), outcome: { entry: { instrument: "XAUUSD", side: "buy", entry: "market", sl: "2400", tps: ["2500"] } }, target_message_id: null },
+  ] }));
+});
+
+test("a halt is read from Core's own answer, and a timeout is not a halt", async () => {
+  const state = { halted: true, flatten_pending: true, persisted: true };
+  assert.equal((await sendHalt("all", true, async () => ({ simulation: state, production: state }))).ok, true);
+  for (const status of [501, 503, 504]) {
+    const r = await sendHalt("production", false, async () => { throw { name: "ApiError", status, body: { error: "x" } }; });
+    assert.equal(r.ok, false);
+    assert.match(r.message, /not confirmed/);
+  }
+});
+
+test("a mandate only counts as on when a recent status says so about these limits", () => {
+  const now = 1_790_000_000_000;
+  const { signed } = readMandate({ mandate: MANDATE, mandate_sha256: SHA }, "simulation");
+  const kind = (change = {}, top = {}, limits = signed, env = "simulation") => {
+    const row = { id: "dc-11", enabled: true, expires_at_ms: MANDATE.expires_at_ms, disabled_reason: null, ...change };
+    const side = { ...environment(false), strategies: [row] };
+    return limitsState(env, "11", limits, readStatus({ ...STATUS, as_of_ms: now, simulation: side, production: side, ...top }), now);
+  };
+  assert.equal(kind().kind, "on");
+  assert.equal(kind().trades, "BTCUSDT, as signed.");
+  const off = kind({ enabled: false, disabled_reason: "weekly_limit" });
+  assert.equal(off.kind, "off");
+  assert.match(off.text, /switched off: weekly loss limit reached\. No new trades until you sign again/);
+  for (const s of [
+    kind({}, { as_of_ms: now - 3_600_000 }), kind({}, { simulation: null }), kind({ id: "dc-12" }),
+    kind({ expires_at_ms: MANDATE.expires_at_ms - 1 }), // from before the last signature
+    limitsState("simulation", "11", signed, null, now),
+  ]) {
+    assert.equal(s.kind, "unknown");
+    assert.match(s.trades, /^unknown/);
+  }
+  assert.equal(kind({}, {}, { ...signed, expires_at_ms: now }).kind, "expired");
+  assert.equal(kind({}, {}, null).kind, "none");
+  assert.match(kind({}, { simulation: { ...environment(true), strategies: [{ id: "dc-11", enabled: true, expires_at_ms: MANDATE.expires_at_ms, disabled_reason: null }] } }).trades, /^nothing while this account is halted/);
+  assert.match(kind({}, { live_enabled: false }, signed, "production").trades, /^nothing while live trading is off/);
+});
+
+test("used loss is a share of the equity, with the signed limits beside it", () => {
+  assert.deepEqual(limitUse("1.50", null), { text: "1.5% of equity", pct: null, over: false });
+  assert.deepEqual(limitUse("1.50", ["3"]), { text: "1.5% of equity, limit 3%", pct: 50, over: false });
+  assert.deepEqual(limitUse("3.00", ["10", "3"]), { text: "3% of equity, limits 3% to 10%", pct: 100, over: true });
+  assert.equal(limitUse(null, ["3"]).text, "unknown");
+});
+
+test("a route Core does not have yet is not an error, and never hides Halt", () => {
+  const missing = { name: "ApiError", status: 404, body: null };
+  assert.equal(partFailureText("Messages", copierFailure(missing)), "Messages: not available yet on this Home Node.");
+  assert.equal(draftError(missing, "Start from an example."), "Not saved. Start from an example.");
+  assert.match(draftError({ ...missing, status: 503 }, "x"), /^It is unknown/);
+  for (const status of [429, 503, 504]) assert.equal(copierFailure({ name: "ApiError", status }), "unavailable");
+  assert.match(setupError({ name: "ApiError", status: 422, body: { error: "the signal ingest has no usable Discord token" } }), /no usable Discord token/);
+  // Halt depends on the whole copier being absent, not on one list or the broker.
+  const page = readFileSync(new URL("../src/views/TradingCopier.vue", import.meta.url), "utf8");
+  assert.match(page, /failure\.value === "no-api" && \(c\.kind === "loading" \|\| \(c\.kind === "failed" && c\.failure === "no-api"\)\)/);
+  assert.match(page, /<button v-if="!missing"[^>]*>Halt everything</);
+});

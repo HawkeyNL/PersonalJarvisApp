@@ -8,7 +8,9 @@ import { exampleConfig } from "./copierSetup.ts";
 import type { DataSet, FixtureSet } from "./tradingApi";
 
 const ago = (min: number) => Math.round(Date.now() - min * 60_000);
-const ahead = (days: number) => Date.now() + days * 86_400_000;
+/** One end date for the status and the mandate. */
+const LOADED = Date.now();
+const ahead = (days: number) => LOADED + days * 86_400_000;
 const GUILD = "1100000000000000001";
 export const CHANNELS = ["1110000000000000001", "1110000000000000002", "1110000000000000003"];
 const msg = (n: number) => `${1190000000000000000n + BigInt(n)}`;
@@ -28,8 +30,8 @@ const strategy = (channel: number, extra: Record<string, unknown> = {}) =>
 const env = (extra: Record<string, unknown> = {}) => ({
   available: true, credentials: true, halted: false, flatten_pending: false, halt_persisted: true, halt_sha256: "a".repeat(64), reconciled: true, strategies: [], trades: [], account: null, ...extra,
 });
-const simAccount = { equity: "10184.2", pnl_24h: "53.9", pnl_7d: "184.2", daily_used_pct: "2", daily_limit_pct: "3", weekly_used_pct: "0.4", weekly_limit_pct: "8", max_open_trades: 3 };
-const liveAccount = { equity: "2006.4", pnl_24h: "1.32", pnl_7d: "6.4", daily_used_pct: "0.25", daily_limit_pct: "1", weekly_used_pct: "0", weekly_limit_pct: "2", max_open_trades: 1 };
+const simAccount = { equity: "10184.2", pnl_24h: "53.9", pnl_7d: "184.2", daily_used_pct: "2", daily_limit_pct: null, weekly_used_pct: "0.4", weekly_limit_pct: null, max_open_trades: null };
+const liveAccount = { equity: "2006.4", pnl_24h: "1.32", pnl_7d: "6.4", daily_used_pct: "0.25", daily_limit_pct: null, weekly_used_pct: "0", weekly_limit_pct: null, max_open_trades: null };
 
 const demoSim = () => env({ strategies: [strategy(0), strategy(1)], trades: [trade(3), trade(5, eth)], account: simAccount });
 const demoLive = () => env({ strategies: [strategy(1, { expires_at_ms: ahead(14) })], trades: [trade(3, liveBtc)], account: liveAccount });
