@@ -31,8 +31,11 @@ test("a stop that the broker did not see for 2 minutes never reads as protected"
   const waiting = { filled: "0", remaining: "0", protected: false, entries_resting: true, stop_confirmed_at_ms: null };
   assert.equal(at({ ...waiting, read_at_ms: now - MIN }).state.label, "Waiting for entry");
   assert.match(at({ ...waiting, read_at_ms: now - 3 * MIN }).text, /entry could not be checked .* may have been filled/);
-  // A position that is being closed has its own state.
-  assert.equal(at({ phase: "closing", stop_confirmed_at_ms: now - 30 * MIN }).text, null);
+  // Closing can take long, and the stop matters until it is done.
+  const closing = at({ phase: "closing", stop_confirmed_at_ms: now - 30 * MIN });
+  assert.deepEqual(closing.state, { label: "Closing, stop not confirmed", tone: "dng" });
+  assert.match(closing.text, /not confirmed on WEEX for 30 min/);
+  assert.equal(at({ phase: "closing", stop_confirmed_at_ms: now }).state.label, "Closing");
   // A halt does not promise a stop that was not seen.
   const halt = haltKeepText("simulation", read((s) => s.simulation.trades.forEach((t) => (t.stop_confirmed_at_ms = now - 9 * MIN))), now);
   assert.doesNotMatch(halt, /keep their stop/);
@@ -78,7 +81,23 @@ test("without a key, with a refused one or without trusted devices nothing reads
   const may = (change) => { const s = read(change); return limitsState("simulation", id, { expires_at_ms: s.simulation.strategies[1].expires_at_ms, instruments: ["BTCUSDT"] }, s, now, { active_version: 1, approval_valid: true, contracts: ["BTCUSDT"] }, true).trades; };
   assert.equal(may(() => {}), "BTCUSDT, as signed.");
   assert.match(may((s) => (s.simulation.available = false)), /^nothing, the broker has no working WEEX key/);
-  assert.match(may(refused), /^unknown\./);
+  const alone = (s) => { refused(s); s.production.available = false; };
+  // The refusal is the last answer, not a block: the broker still tries.
+  for (const change of [refused, alone]) {
+    assert.match(may(change), /^unknown\. WEEX refused .* at the last check, but a new signal is still tried\.$/);
+    assert.match(lacks(change).detail, /at the last check.* is still tried, and opens a trade if the key works again/);
+    assert.doesNotMatch(lacks(change).detail, /places no trades/);
+    // Nothing reads as being closed while the key is refused.
+    const flatten = (s) => { change(s); Object.assign(s.simulation, { halted: true, flatten_pending: true }); };
+    assert.match(lacks(flatten).label, change === alone ? /^Halted, cannot close$/ : /^Halted, may not close$/);
+    assert.match(lacks(flatten).detail, /WEEX refuses the key.*, so they may stay open\. Check WEEX and close them there\.$/);
+    const keep = haltKeepText("simulation", read(flatten), now);
+    assert.match(keep, /should be closed, but the WEEX key may not work, so they may stay open/);
+    assert.doesNotMatch(keep, /already being closed/);
+  }
+  assert.match(issueText("credentials_refused"), /is still tried/);
+  // No trusted device does block, so it goes first.
+  assert.equal(lacks((s) => { refused(s); s.issues.push("trusted_keys_missing"); }).label, "No trusted device");
   assert.match(may((s) => s.issues.push("trusted_keys_missing")), /^nothing while/);
   const signer = (s) => Object.assign(s.simulation.strategies[1], { enabled: false, disabled_reason: "signer_not_trusted" });
   assert.match(may(signer), /^nothing, it is switched off/);
@@ -113,6 +132,12 @@ test("revoking a Mac names the command that ends its limits, other devices do no
   assert.deepEqual(rows.map((r) => r.signsCopier), [true, false, false, false]);
   assert.match(copierRevokeText("b-1"), /stay valid until .* sudo jarvis devices revoke b-1$/);
   for (const view of ["Context", "Settings"]) assert.match(readFileSync(new URL(`../src/views/${view}.vue`, import.meta.url), "utf8"), /mayHaveCopier\(\)/);
+});
+
+test("a first start does not read as damage, and each fix is named in full", () => {
+  for (const code of ["ledger_reset", "state_reset"]) assert.match(issueText(code), /missing or damaged.* This is normal on a first start\./);
+  assert.match(issueText("signer_not_trusted"), /Approve the templates of its channels again and sign the limits again, then resume\./);
+  assert.match(issueText("trusted_keys_missing"), /sudo systemctl restart jarvis-copier-broker\.service\.$/);
 });
 
 test("a code from a newer Core stays visible", () => {

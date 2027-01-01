@@ -517,22 +517,23 @@ export const approvalWaitsText = (channel: Pick<CopierChannel, "id" | "active_ve
  *  each. The worst comes first; what is not known is never called safe. */
 export function haltKeepFacts(scope: HaltScope, s: CopierStatus | null, now: number): string[] {
   const asked = scope === "all" ? ENVIRONMENTS : [scope];
-  const envs = asked.filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
-  let stuck = 0, bare = 0, closing = 0, unsure = 0, kept = 0;
+  const envs = asked.filter((env) => !s || !liveOff(env, s)).map((env) => ({ e: s?.[env] ?? null, noKey: !!s && !canClose(env, s) }));
+  let stuck = 0, bare = 0, closing = 0, blocked = 0, unsure = 0, kept = 0;
   // Also where live is off: an order with an unknown result may be left there.
   const entries = asked.map((env) => entryOrders(s?.[env] ?? null));
   const resting = entries.reduce((n, x) => n + x.resting, 0);
-  for (const e of envs) for (const t of openTrades(e)) {
+  for (const { e, noKey } of envs) for (const t of openTrades(e)) {
     if (!isFilled(t) && !t.reconciling) continue; // only waiting for its entry
     if (t.issue === "close_failed") stuck++;
-    else if (e?.flatten_pending || t.phase === "closing") closing++;
+    else if (e?.flatten_pending || t.phase === "closing") noKey ? blocked++ : closing++;
     else if (isExposed(t) && !t.protected) bare++;
     else if (t.reconciling || !isExposed(t) || lastSeen(t, s?.as_of_ms ?? now)?.late) unsure++;
     else kept++;
   }
-  const known = !!s && isCurrent(s.as_of_ms, now) && envs.every((e) => e?.reconciled);
+  const known = !!s && isCurrent(s.as_of_ms, now) && envs.every(({ e }) => e?.reconciled);
   const lines: string[] = [];
   if (stuck) lines.push(`${stuck} ${stuck === 1 ? "position" : "positions"} could not be closed and may still be open. Close ${stuck === 1 ? "it" : "them"} on WEEX yourself now.`);
+  if (blocked) lines.push(`${blocked} ${blocked === 1 ? "position" : "positions"} should be closed, but the WEEX key may not work, so ${blocked === 1 ? "it" : "they"} may stay open. Check WEEX and close ${blocked === 1 ? "it" : "them"} there.`);
   if (bare) lines.push(`${bare} open ${bare === 1 ? "position has" : "positions have"} no confirmed stop on WEEX. A halt does not close ${bare === 1 ? "it" : "them"}.`);
   if (known && closing) lines.push(`${closing} ${closing === 1 ? "position is" : "positions are"} already being closed.`);
   const others = lines.length ? "Other open positions" : "Open positions";
@@ -549,12 +550,15 @@ export const haltKeepText = (...args: Parameters<typeof haltKeepFacts>) => haltK
 export const liveOff = (env: CopierEnv, s: CopierStatus) =>
   env === "production" && !s.live_enabled && s.production !== null && !s.production.ledger_too_new && !openTrades(s.production).length;
 
-/** WEEX refuses a key. Core does not say of which account, so with two in use
- *  it may be the other one. */
+/** WEEX refused a key at the last check, which only informs: the broker still
+ *  tries. Core does not say of which account, so with two in use it may be the
+ *  other one. */
 function keyRefused(env: CopierEnv, s: CopierStatus): "yes" | "maybe" | null {
   if (!s.issues.includes("credentials_refused") || !s[env]?.available) return null;
   return ENVIRONMENTS.every((other) => s[other]?.available) ? "maybe" : "yes";
 }
+/** False when a position may stay open for want of a key. */
+const canClose = (env: CopierEnv, s: CopierStatus) => !s[env] || (s[env].available && keyRefused(env, s) === null);
 const noTrustedDevice = (s: CopierStatus) => s.issues.includes("trusted_keys_missing");
 const NO_KEY = "The broker places no trades here and does not watch open ones. Their orders on WEEX stay, and an entry that waits can still fill. Check WEEX.";
 
@@ -582,12 +586,13 @@ function reportedState(env: CopierEnv, s: CopierStatus, now: number, channels: C
       : { label: "Off", tone: "", detail: `Live trading is switched off at the Home Node.${!doubtFacts([entryOrders(e)]).length && s.stops?.every((r) => isStopDone(r[env])) ? " No real money is used." : ""}` };
   }
   if (e.flatten_pending && !e.available) return { label: "Halted, cannot close", tone: "dng", detail: "No new trades. You asked to close the positions, but the broker has no working WEEX key for this account. Close them on WEEX yourself." };
+  const refused = keyRefused(env, s);
+  if (e.flatten_pending && refused) return { label: refused === "yes" ? "Halted, cannot close" : "Halted, may not close", tone: "dng", detail: `No new trades. You asked to close the positions, but WEEX refuses the key${refused === "yes" ? "" : " of one of the two accounts"}, so they may stay open. Check WEEX and close them there.` };
   if (e.flatten_pending) return { label: "Halted, closing positions", tone: "dng", detail: "No new trades. The broker is closing the open positions." };
   if (e.halted) return { label: "Halted", tone: "dng", detail: `No new trades. ${haltKeepText(env, s, now)} Resuming needs your signature.` };
   if (!e.credentials || !e.available) return { label: "Not connected", tone: "neg", detail: `The broker has no working WEEX key for this account. ${NO_KEY}` };
-  const refused = keyRefused(env, s);
-  if (refused) return { label: refused === "yes" ? "WEEX key refused" : "WEEX key may be refused", tone: "neg", detail: refused === "yes" ? "WEEX refuses the key of this account, so the broker places no trades here. Its open trades may not be watched. Check WEEX." : "WEEX refuses the key of one of the two accounts, and Core does not say which. That one places no trades, and its open trades may not be watched. Check WEEX." };
   if (noTrustedDevice(s)) return { label: "No trusted device", tone: "neg", detail: "The broker does not know which devices it may trust, so it opens nothing. Open trades are still followed." };
+  if (refused) return { label: refused === "yes" ? "WEEX key refused" : "WEEX key may be refused", tone: "neg", detail: refused === "yes" ? "WEEX refused the key of this account at the last check. A signal that your limits allow is still tried, and opens a trade if the key works again. Open trades may not be watched. Check WEEX." : "WEEX refused the key of one of the two accounts at the last check, and Core does not say which. A signal that your limits allow is still tried, and opens a trade if the key works again. Open trades may not be watched. Check WEEX." };
   if (!e.reconciled) return { label: "Checking WEEX", tone: "neg", detail: "New trades wait until the open trades match WEEX." };
   const signed = activeStrategies(e, now);
   if (!signed.length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
@@ -655,8 +660,8 @@ function brokerLimits(env: CopierEnv, channel: string, signed: { expires_at_ms: 
     return { kind: "off", badge: { label: "Switched off", tone: "dng" }, text: `Signed until ${until}, but switched off${row.disabled_reason === null ? "" : `: ${disabledText(row.disabled_reason)}`}. No new trades until you sign again.`, trades: "nothing, it is switched off." };
   }
   const trades = s[env]?.halted ? "nothing while this account is halted." : env === "production" && !s.live_enabled ? "nothing while live trading is off at the Home Node."
-    : !s[env]?.available ? "nothing, the broker has no working WEEX key for this account." : keyRefused(env, s) === "yes" ? "nothing while WEEX refuses the key of this account." : keyRefused(env, s) ? "unknown. WEEX refuses the key of one of the two accounts."
-      : noTrustedDevice(s) ? "nothing while the broker knows no trusted device." : null;
+    : !s[env]?.available ? "nothing, the broker has no working WEEX key for this account." : noTrustedDevice(s) ? "nothing while the broker knows no trusted device."
+      : keyRefused(env, s) === "yes" ? "unknown. WEEX refused the key of this account at the last check, but a new signal is still tried." : keyRefused(env, s) ? "unknown. WEEX refused the key of one of the two accounts at the last check, but a new signal is still tried." : null;
   return { kind: "on", badge: null, text: `Signed, valid until ${until}.`, trades };
 }
 
@@ -684,13 +689,13 @@ const ISSUES: Record<string, string> = {
   trades_not_all_listed: "An account has more than 100 trades. Open trades are listed first; some of the rest are left out.",
   // the broker
   credentials_missing: "An account has no working WEEX key. The broker places no trades there and does not watch open ones. In simulation, a message that closes the whole trade waits until there is a key; other follow-ups are not carried out.",
-  credentials_refused: "WEEX refuses the key of an account. New trades are refused there, and open ones may not be watched. In simulation, a message that closes the whole trade waits until the key works; other follow-ups are not carried out.",
-  trusted_keys_missing: "The broker knows no trusted device. It opens nothing, cancels entries that still wait and accepts no signature. Open trades keep their stop and are still followed. On the Home Node, trust a device with sudo jarvis devices trust, then restart the broker.",
-  signer_not_trusted: "A device that signed limits or a resume is no longer trusted, so that no longer counts: the channel is switched off or the account is halted, and waiting entries are cancelled. Open trades keep their stop and are still followed. Sign the limits again, then resume.",
-  state_reset: "The broker could not use the saved state of an account. That account started halted, without signed limits, and a request to close everything may be lost. Check the open trades. To copy again, sign the limits and resume.",
+  credentials_refused: "WEEX refused the key of an account at the last check. A signal that your limits allow is still tried, and opens a trade if the key works again. Open trades may not be watched. In simulation, a message that closes the whole trade waits until the key works; other follow-ups are not carried out.",
+  trusted_keys_missing: "The broker knows no trusted device. It opens nothing, cancels entries that still wait and accepts no signature. Open trades keep their stop and are still followed. On the Home Node, trust a device with sudo jarvis devices trust, then run sudo systemctl restart jarvis-copier-broker.service.",
+  signer_not_trusted: "A device that signed limits or a resume is no longer trusted, so that no longer counts: the channel is switched off or the account is halted, and waiting entries are cancelled. Open trades keep their stop and are still followed. Approve the templates of its channels again and sign the limits again, then resume.",
+  state_reset: "The saved state of an account was missing or damaged. That account started halted, without signed limits. This is normal on a first start. Otherwise a request to close everything may be lost, so check the open trades. To copy, sign the limits and resume.",
   halt_not_persisted: "The broker has not saved a halt yet. A restart may undo it, so halt again.",
   production_mandates_while_live_disabled: "A live mandate is signed, but live trading is off at the Home Node.",
-  ledger_reset: "The broker's trade record was damaged. Positions from before are unknown to it, so check WEEX yourself.",
+  ledger_reset: "The broker's record of copied trades was missing or damaged, so it started an empty one. This is normal on a first start. Otherwise the broker does not know positions from before, so check WEEX yourself.",
   ledger_too_new: "A broker that is too old for its record of copied trades is running. It is halted and does not watch, follow or close open trades: these have only their orders on WEEX. Install the newer version again, or close them on WEEX yourself.",
   ledger_newer_fields: "The broker left extra data of a newer version out of its trade record. You do not have to do anything.",
   ledger_not_persisted: "The broker could not save its trade record. That account is halted.",
@@ -764,10 +769,11 @@ export function endedText(t: Trade): string {
 export const UNCONFIRMED_MS = 120_000;
 /** When the broker last confirmed what matters for a trade: the stop of a
  *  position, or what became of an entry. The same rule as Core's alert
- *  (`unconfirmed` in copier/worker.rs). Ages are on the Home Node's clock. */
+ *  (`unconfirmed` in copier/worker.rs), which leaves out a position that is
+ *  being closed; here that shows too, because closing can take long. Ages are on the Home Node's clock. */
 export function lastSeen(t: Trade, asOf: number): { stop: boolean; at: number | null; late: boolean } | null {
-  const stop = isExposed(t), open = t.phase === "open";
-  if (t.phase === "closed" || (stop ? !open : t.entries_resting === false && !(open && isFilled(t)))) return null;
+  const stop = isExposed(t);
+  if (t.phase === "closed" || (!stop && t.entries_resting === false && !(t.phase === "open" && isFilled(t)))) return null;
   const at = stop ? t.stop_confirmed_at_ms : t.read_at_ms;
   return { stop, at, late: asOf - (at ?? t.opened_at_ms) > UNCONFIRMED_MS };
 }
@@ -796,9 +802,9 @@ export function tradeState(t: Trade, { current, reconciled, as_of_ms }: Trust): 
   if (isBack(t)) return { label: "On WEEX again", tone: "dng" };
   if (t.phase === "closed") return { label: t.ended_by_owner === null ? "Closed" : "Ended by you", tone: "" };
   const bare = isExposed(t) && !t.protected;
-  if (t.phase === "closing") return bare ? { label: "Closing, no confirmed stop", tone: "dng" } : { label: current ? "Closing" : "Closing at last report", tone: "neg" };
-  if (bare) return { label: "No confirmed stop", tone: "dng" };
   const seen = lastSeen(t, as_of_ms);
+  if (t.phase === "closing") return bare ? { label: "Closing, no confirmed stop", tone: "dng" } : seen?.stop && seen.late ? { label: "Closing, stop not confirmed", tone: "dng" } : { label: current ? "Closing" : "Closing at last report", tone: "neg" };
+  if (bare) return { label: "No confirmed stop", tone: "dng" };
   if (seen?.late) return { label: seen.stop ? "Stop not confirmed" : "Entry not confirmed", tone: seen.stop ? "dng" : "neg" };
   if (!current) return { label: isExposed(t) ? "Stop at last report" : "Unknown", tone: "neg" };
   if (t.reconciling || !reconciled || (isFilled(t) && !isExposed(t))) return { label: "Checking WEEX", tone: "neg" };
@@ -920,6 +926,9 @@ const REASONS: Record<string, string> = {
   entry_cancelled: "The stop was changed before anything filled, so the waiting entry was cancelled and no new one placed",
   credentials_missing: "The broker has no working WEEX key for this account",
   credentials_refused: "WEEX refused the key of this account",
+  trusted_keys_missing: "The broker knows no trusted device, so it opens nothing",
+  clock_skew: "The clock of the Home Node differs too much from WEEX",
+  position_mode: "The WEEX account must use combined, isolated positions on this contract",
   ledger_too_new: "The broker is too old for its record of trades",
   exchange_unavailable: "WEEX did not answer",
   symbol_in_use: "The account already holds this contract outside the copier",

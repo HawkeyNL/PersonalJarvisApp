@@ -109,7 +109,7 @@ test("the halt text says what stays behind", () => {
   assert.match(text("production", (s) => (s.production.trades[0].protected = false)), /^1 open position has no confirmed stop/);
   assert.match(text("simulation", (s) => (s.production.trades[0].protected = false)), /keep their stop/);
   for (const change of [(s) => (s.as_of_ms = now - 3_600_000), (s) => (s.production.reconciled = false), (s) => (s.production = null)]) assert.match(text("all", change), /not known right now/);
-  assert.match(text("simulation", () => {}, "worst"), /^1 open position has no confirmed stop.*not known right now/, "a known gap is named, also when the rest is unknown");
+  assert.match(text("simulation", () => {}, "worst"), /^1 position should be closed, but the WEEX key may not work.* 1 open position has no confirmed stop.*not known right now/, "a known gap is named, also when the rest is unknown");
   assert.match(haltKeepText("all", null, now), /not known right now/);
   assert.match(text("all", () => {}, "empty"), /No copied position/);
   assert.match(text("production", (s) => { s.live_enabled = false; s.production = null; }), /not known right now/, "no data about live is not the same as nothing open");

@@ -81,7 +81,7 @@ test("every code Core can send has its own text", () => {
   own(disabledText, "weekly_limit stop_failed order_unresolved close_failed signer_not_trusted");
   own(tradeIssueText, "entry_rejected order_unresolved take_profit_missing foreign_quantity stop_missing stop_move_failed partial_close_failed close_failed pnl_estimated appeared_after_release");
   own(reasonText, "invalid_mandate halted expired environment_mismatch weekly_limit invalid_state instrument_not_allowed symbol_rules_missing invalid_market sl_missing sl_wrong_side sl_distance tp_distance signal_too_old signal_from_future too_many_take_profits invalid_levels entry_deviation entry_beyond_tp leverage size_below_min liquidation_before_sl open_positions_limit instrument_already_open daily_budget trades_per_day cooldown weekly_budget risk_increasing stop_beyond_market invalid_followup");
-  own(reasonText, "not_allowed_for_link no_position foreign_quantity too_many_followups closing_all entry_cancelled credentials_missing credentials_refused ledger_too_new");
+  own(reasonText, "not_allowed_for_link no_position foreign_quantity too_many_followups closing_all entry_cancelled credentials_missing credentials_refused ledger_too_new trusted_keys_missing clock_skew position_mode");
 });
 
 test("mandates, contracts, channels and history as Core sends them", () => {
