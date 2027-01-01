@@ -10,8 +10,8 @@ import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { coalesce } from "../coalesce";
 import {
-  ENVIRONMENTS, ENV_TEXT, STOPS_UNKNOWN, UNAVAILABLE_TEXT, UNKNOWN_CHANNEL, ageNotice, channelAccounts, channelState, copierFailureText, copierMissing, entryOrderText, isCurrent, isFilled, issueText, openTrades, partFailureText, quantity, readChannels, readSignals, readStatus,
-  readerIssueText, readerState, sideText, tradeIssueText, tradePnl, tradeState, unfinishedStops, usdt, type CopierEnv,
+  ENVIRONMENTS, ENV_TEXT, STOPS_UNKNOWN, UNAVAILABLE_TEXT, UNKNOWN_CHANNEL, ageNotice, channelAccounts, channelState, copierFailureText, copierMissing, entryOrderText, isCurrent, isFilled, issueText, lastSeen, lastSeenText, partFailureText, quantity, readChannels, readSignals, readStatus,
+  readerIssueText, readerState, shownTrades, sideText, tradeIssue, tradePnl, tradeState, unfinishedStops, usdt, type CopierEnv,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, copierHalts, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
@@ -52,14 +52,15 @@ const failure = computed(() => (status.state.value.kind === "failed" ? status.st
 /** No copier at all. Without only the broker, the channels and Halt stay. */
 const missing = computed(() => copierMissing(status.state.value, channels.state.value));
 const old = computed(() => (s.value ? ageNotice(s.value.as_of_ms, now.value) : null));
-const trust = (env: CopierEnv) => ({ current: !!s.value && isCurrent(s.value.as_of_ms, now.value), reconciled: s.value?.[env]?.reconciled === true });
+const trust = (env: CopierEnv) => ({ current: !!s.value && isCurrent(s.value.as_of_ms, now.value), reconciled: s.value?.[env]?.reconciled === true, as_of_ms: asOf.value });
+const asOf = computed(() => s.value?.as_of_ms ?? 0);
 const quiet = computed(() => reads.map((r) => r.quietFailure.value).find((f) => f !== null) ?? null);
 const problems = computed(() => (s.value ? [...new Set([...s.value.issues.map(issueText), ...(s.value.reader?.issues ?? []).map(readerIssueText)])] : []));
 const channelList = computed(() => (channels.state.value.kind === "ok" ? channels.state.value.data : []));
 const stops = computed(() => unfinishedStops(s.value).map((x) => ({ ...x, name: channelList.value.find((c) => c.id === x.channel_id)?.name ?? `Channel ${x.channel_id}` })));
 /** Accounts without a report: their trades are not "none". */
-const unread = computed(() => ENVIRONMENTS.filter((env) => s.value && !s.value[env]).map((env) => ENV_TEXT[env].name.toLowerCase()).join(" and "));
-const trades = computed(() => ENVIRONMENTS.flatMap((env) => openTrades(s.value?.[env] ?? null).map((t) => ({ env, t }))));
+const unread = computed(() => ENVIRONMENTS.filter((env) => s.value && (!s.value[env] || s.value[env].ledger_too_new)).map((env) => ENV_TEXT[env].name.toLowerCase()).join(" and "));
+const trades = computed(() => ENVIRONMENTS.flatMap((env) => shownTrades(s.value?.[env] ?? null).map((t) => ({ env, t }))));
 /** Core may not report results of open trades. */
 const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null));
 </script>
@@ -129,7 +130,7 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
 
         <section class="card td-tight" aria-labelledby="tc-open">
           <div class="td-card-head"><h2 id="tc-open">Open trades</h2><span v-if="trades.length" class="t-sm t-2">Bar: stop on the left, last target on the right</span></div>
-          <p v-if="unread" class="td-inline t-sm td-neg" role="status">Open trades in {{ unread }} are unknown: the broker did not report them.</p>
+          <p v-if="unread" class="td-inline t-sm td-neg" role="status">Open trades in {{ unread }} are unknown: the broker did not report them. Check WEEX.</p>
           <p v-else-if="!trades.length" class="empty t-sm">No open trades.</p>
           <div v-if="trades.length" class="td-scroll" tabindex="0" role="region" aria-label="Open trades table">
             <table class="tbl" style="min-width: 820px">
@@ -140,7 +141,7 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
                   <td><span class="badge" :class="ENV_TEXT[env].badge">{{ env === "production" ? "Live, real money" : "Simulation" }}</span></td>
                   <td class="tc-levels"><CopierLevels :trade="t" /></td>
                   <td v-if="results" class="r" :class="`td-${signTone(tradePnl(t))}`">{{ usdt(tradePnl(t), true) }}</td>
-                  <td class="tc-protection"><span class="badge" :class="tradeState(t, trust(env)).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t, trust(env)).label }}</span><span v-if="entryOrderText(t)" class="t-xs t-2">{{ entryOrderText(t) }}</span><span v-if="t.issue" class="t-xs td-neg">{{ tradeIssueText(t.issue, t.entries_resting) }}</span></td>
+                  <td class="tc-protection"><span class="badge" :class="tradeState(t, trust(env)).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t, trust(env)).label }}</span><span v-if="entryOrderText(t)" class="t-xs t-2">{{ entryOrderText(t) }}</span><span v-if="lastSeenText(t, asOf)" class="t-xs" :class="lastSeen(t, asOf)?.late ? 'td-neg' : 't-2'">{{ lastSeenText(t, asOf) }}</span><span v-if="tradeIssue(t, env)" class="t-xs td-neg">{{ tradeIssue(t, env) }}</span></td>
                 </tr>
               </tbody>
             </table>
@@ -185,7 +186,7 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
 .tc-symbol { max-width: 220px; overflow-wrap: anywhere; }
 .tc-symbol > span, .tc-protection > .t-xs { display: block; }
 .tc-levels { width: 36%; min-width: 260px; }
-.tc-protection { max-width: 240px; }
+.tc-protection { max-width: 260px; overflow-wrap: anywhere; }
 .tc-channels { margin: 0; padding: 0 20px; list-style: none; }
 .tc-channels li { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--separator); }
 .tc-channels li:last-child { border-bottom: 0; }

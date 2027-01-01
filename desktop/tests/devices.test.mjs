@@ -71,8 +71,8 @@ test("a lost answer after signing is an unknown outcome, never a failure, and re
   assert.match(read("auth.ts"), /invoke<string>\("auth_sign_account_approval", \{ approval \}\);\n  try \{/);
   assert.match(read("auth.ts"), /throw error instanceof ApiError \? error : new OutcomeUnknownError\(\)/);
   assert.match(read("views/Context.vue"), /error instanceof OutcomeUnknownError\) \{\n\s+await finish\([^\n]+, true\);\n\s+await loadDevices\(\);/);
-  assert.match(read("views/Context.vue"), /Warning: \$\{warning\}[^\n]+, warning !== null\)/);
-  assert.match(read("views/Settings.vue"), /if \(warning\) app\.notice = `Unlinked\. Warning: \$\{warning\}`/);
+  assert.match(read("views/Context.vue"), /Warning: \$\{warning\}[^\n]+, warning !== null \|\| note !== null\)/);
+  assert.match(read("views/Settings.vue"), /if \(warning \|\| note\) app\.notice = \["Unlinked\.", warning \? `Warning: \$\{warning\}`/);
 });
 
 test("the Devices view keeps the existing calls and a named revoke dialog", () => {

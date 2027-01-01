@@ -7,7 +7,8 @@ import { currentAuthStatus, revokeDevice } from "../auth";
 import { homeNodeConfig, loadHomeNodeConfig } from "../homeNode";
 import { initPlatformCapabilities, platformCapabilities } from "../platform";
 import { failureText, type Availability } from "../hubModel";
-import { OutcomeUnknownError, deviceRows, revokeFailureText, type Device, type DeviceRow } from "../devices";
+import { mayHaveCopier } from "../copierApi";
+import { OutcomeUnknownError, copierRevokeText, deviceRows, revokeFailureText, type Device, type DeviceRow } from "../devices";
 
 // Devices (canvas D-Devices): the linked devices from GET /v1/devices. A Mac
 // revokes another device with a Touch ID approval; elsewhere the list is read-only.
@@ -19,11 +20,15 @@ const signer = computed(() => platformCapabilities.value.supportsBiometricSignin
 const rows = computed(() =>
   devices.value.state === "ok" ? deviceRows(devices.value.value.devices, thisDevice.value, signer.value, Date.now()) : []);
 
+const copier = ref(true);
+/** What a revoke here does not do, for a device that may have signed limits. */
+const copierNote = (row: DeviceRow) => (copier.value && row.signsCopier ? copierRevokeText(row.id) : null);
 const loadDevices = async () => { devices.value = await loadOptional<{ devices: Device[] }>("/v1/devices"); };
 
 onMounted(async () => {
   void loadHomeNodeConfig().catch(() => {});
   void initPlatformCapabilities().catch(() => {});
+  void mayHaveCopier().then((x) => (copier.value = x));
   await loadDevices();
   try { thisDevice.value = (await currentAuthStatus()).device_id; } catch { /* browser preview */ }
 });
@@ -64,6 +69,7 @@ async function finish(text: string, stays: boolean) {
 async function confirmRevoke() {
   const device = confirming.value;
   if (!device || revoking.value) return;
+  const note = copierNote(device);
   revoking.value = true;
   revokeError.value = "";
   try {
@@ -71,10 +77,10 @@ async function confirmRevoke() {
     if (devices.value.state === "ok") {
       devices.value = { state: "ok", value: { devices: devices.value.value.devices.filter((d) => d.id !== device.id) } };
     }
-    await finish(`${device.name} revoked. Its sessions have ended.${warning ? ` Warning: ${warning}` : ""}`, warning !== null);
+    await finish(`${device.name} revoked. Its sessions have ended.${warning ? ` Warning: ${warning}` : ""}${note ? ` ${note}` : ""}`, warning !== null || note !== null);
   } catch (error) {
     if (error instanceof OutcomeUnknownError) {
-      await finish(`${device.name}: ${revokeFailureText(error)}`, true);
+      await finish(`${device.name}: ${revokeFailureText(error)}${note ? ` ${note}` : ""}`, true);
       await loadDevices();
     } else revokeError.value = revokeFailureText(error);
   } finally {
@@ -164,6 +170,7 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
           {{ confirming.name }} is signed out at once and its sessions end. It can no longer sign in or
           approve anything until you pair it again. Touch ID confirms this.
         </p>
+        <p v-if="copierNote(confirming)" class="t-sm copier">{{ copierNote(confirming) }}</p>
         <p v-if="revokeError" class="err" role="alert">{{ revokeError }}</p>
         <div class="actions">
           <button type="button" class="btn btn-secondary" autofocus :disabled="revoking" @click="confirming = null">Cancel</button>
@@ -210,7 +217,7 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
 .prose code { user-select: text; overflow-wrap: anywhere; }
 .dialog h2, .dialog p { margin: 0; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.wrap { min-width: 0; overflow-wrap: anywhere; }
+.wrap, .copier { min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .toast-slot { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60; width: max-content; max-width: calc(100vw - 32px); }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0;

@@ -54,7 +54,7 @@ watch(report, () => (statusAt.value = asked.status), { flush: "sync" });
 const lastStop = computed(() => copierSigns.get(`stop ${id.value}`));
 /** What the channel may do in an account; null while that is not known now. */
 const use = (env: CopierEnv): KnownUse =>
-  stopUnclear(lastStop.value) ? "stop-unconfirmed"
+  stopUnclear(lastStop.value) || d.value?.channel.stop_unconfirmed ? "stop-unconfirmed"
     : !d.value || quietFailure.value || !isCurrent(channelAt.value, now.value) || stopUnconfirmed(lastStop.value) ? null
     : { active_version: d.value.channel.active_version, approval_valid: d.value.channel.approval_valid, contracts: activeContracts(d.value, env) };
 const own = computed(() => (signals.state.value.kind === "ok" ? signals.state.value.data.filter((s) => s.channel_id === id.value) : []));
@@ -108,7 +108,7 @@ onUnmounted(() => {
       <div id="tc-panel" role="tabpanel" :aria-label="TABS.find((t) => t.id === tab)?.label">
         <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :status="report" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
-          <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. A follow-up can only lower the risk of an open trade, and is carried out in simulation only. In simulation, an edited signal can only move the stop of an open trade to a lower risk, which also cancels its entry orders that still wait. Deleting a signal only cancels those orders. Neither closes a position. Halting or letting limits expire stops new trades; it does not close open ones.</p>
+          <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. A follow-up can only lower the risk of an open trade, and is carried out in simulation only. In simulation, an edited signal can only move the stop of an open trade to a lower risk, which also cancels its entry orders that still wait. Deleting a signal, editing it into a cancellation or changing its stop before anything has filled only cancels those orders. None of these closes a position. Halting or letting limits expire stops new trades; it does not close open ones.</p>
           <p class="t-sm tc-more"><span>Follow-ups <InfoTip about="follow-ups" :text="RULES.followups" /></span><span>Edited and deleted signals <InfoTip about="edited and deleted signals" :text="RULES.changes" /></span><span>Revoked devices <InfoTip about="revoked devices" :text="RULES.approval" /></span></p>
           <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :use="use(env)" :after-stop="!lastStop || isAfterStop(statusAt, lastStop.at)" :status="report" @settled="status.reload" /></div>
           <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" :asked-at="statusAt" @settled="settled" />

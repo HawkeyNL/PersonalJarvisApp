@@ -19,7 +19,7 @@ const LONG_NAME = `${"very-long-channel-name-".repeat(4)}end`;
 const trade = (n: number, extra: Record<string, unknown> = {}) => ({
   strategy_id: `dc-${CHANNELS[1]}`, message_id: msg(n), symbol: "BTCUSDT", side: "LONG", phase: "open", reconciling: false, entries_resting: false, protected: true,
   filled: "0.05", remaining: "0.05", entry: "94200", stop_loss: "93200", moving_stop_to: null, opened_at_ms: ago(74), closed_at_ms: null,
-  realized_pnl: null, issue: null, take_profits: ["95400", "97000"], leverage: 5, mark_price: "94860", unrealized_pnl: "33", ...extra,
+  realized_pnl: null, issue: null, stop_confirmed_at_ms: ago(0.2), read_at_ms: ago(0.2), take_profits: ["95400", "97000"], leverage: 5, mark_price: "94860", unrealized_pnl: "33", ...extra,
 });
 const eth = { symbol: "ETHUSDT", side: "SHORT", filled: "0.95", remaining: "0.95", entry: "3420", stop_loss: "3490", take_profits: ["3360", "3290"], mark_price: "3398", unrealized_pnl: "20.9", opened_at_ms: ago(29) };
 const liveBtc = { filled: "0.002", remaining: "0.002", unrealized_pnl: "1.32" };
@@ -41,6 +41,10 @@ function worstTrades() {
     trade(3, { protected: false, issue: "stop_missing", phase: "closing", filled: "0.000000000123", take_profits: null, mark_price: null, unrealized_pnl: null, leverage: null }),
     trade(5, { ...eth, issue: "foreign_quantity", unrealized_pnl: "-1234567.891", reconciling: true }),
     trade(6, { symbol: "1000000PEPEVERYLONGNAMEUSDT", protected: false, entry: "0.0000000123", stop_loss: "0.0000000101", take_profits: ["0.0000000124"], issue: "a_code_from_a_newer_broker" }),
+    trade(7, { stop_confirmed_at_ms: ago(9) }),
+    trade(8, { filled: "0", remaining: "0", entries_resting: true, protected: false, reconciling: true, issue: "order_unresolved", stop_confirmed_at_ms: null, read_at_ms: ago(12), unrealized_pnl: null }),
+    // One the broker never had, so without levels; it came back after you ended it.
+    trade(9, { phase: "closed", closed_at_ms: ago(5), protected: false, filled: "0", remaining: "0", entry: "0", stop_loss: "0", take_profits: [], leverage: null, mark_price: null, unrealized_pnl: null, realized_pnl: "0", issue: "appeared_after_release", ended_by_owner: "owner_stated", stop_confirmed_at_ms: null, read_at_ms: null }),
     ...Array.from({ length: 9 }, (_, i) => trade(20 + i, { filled: "0", remaining: "0", entries_resting: i % 2 ? undefined : true, take_profits: ["95400"], unrealized_pnl: null, mark_price: "90000" })),
   ];
 }
@@ -58,12 +62,12 @@ export function statusFixture(set: FixtureSet) {
     case "live-off": return { ...base, live_enabled: false, simulation: demoSim(), production: env({ available: false, credentials: false, halted: true }) };
     case "worst": return {
       ...base, live_enabled: false,
-      issues: ["state_reset", "halt_not_persisted", "trade_needs_attention", "production_mandates_while_live_disabled", "a_code_from_a_newer_broker"],
+      issues: ["credentials_refused", "signer_not_trusted", "trusted_keys_missing", "state_reset", "halt_not_persisted", "trade_needs_attention", "production_mandates_while_live_disabled", "a_code_from_a_newer_broker"],
       reader: { state: "stopped", issues: ["session_refused"] },
       stops: [{ channel_id: CHANNELS[2], simulation: { entries_in_flight: 2, resting_entries_cancelled: false, order_unresolved: true }, production: null }],
       simulation: env({
         halted: true, halt_persisted: false, reconciled: false, trades: worstTrades(),
-        strategies: [strategy(0, { enabled: false, disabled_reason: "stop_failed" }), strategy(1, { expires_at_ms: ago(5) })],
+        strategies: [strategy(0, { enabled: false, disabled_reason: "signer_not_trusted" }), strategy(1, { expires_at_ms: ago(5) })],
         account: { equity: "-99999999999.123456", pnl_24h: "-1234567.891", pnl_7d: null, daily_used_pct: "412.55", daily_limit_pct: "3", weekly_used_pct: null, weekly_limit_pct: "10", max_open_trades: 3 },
       }),
       production: env({ trades: [trade(3, { ...liveBtc, protected: false, issue: "close_failed", unrealized_pnl: "-88.4" })], strategies: [strategy(1)] }),
@@ -82,7 +86,7 @@ export function channelRows(set: DataSet) {
   if (set === "worst") {
     return [
       channel(0, LONG_NAME, { approval_valid: false }),
-      channel(1, "<img src=x onerror=alert(1)> [click](javascript:alert(1)) \u202Egpj.exe", { guild_name: null, latest_version: 4096 }),
+      channel(1, "<img src=x onerror=alert(1)> [click](javascript:alert(1)) \u202Egpj.exe", { guild_name: null, latest_version: 4096, stop_unconfirmed: true }),
       channel(2, "", { active_version: null, latest_version: null }),
     ];
   }

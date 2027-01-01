@@ -6,7 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { deleteJsonAuth, getJsonAuth, postJsonAuth } from "./api";
 import { watch } from "vue";
-import { type CopierEnv, type HaltScope } from "./copier";
+import { copierFailure, readStatus, type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
 import { createSignedLimits } from "./copierLimits";
 import { createSigns } from "./copierSign";
@@ -78,6 +78,9 @@ export const copierApi = {
   resume: (environment: CopierEnv, seenSha256: string) => sign("copier_resume", { environment, seenSha256 }),
   symbols: (environment: CopierEnv) => getJsonAuth<unknown>(`${BASE}/symbols?environment=${environment}`),
 };
+
+/** Whether limits can be signed on this Home Node; true while that is unknown. */
+export const mayHaveCopier = () => copierApi.status().then((x) => readStatus(x)?.enabled !== false, (error) => copierFailure(error) !== "no-api");
 
 /** One for the whole app: a halt outlives the page that sent it. */
 export const copierHalts = createHalts(copierApi.halt, () => homeNodeConfig.value.origin);
