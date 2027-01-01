@@ -19,7 +19,7 @@ enum DeviceLoginError: LocalizedError, Equatable {
 
 /// The signed approval was sent, but no clear answer came: Core may or may not have done it.
 struct ApprovalOutcomeUnknown: LocalizedError {
-    var errorDescription: String? { "Home Node unreachable; the outcome is unknown. Refresh, or sign in again if asked." }
+    var errorDescription: String? { "The Home Node did not confirm it, so the outcome is unknown. Refresh, or sign in again if asked." }
 }
 
 /// An approval stopped on this device before anything was signed or sent.

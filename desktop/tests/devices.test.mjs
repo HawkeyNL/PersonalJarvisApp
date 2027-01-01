@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { APPROVER_PLATFORMS, OutcomeUnknownError, deviceRows, platformLabel, revokeFailureText, revokeWarning } from "../src/devices.ts";
+import { APPROVER_PLATFORMS, OutcomeUnknownError, deviceRows, platformLabel, revokeFailureText, revokeWarning, unlinkFailureText } from "../src/devices.ts";
 
 const NOW = Date.parse("2026-11-01T12:00:00Z");
 const linked = (hours) => Math.floor((NOW - hours * 3_600_000) / 1000);
@@ -47,6 +47,11 @@ test("a 409 from Core explains the last approver; other failures stay generic", 
   assert.match(revokeFailureText(null), /Touch ID/);
 });
 
+test("unlinking the last approver says so, like revoking it", () => {
+  assert.equal(unlinkFailureText({ status: 409 }), revokeFailureText({ status: 409 }));
+  assert.equal(unlinkFailureText(new Error("x")), "Unlinking did not finish. Try again.");
+});
+
 test("Core's warning on a finished revoke is bounded plain text, and absent without one", () => {
   for (const answer of [{ status: "completed" }, null, undefined, { warning: 7 }, { warning: { a: 1 } }, { warning: " \u200b\n" }]) {
     assert.equal(revokeWarning(answer), null);
@@ -57,7 +62,9 @@ test("Core's warning on a finished revoke is bounded plain text, and absent with
 });
 
 test("a lost answer after signing is an unknown outcome, never a failure, and reloads the list", () => {
-  assert.match(revokeFailureText(new OutcomeUnknownError()), /outcome is unknown/);
+  for (const text of [revokeFailureText, unlinkFailureText]) {
+    assert.match(text(new OutcomeUnknownError()), /^The Home Node did not confirm it, so the outcome is unknown\./);
+  }
   assert.doesNotMatch(revokeFailureText(new OutcomeUnknownError()), /not completed|try again/i);
   const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
   // Only an answer with a status is a refusal; the signing itself stays outside the try.

@@ -459,3 +459,15 @@ test("the page does not say a channel is being copied while its last stop is unc
   const source = readFileSync(new URL("../src/components/copier/CopierStop.vue", import.meta.url), "utf8");
   assert.match(source, /v-if="channel\.active_version !== null && !stopUnclear\(request\)"[^\n]*This channel is being copied\./);
 });
+
+// Core (copier/followups.rs, reader.rs and store::approve): follow-ups go out in
+// simulation only, also for the open trades of a stopped channel. An approval
+// is a gap, so after it only a reply still finds an older trade.
+test("the pages say which follow-ups Core still carries out", () => {
+  const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+  assert.match(read("copierSetup.ts"), /Follow-ups for these trades[^\n]+may still be carried out, in simulation only\./);
+  assert.match(read("components/copier/CopierTemplate.vue"), /only replies can still change them, in simulation only\. A message without a reply[^\n]+no longer reaches them\./);
+  const settings = read("views/TradingCopierChannel.vue");
+  assert.match(settings, /Editing or deleting a signal does not change a trade that is already open\./);
+  assert.doesNotMatch(settings, /An edited message or a follow-up can/);
+});

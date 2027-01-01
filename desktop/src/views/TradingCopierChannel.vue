@@ -106,7 +106,7 @@ onUnmounted(() => {
       <div id="tc-panel" role="tabpanel" :aria-label="TABS.find((t) => t.id === tab)?.label">
         <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :status="report" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
-          <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade. Halting or letting limits expire stops new trades; it does not close open ones.</p>
+          <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. A follow-up can only lower the risk of an open trade, and is carried out in simulation only. Editing or deleting a signal does not change a trade that is already open. Halting or letting limits expire stops new trades; it does not close open ones.</p>
           <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :use="use(env)" :after-stop="!lastStop || isAfterStop(statusAt, lastStop.at)" :status="report" @settled="status.reload" /></div>
           <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" :asked-at="statusAt" @settled="settled" />
         </div>

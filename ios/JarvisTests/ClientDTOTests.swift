@@ -2188,7 +2188,7 @@ final class UnlinkOutcomeTests: XCTestCase {
         XCTAssertEqual(warned?.text, "Device revoked. Warning: one trade may still open")
         XCTAssertEqual(warned?.failed, false)
         let unknown = JarvisAppModel.afterRevoke(warning: nil, failure: ApprovalOutcomeUnknown())
-        XCTAssertTrue(unknown?.text.hasPrefix("Home Node unreachable; the outcome is unknown.") ?? false)
+        XCTAssertTrue(unknown?.text.hasPrefix("The Home Node did not confirm it, so the outcome is unknown.") ?? false)
         XCTAssertEqual(unknown?.failed, false)
         guard case .offerLocalErase = JarvisAppModel.afterUnlink(ApprovalOutcomeUnknown()) else { return XCTFail("Must not erase") }
         let refused = JarvisAppModel.afterRevoke(warning: nil, failure: Refusal())

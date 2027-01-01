@@ -61,9 +61,17 @@ export function revokeWarning(answer: unknown): string | null {
   return text ? [...text].slice(0, 300).join("") : null;
 }
 
+const UNCONFIRMED = "The Home Node did not confirm it, so the outcome is unknown.";
+
+/** Why unlinking this device did not finish. */
+export function unlinkFailureText(error: unknown): string {
+  if (error instanceof OutcomeUnknownError) return `${UNCONFIRMED} This device may already be revoked.`;
+  return (error as { status?: unknown } | null)?.status === 409 ? revokeFailureText(error) : "Unlinking did not finish. Try again.";
+}
+
 /** Why a revoke did not finish; Core answers 409 for the last approver. */
 export function revokeFailureText(error: unknown): string {
-  if (error instanceof OutcomeUnknownError) return "The Home Node did not answer, so the outcome is unknown. The device may already be revoked; check the list.";
+  if (error instanceof OutcomeUnknownError) return `${UNCONFIRMED} The device may already be revoked; check the list.`;
   const status = (error as { status?: unknown } | null)?.status;
   if (status === 409) return "This is your last approver device. Pair another iOS, Android or macOS device first.";
   return "Revocation not completed. Confirm with Touch ID and try again.";
