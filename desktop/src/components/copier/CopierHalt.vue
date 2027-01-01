@@ -51,6 +51,7 @@ async function confirm(event: MouseEvent): Promise<void> {
         <template v-if="ask.flatten">
           <li>The broker closes every copied position at the market price, with any loss it has now.</li>
           <li>It also halts: no new trades until you resume.</li>
+          <li>A copied position that you added to yourself is left alone. You cannot resume until you close it on WEEX.</li>
           <li>This cannot be undone.</li>
         </template>
         <template v-else>

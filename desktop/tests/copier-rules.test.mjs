@@ -52,7 +52,23 @@ test("every limit has an explanation, and the form shows it", () => {
 // Core (copier/config.rs ExitConfig, reader.rs): a revoked approval still reads
 // what belongs to an open trade, and never opens one.
 test("a revoked device stops new trades, not the following of open ones", () => {
-  assert.match(RULES.approval, /nothing new is copied\. Trades that were already open are still followed, in simulation: follow-ups count, an edited signal .* lower risk, and deleting it cancels/);
+  assert.match(RULES.approval, /nothing new is copied\. An entry that already waits can still open; stop the channel to cancel it\. Open trades are still followed in simulation: .* edits and deletions/);
+});
+
+// What a field's name does not tell, from Core's code.
+test("the explanations follow the broker, not the name of the field", () => {
+  // exec.rs never passes WEEX's own maintenance margin.
+  assert.match(limitRule("maintenance_margin_pct"), /uses only this number .* do not set it below what WEEX asks/);
+  // entry.rs: IOC with a cap for a market leg, GTC at its own price for the others.
+  assert.match(limitRule("slippage_bps"), /^An entry at the market price .* is cancelled\. A signal with its own price never gets a worse price than that, and what does not fill keeps waiting\./);
+  assert.match(RULES.changes, /only once the trade has a position; an entry that still waits keeps its old stop\./);
+  assert.match(limitRule("daily_loss_pct"), /full starting risk until it closes, also when its stop is already at the entry\./);
+  assert.match(limitRule("cooldown_after_losses"), /stopped at its entry usually counts as a loss/);
+  assert.match(limitRule("max_leverage"), /little free balance, a lower leverage also makes the trade smaller/);
+  assert.match(RULES.halt, /targets that were not placed yet wait until the halt ends/);
+  assert.match(RULES.followups, /in simulation only/);
+  // Needed to decide, so it is also in the question itself.
+  assert.match(read("components/copier/CopierHalt.vue"), /<li>A copied position that you added to yourself is left alone\. You cannot resume until you close it on WEEX\.<\/li>/);
 });
 
 test("an example uses the filled-in value, and only a valid one", () => {
