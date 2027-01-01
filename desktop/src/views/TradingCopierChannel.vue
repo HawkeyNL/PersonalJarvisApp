@@ -9,8 +9,8 @@ import JvSegmented from "../components/jv/JvSegmented.vue";
 import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
-import { ENVIRONMENTS, STOPS_UNKNOWN, ageNotice, channelState, copierFailureText, isCurrent, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText, unfinishedStops, type CopierEnv } from "../copier";
-import { activeContracts, readChannelDetail, stopUnconfirmed } from "../copierSetup";
+import { ENVIRONMENTS, STOPS_UNKNOWN, ageNotice, channelState, copierFailureText, isAfterStop, isCurrent, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText, unfinishedStops, type CopierEnv, type KnownUse } from "../copier";
+import { activeContracts, readChannelDetail, stopUnclear, stopUnconfirmed } from "../copierSetup";
 import { COPIER_REFRESH_MS, copierApi, copierSigns, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
 import { autoRefresher } from "../memecoin";
@@ -49,9 +49,11 @@ const d = computed(() => (state.value.kind === "ok" ? state.value.data : null));
 const channelAt = ref(0), statusAt = ref(0);
 watch(d, () => (channelAt.value = asked.channel), { flush: "sync" });
 watch(report, () => (statusAt.value = asked.status), { flush: "sync" });
+const lastStop = computed(() => copierSigns.get(`stop ${id.value}`));
 /** What the channel may do in an account; null while that is not known now. */
-const use = (env: CopierEnv) =>
-  !d.value || quietFailure.value || !isCurrent(channelAt.value, now.value) || stopUnconfirmed(copierSigns.get(`stop ${id.value}`)) ? null
+const use = (env: CopierEnv): KnownUse =>
+  stopUnclear(lastStop.value) ? "stop-unconfirmed"
+    : !d.value || quietFailure.value || !isCurrent(channelAt.value, now.value) || stopUnconfirmed(lastStop.value) ? null
     : { active_version: d.value.channel.active_version, approval_valid: d.value.channel.approval_valid, contracts: activeContracts(d.value, env) };
 const own = computed(() => (signals.state.value.kind === "ok" ? signals.state.value.data.filter((s) => s.channel_id === id.value) : []));
 const refresh = () => Promise.all([reload(), signals.reload(), status.reload(), ...forms.value.map((f) => f.reload())]);
@@ -105,7 +107,7 @@ onUnmounted(() => {
         <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :status="report" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade. Halting or letting limits expire stops new trades; it does not close open ones.</p>
-          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :use="use(env)" :status="report" @settled="status.reload" /></div>
+          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :use="use(env)" :after-stop="!lastStop || isAfterStop(statusAt, lastStop.at)" :status="report" @settled="status.reload" /></div>
           <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" :asked-at="statusAt" @settled="settled" />
         </div>
         <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">

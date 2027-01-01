@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type ChannelUse, type CopierEnv, type CopierStatus } from "../../copier";
+import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type KnownUse, type CopierEnv, type CopierStatus } from "../../copier";
 import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
 
 // The limits of one channel in one account. Each account has its own form and
 // its own signature, so a value can never land in the other one by accident.
-const props = defineProps<{ channel: string; name: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null; /** What the channel may do; null: not known now. */ use: ChannelUse | null; /** The template tab holds edits. */ unsaved: boolean; /** Says whether the limits are switched on; null: not known. */ status: CopierStatus | null }>();
+const props = defineProps<{ channel: string; name: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null; /** What the channel may do. */ use: KnownUse; /** The status is not from before the last stop. */ afterStop: boolean; /** The template tab holds edits. */ unsaved: boolean; /** Says whether the limits are switched on; null: not known. */ status: CopierStatus | null }>();
 const emit = defineEmits<{ settled: [] }>();
 const uid = useId();
 const text = computed(() => ENV_TEXT[props.env]);
@@ -15,7 +15,7 @@ const { state, quietFailure, reload } = useCopierRead({
   live: () => copierApi.mandate(props.channel, props.env), fixture: (f, set) => f.mandateFixture(set, props.env), read: (x) => readMandate(x, props.env), keepShown: true,
 });
 const signed = computed(() => (state.value.kind === "ok" ? state.value.data.signed : null));
-const limits = computed(() => limitsState(props.env, props.channel, signed.value, props.status, props.now, props.use));
+const limits = computed(() => limitsState(props.env, props.channel, signed.value, props.status, props.now, props.use, props.afterStop));
 const start = () => JSON.stringify(signed.value?.form ?? defaultForm(props.env));
 /** What the form started from, to know whether it was edited. */
 const base = ref(start());

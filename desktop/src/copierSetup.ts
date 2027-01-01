@@ -168,14 +168,18 @@ export const stopState = (c: { name: string; active_version: number | null }) =>
   done: `Stopped copying ${c.name}. ${STOP_FACTS.join(" ")}`, reported: `${c.active_version}`, agrees: c.active_version === null,
 });
 /** Stop one channel. Rejects with a sentence unless Core confirms this one;
- *  returns what Core knows per account. */
-export async function stopCopying(channel: string, send: () => Promise<unknown>): Promise<string[]> {
+ *  returns what Core knows per account. `earlier`: the stop before this one is
+ *  still not confirmed, so a refusal of this one does not settle that. */
+export async function stopCopying(channel: string, send: () => Promise<unknown>, earlier = false): Promise<string[]> {
   let answer: unknown;
   try {
     answer = await send();
   } catch (error) {
     const e = error as { name?: string; status?: number } | null;
-    if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) throw `${NOT_STOPPED} ${setupError(error)} New trades can still open; use Halt to stop them all.`;
+    if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) {
+      throw earlier ? `This attempt was refused. The earlier stop is still not confirmed. ${setupError(error)} Stop again, or use Halt to stop all new trades now.`
+        : `${NOT_STOPPED} ${setupError(error)} New trades can still open; use Halt to stop them all.`;
+    }
     if (e?.name === "ApiError" && e.status === 503) throw "The stop could not be confirmed. Core may already refuse new entries of this channel, but after a restart they may still open, and so may an entry that was already sent. Stop again, which is safe, or use Halt to stop all new trades now.";
     throw STOP_UNKNOWN;
   }
@@ -183,10 +187,12 @@ export async function stopCopying(channel: string, send: () => Promise<unknown>)
   return stopFacts(readStopReport(answer));
 }
 const NOT_STOPPED = "Not stopped.";
+/** A stop ended without a clear answer. Only a refusal with none before it
+ *  starts with NOT_STOPPED, so this lasts until a stop is confirmed. */
+export const stopUnclear = (r: SignRequest | null) => !!r?.note && !r.note.ok && !r.note.text.startsWith(`${r.label}: ${NOT_STOPPED}`);
 /** The last stop of this channel may or may not hold: it is on its way, had no
  *  clear answer, or was confirmed after the channel was last read. */
-export const stopUnconfirmed = (r: SignRequest | null) =>
-  !!r && (!r.note || (r.note.ok ? r.after === null : !r.note.text.startsWith(`${r.label}: ${NOT_STOPPED}`)));
+export const stopUnconfirmed = (r: SignRequest | null) => !!r && (!r.note || (r.note.ok ? r.after === null : stopUnclear(r)));
 const STOP_UNKNOWN = "Core did not confirm it, so new trades may still open. Refresh to see the channel's state, or use Halt to stop all new trades now.";
 
 // ---- authors ------------------------------------------------------------------

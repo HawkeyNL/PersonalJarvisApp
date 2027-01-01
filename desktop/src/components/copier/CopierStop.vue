@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { STOP_FACTS, STOP_LABEL, stopCopying, stopState, stopUnconfirmed } from "../../copierSetup";
+import { STOP_FACTS, STOP_LABEL, stopCopying, stopState, stopUnclear, stopUnconfirmed } from "../../copierSetup";
 import { copierApi, copierSigns } from "../../copierApi";
 import { channelEntriesText, entriesAfterStop, type CopierChannel, type CopierStatus } from "../../copier";
 
@@ -35,9 +35,11 @@ async function cancel(): Promise<void> {
   openBtn.value?.focus();
 }
 function confirm(): void {
-  const channel = props.channel.id;
+  const channel = props.channel.id, earlier = stopUnclear(request.value);
   asking.value = false;
-  void copierSigns.run(id.value, STOP_LABEL, state.value.done, () => stopCopying(channel, () => copierApi.stop(channel)), state.value.reported);
+  void copierSigns.run(id.value, STOP_LABEL, state.value.done, () => stopCopying(channel, () => copierApi.stop(channel), earlier),
+    // Already inactive: there is no other state to wait for.
+    props.channel.active_version === null ? null : state.value.reported);
 }
 watch(busy, (_, was) => {
   if (was) emit("settled");
@@ -66,8 +68,8 @@ watch([busy, note], async () => {
         <button type="button" class="btn btn-danger" @click="confirm">Stop copying</button>
       </div>
     </div>
-    <template v-else-if="!busy && channel.active_version !== null">
-      <p class="t-sm t-2">This channel is being copied. Stopping ends the copying of new signals in both accounts. It needs no signature and closes nothing.</p>
+    <template v-else-if="!busy && (channel.active_version !== null || stopUnclear(request))">
+      <p v-if="channel.active_version !== null" class="t-sm t-2">This channel is being copied. Stopping ends the copying of new signals in both accounts. It needs no signature and closes nothing.</p>
       <div><button ref="openBtn" type="button" class="btn btn-danger-quiet" @click="ask">{{ STOP_LABEL }}…</button></div>
     </template>
     <p v-if="busy" ref="noteEl" tabindex="-1" class="td-banner t-sm" role="status"><span class="spinner" aria-hidden="true"></span> Stopping… Not confirmed yet.</p>

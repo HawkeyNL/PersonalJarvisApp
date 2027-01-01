@@ -452,10 +452,12 @@ export function channelEntriesText(channel: string, s: CopierStatus | null, now:
   return lines.join(" ") || "The last report shows no entry order from this channel that may still fill.";
 }
 
-/** The same under a stop that ended at `stoppedAt`; null while the report was
- *  asked for before that. Both times are this device's own. */
+/** Whether a report was asked for after a stop ended; `stoppedAt` is null while
+ *  it is on its way. Both times are this device's own. */
+export const isAfterStop = (askedAt: number, stoppedAt: number | null) => stoppedAt !== null && askedAt >= stoppedAt;
+/** The same under a stop; null while the report is from before it. */
 export const entriesAfterStop = (channel: string, s: CopierStatus | null, now: number, askedAt: number, stoppedAt: number | null) =>
-  s && stoppedAt !== null && askedAt >= stoppedAt ? channelEntriesText(channel, s, now) : null;
+  s && isAfterStop(askedAt, stoppedAt) ? channelEntriesText(channel, s, now) : null;
 
 const isStopDone = (x: StopState | null) => !!x && !x.entries_in_flight && x.resting_entries_cancelled && !x.order_unresolved;
 /** Only what Core reported. Whether anything cancels a waiting order depends
@@ -577,18 +579,20 @@ export type LimitsState = {
 /** What decides, besides the limits, whether a channel trades. `contracts` are
  *  the active template's for this account; null: not known. */
 export type ChannelUse = Pick<CopierChannel, "active_version" | "approval_valid"> & { contracts: string[] | null };
+/** Null: the channel's state is not known now. */
+export type KnownUse = ChannelUse | "stop-unconfirmed" | null;
 
 /** Whether one channel's signed limits are in use, and what it may trade with
- *  them; `channel` is null when its state is not known now. A stop does not
- *  decide that, but an entry from before it may still open. */
-export function limitsState(env: CopierEnv, id: string, signed: { expires_at_ms: number; instruments: string[] } | null, s: CopierStatus | null, now: number, channel: ChannelUse | null): LimitsState {
+ *  them. A stop does not decide that, but an entry from before it may still
+ *  open; `afterStop` is false when this report is from before the last one. */
+export function limitsState(env: CopierEnv, id: string, signed: { expires_at_ms: number; instruments: string[] } | null, s: CopierStatus | null, now: number, channel: KnownUse, afterStop: boolean): LimitsState {
   const limits = brokerLimits(env, id, signed, s, now);
   if (!signed || limits.kind === "expired") return { ...limits, trades: limits.trades ?? "nothing." };
-  const mayOpen = !s || !isCurrent(s.as_of_ms, now) || !s.stops || s.stops.some((r) => r.channel_id === id);
-  return { ...limits, trades: `${channelTrades(channel) ?? limits.trades ?? signedTrades(signed.instruments, channel?.contracts ?? null)}${mayOpen ? " An entry that was already sent may still open a trade." : ""}` };
+  const mayOpen = !afterStop || !s || !isCurrent(s.as_of_ms, now) || !s.stops || s.stops.some((r) => r.channel_id === id);
+  return { ...limits, trades: `${channelTrades(channel) ?? limits.trades ?? signedTrades(signed.instruments, typeof channel === "object" && channel ? channel.contracts : null)}${mayOpen ? " An entry that was already sent may still open a trade." : ""}` };
 }
-const channelTrades = (c: ChannelUse | null): string | null =>
-  !c ? "unknown. Refresh to check, or stop again if a stop was not confirmed." : c.active_version === null ? "nothing, this channel has no approved template." : !c.approval_valid ? "nothing, the approval is no longer valid." : null;
+const channelTrades = (c: KnownUse): string | null =>
+  c === "stop-unconfirmed" ? "unknown. The last stop was not confirmed; stop again." : !c ? "unknown. Refresh to check." : c.active_version === null ? "nothing, this channel has no approved template." : !c.approval_valid ? "nothing, the approval is no longer valid." : null;
 function signedTrades(signed: string[], contracts: string[] | null): string {
   if (!contracts) return "unknown. Core did not list the active template version.";
   const both = signed.filter((x) => contracts.includes(x));

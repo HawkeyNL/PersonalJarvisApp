@@ -16,7 +16,7 @@ import {
   UNAVAILABLE_TEXT, copierFailure, copierMissing, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
   channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, unfinishedStops, unsavedHaltText, approvalWaitsText, entriesAfterStop, haltKeepFacts, tradeIssueText, tradePnl,
 } from "../src/copier.ts";
-import { stopCopying, stopUnconfirmed, draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
+import { stopCopying, stopUnclear, stopUnconfirmed, draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
 import { createSigns } from "../src/copierSign.ts";
 import { LIMIT_READS_PER_MINUTE, createSignedLimits } from "../src/copierLimits.ts";
 import { humanizeCode } from "../src/memeStrategies.ts";
@@ -128,10 +128,10 @@ test("a mandate only counts as on when a recent status says so about these limit
   const now = 1_790_000_000_000;
   const { signed } = readMandate({ mandate: MANDATE, mandate_sha256: SHA }, "simulation");
   const ACTIVE = { active_version: 2, approval_valid: true, contracts: ["BTCUSDT", "XAUTUSDT"] };
-  const kind = (change = {}, top = {}, limits = signed, env = "simulation", channel = ACTIVE) => {
+  const kind = (change = {}, top = {}, limits = signed, env = "simulation", channel = ACTIVE, afterStop = true) => {
     const row = { id: "dc-11", enabled: true, expires_at_ms: MANDATE.expires_at_ms, disabled_reason: null, ...change };
     const side = { ...environment(false), strategies: [row] };
-    return limitsState(env, "11", limits, readStatus({ ...STATUS, as_of_ms: now, stops: [], simulation: side, production: side, ...top }), now, channel);
+    return limitsState(env, "11", limits, readStatus({ ...STATUS, as_of_ms: now, stops: [], simulation: side, production: side, ...top }), now, channel, afterStop);
   };
   assert.equal(kind().kind, "on");
   assert.equal(kind().trades, "BTCUSDT, as signed.");
@@ -141,7 +141,7 @@ test("a mandate only counts as on when a recent status says so about these limit
   for (const s of [
     kind({}, { as_of_ms: now - 3_600_000 }), kind({}, { simulation: null }), kind({ id: "dc-12" }),
     kind({ expires_at_ms: MANDATE.expires_at_ms - 1 }), // from before the last signature
-    limitsState("simulation", "11", signed, null, now, ACTIVE),
+    limitsState("simulation", "11", signed, null, now, ACTIVE, true),
   ]) {
     assert.equal(s.kind, "unknown");
     assert.match(s.trades, /^unknown/);
@@ -154,7 +154,8 @@ test("a mandate only counts as on when a recent status says so about these limit
   // The channel comes before the broker, and the signature before both.
   const off2 = { enabled: false, disabled_reason: "weekly_limit" };
   const trades = (channel, change = {}, top = {}, limits = signed) => kind(change, top, limits, "simulation", channel).trades;
-  assert.equal(trades(null, off2), "unknown. Refresh to check, or stop again if a stop was not confirmed.");
+  assert.equal(trades(null, off2), "unknown. Refresh to check.");
+  assert.equal(trades("stop-unconfirmed", off2), "unknown. The last stop was not confirmed; stop again.");
   assert.equal(trades({ ...ACTIVE, active_version: null, approval_valid: false }, off2), "nothing, this channel has no approved template.");
   assert.equal(trades({ ...ACTIVE, approval_valid: false }, off2), "nothing, the approval is no longer valid.");
   assert.equal(trades({ ...ACTIVE, contracts: null }, off2), "nothing, it is switched off.");
@@ -170,6 +171,7 @@ test("a mandate only counts as on when a recent status says so about these limit
     assert.equal(trades(ACTIVE, {}, { stops }), "BTCUSDT, as signed. An entry that was already sent may still open a trade.");
     assert.match(trades({ ...ACTIVE, active_version: null }, {}, { stops }), /^nothing, .* may still open a trade\.$/);
   }
+  assert.match(kind({}, {}, signed, "simulation", ACTIVE, false).trades, /may still open a trade\.$/, "a report from before the stop");
   assert.equal(trades(ACTIVE, {}, { stops: [{ ...listed[0], channel_id: "12" }] }), "BTCUSDT, as signed.");
 });
 
@@ -376,6 +378,35 @@ test("a stop without a clear answer leaves the channel unknown", async () => {
   assert.equal(stopUnconfirmed(signs.get("s")), false);
   void signs.run("s", "Stop", "Done.", () => new Promise(() => {}));
   assert.equal(stopUnconfirmed(signs.get("s")), true, "on its way");
+});
+
+test("a refused stop does not settle an earlier one without a clear answer", async () => {
+  const signs = createSigns(() => "a");
+  const attempt = async (answer) => {
+    const earlier = stopUnclear(signs.get("s"));
+    await signs.run("s", "Stop", "Done.", () => stopCopying("11", async () => { if (answer.name) throw answer; return answer; }, earlier), "1");
+    return signs.get("s");
+  };
+  const http = (status) => ({ name: "ApiError", status });
+  const lone = await attempt(http(401));
+  assert.match(lone.note.text, /^Stop: Not stopped\. /);
+  assert.equal(stopUnconfirmed(lone), false);
+  await attempt(http(503));
+  for (const status of [401, 429, 404]) {
+    const r = await attempt(http(status));
+    assert.match(r.note.text, /^Stop: This attempt was refused\. The earlier stop is still not confirmed\. /);
+    assert.doesNotMatch(r.note.text, /Not stopped/);
+    assert.equal(stopUnclear(r), true, String(status));
+  }
+  const done = await attempt({ status: "inactive", channel_id: "11" });
+  assert.equal(stopUnclear(done), false);
+  signs.report("s", "null");
+  assert.equal(stopUnconfirmed(signs.get("s")), false);
+  // Core had stored the stop it answered 503 to: the next one starts inactive.
+  await signs.run("s", "Stop", "Done.", () => stopCopying("11", async () => ({ status: "inactive", channel_id: "11" }), true), null);
+  signs.report("s", "null");
+  assert.equal(stopUnconfirmed(signs.get("s")), false);
+  assert.match((await attempt(http(401))).note.text, /^Stop: Not stopped\. /, "nothing is carried over from a confirmed stop");
 });
 
 test("an approval that Core refuses until the stop is finished says why", () => {
