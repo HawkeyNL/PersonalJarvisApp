@@ -49,6 +49,12 @@ test("every limit has an explanation, and the form shows it", () => {
   for (const key of Object.keys(RULES)) assert.ok(pages.includes(`RULES.${key}`), `${key} is shown`);
 });
 
+// Core (copier/config.rs ExitConfig, reader.rs): a revoked approval still reads
+// what belongs to an open trade, and never opens one.
+test("a revoked device stops new trades, not the following of open ones", () => {
+  assert.match(RULES.approval, /nothing new is copied\. Trades that were already open are still followed, in simulation: follow-ups count, an edited signal .* lower risk, and deleting it cancels/);
+});
+
 test("an example uses the filled-in value, and only a valid one", () => {
   const form = defaultForm("production");
   const at = (key, value) => limitRule(key, { ...form, limits: { ...form.limits, [key]: value } });
