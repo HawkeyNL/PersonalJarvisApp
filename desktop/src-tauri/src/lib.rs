@@ -1485,6 +1485,7 @@ mod tests {
         // Reads, drafts and the halt need no signature.
         assert!(sent(&Method::GET, channel));
         assert!(sent(&Method::POST, "/v1/trading/copier/halt"));
+        assert!(sent(&Method::DELETE, channel));
         for route in ["preview", "proposals", "versions"] {
             assert!(sent(&Method::POST, &format!("{channel}/{route}")));
         }

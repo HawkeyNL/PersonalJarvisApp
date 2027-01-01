@@ -196,6 +196,11 @@ export function previewFixture(set: FixtureSet) {
   };
 }
 
+export function stopFixture(set: FixtureSet, channel_id: string) {
+  if (set === "worst") throw { name: "ApiError", status: 503 };
+  return { status: "inactive", channel_id };
+}
+
 export function newVersionFixture(set: FixtureSet) {
   if (set === "worst") throw { name: "ApiError", status: 422, body: { error: "alias \"btc\" is used more than once" } };
   return { version: 3 };

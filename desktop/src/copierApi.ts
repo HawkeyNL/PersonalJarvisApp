@@ -4,7 +4,7 @@
 // and the halt go out from here. Raising risk is signed by a native command,
 // which re-reads Core's state itself; the page only says what it showed.
 import { invoke } from "@tauri-apps/api/core";
-import { getJsonAuth, postJsonAuth } from "./api";
+import { deleteJsonAuth, getJsonAuth, postJsonAuth } from "./api";
 import { watch } from "vue";
 import { type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
@@ -67,6 +67,8 @@ export const copierApi = {
     call((f, set) => f.newVersionFixture(set), () => postJsonAuth(`${BASE}/channels/${channel}/proposals`, { guild_id, days, authors })),
   /** Stores a draft; it trades nothing until it is approved with a signature. */
   saveVersion: (channel: string, guild_id: string, config: Config) => call((f, set) => f.newVersionFixture(set), () => postJsonAuth(`${BASE}/channels/${channel}/versions`, { guild_id, config })),
+  /** Immediate and unsigned: it only ends new trades from this channel. */
+  stop: (channel: string) => call((f, set) => f.stopFixture(set, channel), () => deleteJsonAuth(`${BASE}/channels/${channel}`)),
   mandate: (channel: string, environment: CopierEnv) => getJsonAuth<unknown>(`${BASE}/mandates/dc-${channel}/${environment}`),
   /** `config` is what the page shows; native code compares it with the bytes it signs. */
   approve: (channel: string, reviewed: { version: number; activeVersion: number | null; config: Config }) => sign("copier_approve_config", { channel, reviewed }),

@@ -4,7 +4,7 @@ import test from "node:test";
 
 import {
   LIMIT_FIELDS, activeContracts, authorsOf, buildConfig, cleanText, changedFrom, contractIssue, defaultForm, draftError, editorState, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, printConfig, readChannelDetail, readConfig,
-  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, templateWarnings, unmappedIn,
+  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, STOP_FACTS, stopCopying, stopState, templateWarnings, unmappedIn,
 } from "../src/copierSetup.ts";
 import { createSigns } from "../src/copierSign.ts";
 import {
@@ -248,6 +248,16 @@ test("a signature on its way outlives the page and belongs to one Home Node", as
   assert.deepEqual(signs.get("x").note, { ok: true, text: "Done." });
 });
 
+test("a channel only reads as stopped when Core confirms this channel", async () => {
+  const stop = (answer) => stopCopying("12", async () => { if (answer.name) throw answer; return answer; });
+  await stop({ status: "inactive", channel_id: "12" });
+  const unknown = /may still open\. Refresh.*use Halt/;
+  for (const a of [{ status: "inactive", channel_id: "13" }, { status: "active", channel_id: "12" }, {}, { name: "NetworkError" }, { name: "ApiError", status: 503 }]) {
+    await assert.rejects(stop(a), (e) => unknown.test(e), JSON.stringify(a));
+  }
+  await assert.rejects(stop({ name: "ApiError", status: 429 }), (e) => /^Not stopped\. Too many requests.*use Halt/.test(e));
+});
+
 test("a success shows only while Core reports the state it led to", async () => {
   const signs = createSigns(() => "a");
   const run = (ok = true) => signs.run("x", "Resume live", "Live is resumed.", async () => { if (!ok) throw "Refused"; }, "h1");
@@ -266,6 +276,17 @@ test("a success shows only while Core reports the state it led to", async () => 
   // A failure stays, whatever Core reports.
   await run(false);
   for (const h of ["h1", "h2", "h3"]) assert.equal(see(h, h === "h2"), "Resume live: Refused.");
+});
+
+test("a stop says what it leaves open, and only until a new approval", async () => {
+  const signs = createSigns(() => "a");
+  const see = (active_version) => { const s = stopState({ name: "calls", active_version }); signs.report("stop", s.reported); return signs.shown("stop", s)?.text ?? null; };
+  const before = stopState({ name: "calls", active_version: 2 });
+  await signs.run("stop", "Stop", before.done, async () => {}, before.reported);
+  const text = see(null);
+  assert.ok(text.startsWith("Stopped copying calls. ") && STOP_FACTS.every((f) => text.includes(f)), text);
+  assert.equal(see(3), null);
+  assert.equal(see(null), null);
 });
 
 test("history says what was edited or forwarded", () => {
