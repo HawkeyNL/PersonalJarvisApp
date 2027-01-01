@@ -64,7 +64,7 @@ data class AccountApproval(
 
 /** The signed approval was sent, but no clear answer came: Core may or may not have done it. */
 class ApprovalOutcomeUnknownException :
-    IllegalStateException("Home Node unreachable; the outcome is unknown. Refresh, or sign in again if asked.")
+    IllegalStateException("The Home Node did not confirm it, so the outcome is unknown. Refresh, or sign in again if asked.")
 
 /** Device-signed account actions. Core lets only the requesting device approve its own
  *  request: ask Core, check every bound field, one strong-biometric prompt, sign, approve.

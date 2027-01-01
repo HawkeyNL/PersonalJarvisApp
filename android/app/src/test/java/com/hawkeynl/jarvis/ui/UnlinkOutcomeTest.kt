@@ -28,7 +28,7 @@ class UnlinkOutcomeTest {
         assertEquals("Device revoked. Warning: one trade may still open", warned.revokeNotice)
         assertNull(warned.revokeError)
         val unknown = afterRevoke(running, null, ApprovalOutcomeUnknownException())
-        assertTrue(unknown.revokeNotice!!.contains("outcome is unknown"))
+        assertTrue(unknown.revokeNotice!!.startsWith("The Home Node did not confirm it, so the outcome is unknown."))
         assertNull(unknown.revokeError)
         val unlink = afterFailedUnlink(signedIn, ApprovalOutcomeUnknownException())
         assertTrue(unlink.authenticated && unlink.localEraseOffer!!.contains("outcome is unknown"))

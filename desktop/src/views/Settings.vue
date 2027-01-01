@@ -6,7 +6,7 @@ import HostResources from "../components/settings/HostResources.vue";
 import ThemeCards from "../components/settings/ThemeCards.vue";
 import { currentTheme, setTheme, type ThemeChoice } from "../theme";
 import { currentAuthStatus, currentShellMode, deregisterDevice, type AuthStatus } from "../auth";
-import { OutcomeUnknownError } from "../devices";
+import { unlinkFailureText } from "../devices";
 import { configureHomeNode, homeNodeConfig, loadHomeNodeConfig } from "../homeNode";
 import { lockEnabled, lockAvailable, lockMode, setLockEnabled } from "../lock";
 import { initPlatformCapabilities, platformCapabilities } from "../platform";
@@ -108,9 +108,7 @@ async function doUnlink() {
     if (!signer.value && deviceId) app.notice = `Unlinked. Revoke it on the Home Node: sudo jarvis devices revoke ${deviceId}`;
     if (warning) app.notice = `Unlinked. Warning: ${warning}`;
   } catch (error) {
-    unlinkMessage.value = error instanceof OutcomeUnknownError
-      ? "The Home Node did not answer, so the outcome is unknown. This device may already be revoked."
-      : "Unlinking did not finish. Try again.";
+    unlinkMessage.value = unlinkFailureText(error);
     // Signing out may already have replaced this page with the sign-in screen.
     if (currentShellMode.value !== "app") app.notice = unlinkMessage.value;
   } finally {

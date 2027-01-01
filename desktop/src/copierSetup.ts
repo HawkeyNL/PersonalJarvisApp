@@ -160,8 +160,8 @@ export const STOP_LABEL = "Stop copying this channel";
 /** What a stop does: in the confirm step and again in its outcome. */
 export const STOP_FACTS = [
   "No new signals are copied. An entry that was already sent can still open.",
-  "Trades that are open now stay open and keep the stop they have on WEEX. This closes nothing.",
-  "After you stop, do not count on follow-ups to close or protect these trades. Check them on WEEX yourself.",
+  "Trades that are open now stay open, with the stop they have on WEEX. Stopping closes nothing.",
+  'Follow-ups for these trades, such as "SL to entry" or "close all", may still be carried out, in simulation only. Check the trades on WEEX yourself.',
 ];
 /** The outcome of a stop and whether Core still reports it: a new approval ends it. */
 export const stopState = (c: { name: string; active_version: number | null }) => ({
