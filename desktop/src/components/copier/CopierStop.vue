@@ -69,7 +69,7 @@ watch([busy, note], async () => {
       </div>
     </div>
     <template v-else-if="!busy && (channel.active_version !== null || stopUnclear(request))">
-      <p v-if="channel.active_version !== null" class="t-sm t-2">This channel is being copied. Stopping ends the copying of new signals in both accounts. It needs no signature and closes nothing.</p>
+      <p v-if="channel.active_version !== null && !stopUnclear(request)" class="t-sm t-2">This channel is being copied. Stopping ends the copying of new signals in both accounts. It needs no signature and closes nothing.</p>
       <div><button ref="openBtn" type="button" class="btn btn-danger-quiet" @click="ask">{{ STOP_LABEL }}…</button></div>
     </template>
     <p v-if="busy" ref="noteEl" tabindex="-1" class="td-banner t-sm" role="status"><span class="spinner" aria-hidden="true"></span> Stopping… Not confirmed yet.</p>

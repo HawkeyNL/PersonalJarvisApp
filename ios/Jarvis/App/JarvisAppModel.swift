@@ -55,6 +55,8 @@ final class JarvisAppModel: ObservableObject {
     @Published var pendingPasswordReset: UUID?
     /// Why Core did not revoke this device; set while the user decides on erasing locally only.
     @Published var localEraseOffer: String?
+    /// Core's warning about the unlink that just finished; shown until this device signs in.
+    @Published var unlinkWarning: String?
     @Published private(set) var availableVoices: [LocalSpeechVoice] = []
     @Published var selectedVoice = UserDefaults.standard.string(forKey: "jarvis.voice.identifier") ?? "" {
         didSet {
@@ -780,9 +782,12 @@ final class JarvisAppModel: ObservableObject {
     /// does not confirm, nothing is erased: `localEraseOffer` asks the user instead.
     func resetDevice() async {
         var failure: Error?
-        do { try await auth.unlinkDevice() } catch { failure = error }
+        var warning: String?
+        do { warning = try await auth.unlinkDevice() } catch { failure = error }
         switch Self.afterUnlink(failure) {
-        case .erase: await eraseLocally()
+        case .erase:
+            await eraseLocally()
+            unlinkWarning = warning
         case .nothing: break
         case let .notice(message): notice = message
         case let .offerLocalErase(reason): localEraseOffer = reason
@@ -857,10 +862,22 @@ final class JarvisAppModel: ObservableObject {
         return id
     }
 
-    /// Revokes another device of this account (one Face ID / Touch ID prompt).
-    func revokeDevice(_ id: UUID) async throws {
+    /// What the device list says after a revoke; nil when there is nothing to add. Only a
+    /// real refusal says "Not revoked".
+    static func afterRevoke(warning: String?, failure: Error?) -> (text: String, failed: Bool)? {
+        switch failure {
+        case nil: return warning.map { (text: "Device revoked. Warning: " + $0, failed: false) }
+        case let unknown as ApprovalOutcomeUnknown: return (safeMessage(unknown), false)
+        case let failure?:
+            return ("Not revoked: " + PairingFingerprint.displayName((failure as? LocalizedError)?.errorDescription ?? "Core did not confirm.", max: 160), true)
+        }
+    }
+
+    /// Revokes another device of this account (one Face ID / Touch ID prompt). Returns
+    /// Core's warning about a revoke that is done, or nil.
+    func revokeDevice(_ id: UUID) async throws -> String? {
         guard isAuthenticated, lockState == .unlocked else { throw JarvisAPIError.rejected(status: 423, message: "Unlock Jarvis first.") }
-        try await auth.revokeDevice(id, unlocked: stillUnlocked)
+        return try await auth.revokeDevice(id, unlocked: stillUnlocked)
     }
 
     /// Erases this device here only; after a failed revoke this is the user's explicit choice.

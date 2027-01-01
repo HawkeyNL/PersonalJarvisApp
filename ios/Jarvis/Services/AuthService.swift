@@ -17,6 +17,11 @@ enum DeviceLoginError: LocalizedError, Equatable {
     }
 }
 
+/// The signed approval was sent, but no answer came: Core may or may not have done it.
+struct ApprovalOutcomeUnknown: LocalizedError {
+    var errorDescription: String? { "Home Node unreachable; the outcome is unknown. Refresh, or sign in again if asked." }
+}
+
 /// An approval stopped on this device before anything was signed or sent.
 enum ApprovalInterrupted: LocalizedError, Equatable {
     case busy, cancelled, denied
@@ -402,16 +407,20 @@ actor AuthService {
     }
 
     /// Revokes this device on Core with a signed device-revoke approval. Throws unless
-    /// Core confirmed; erases nothing (the user decides, see `eraseLocally`).
-    func unlinkDevice() async throws { try await exclusive {
+    /// Core confirmed; erases nothing (the user decides, see `eraseLocally`). Returns Core's
+    /// warning about a revoke that is done, or nil.
+    @discardableResult
+    func unlinkDevice() async throws -> String? { try await exclusive {
         let signedIn = try await signedIn()
-        try await revoke(signedIn, target: signedIn.device, reason: "Unlink this device from Jarvis")
+        return try await revoke(signedIn, target: signedIn.device, reason: "Unlink this device from Jarvis")
     } }
 
     /// Revokes another device of this account. The prompt names it from a fresh device
     /// list, with its short id; an id Core does not list as active is refused before
     /// anything is signed. `unlocked` is checked again after Face ID, before signing.
-    func revokeDevice(_ id: UUID, unlocked: @Sendable () async -> Bool = { true }) async throws { try await exclusive {
+    /// Returns Core's warning about a revoke that is done, or nil.
+    @discardableResult
+    func revokeDevice(_ id: UUID, unlocked: @Sendable () async -> Bool = { true }) async throws -> String? { try await exclusive {
         let signedIn = try await signedIn()
         guard id != signedIn.device else {
             throw JarvisAPIError.rejected(status: 409, message: "Use Reset this device to remove this iPhone.")
@@ -423,7 +432,7 @@ actor AuthService {
         guard matches.count == 1, let target = matches.first else {
             throw JarvisAPIError.rejected(status: 404, message: "Core no longer lists this device as active.")
         }
-        try await revoke(signedIn, target: id, reason: "Revoke \"\(PairingFingerprint.displayName(target.name, max: 40))\" "
+        return try await revoke(signedIn, target: id, reason: "Revoke \"\(PairingFingerprint.displayName(target.name, max: 40))\" "
             + "(\(PairingFingerprint.displayName(target.platform, max: 16)), \(Self.shortId(id)))", unlocked: unlocked)
     } }
 
@@ -495,6 +504,9 @@ actor AuthService {
             && !password.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
+    /// Core first settles a copied trade that is being sent, which can take over 20 s.
+    private static let revokeTimeout: TimeInterval = 45
+
     private struct SignedIn { let binding: UUID; let token: String; let device: UUID; let user: UUID }
 
     /// The signed-in session, confirmed by Core to belong to this device.
@@ -514,21 +526,26 @@ actor AuthService {
     }
 
     private func revoke(_ signedIn: SignedIn, target: UUID, reason: String,
-                        unlocked: @Sendable () async -> Bool = { true }) async throws {
+                        unlocked: @Sendable () async -> Bool = { true }) async throws -> String? {
         let approval: AccountApproval = try await accountDecision {
             try await api.post("/v1/devices/\(target.uuidString)/revoke-request", body: [String: String](),
                                token: signedIn.token, expectedBinding: signedIn.binding)
         }
         try approval.require(action: AccountApproval.deviceRevoke, user: signedIn.user, device: signedIn.device, target: target,
                              now: Int64(Date().timeIntervalSince1970))
-        try await signAndApprove(approval, signedIn: signedIn, reason: reason, unlocked: unlocked)
+        let warning = try await signAndApprove(approval, signedIn: signedIn, reason: reason, timeout: Self.revokeTimeout, unlocked: unlocked)
+        // Core's text is data: sanitised and bounded.
+        guard let warning, !warning.allSatisfy(\.isWhitespace) else { return nil }
+        return PairingFingerprint.displayName(warning, max: 300)
     }
 
     /// One Face ID / Touch ID prompt, then the approval, only while nothing changed
-    /// (including `unlocked`, where the caller needs the app unlocked).
+    /// (including `unlocked`, where the caller needs the app unlocked). Returns the raw
+    /// warning Core may add to a completed approval.
+    @discardableResult
     private func signAndApprove(_ approval: AccountApproval, signedIn: SignedIn, reason: String,
-                                expectedStatus: String = "completed",
-                                unlocked: @Sendable () async -> Bool = { true }) async throws {
+                                expectedStatus: String = "completed", timeout: TimeInterval? = nil,
+                                unlocked: @Sendable () async -> Bool = { true }) async throws -> String? {
         let context = try await requireBiometric(reason)
         defer { context.invalidate() }
         guard await unlocked(), await api.binding() == signedIn.binding, try await credentials.session()?.token == signedIn.token,
@@ -541,16 +558,18 @@ actor AuthService {
         do {
             result = try await accountDecision {
                 try await api.post("/v1/auth/account/requests/\(approval.request_id.uuidString)/approve",
-                                   body: ["signature": signature], token: signedIn.token, expectedBinding: signedIn.binding)
+                                   body: ["signature": signature], token: signedIn.token, expectedBinding: signedIn.binding,
+                                   timeout: timeout)
             }
         } catch JarvisAPIError.rejected(let status, _) where status == 503 {
             // The signed approval may have reached Core before the connection failed.
-            throw JarvisAPIError.rejected(status: 503, message: "Home Node unreachable; the outcome is unknown. Refresh, or sign in again if asked.")
+            throw ApprovalOutcomeUnknown()
         }
         // A pending reset must name the request this device signed.
         guard result.status == expectedStatus, expectedStatus == "completed" || result.request_id == approval.request_id else {
             throw JarvisAPIError.rejected(status: 503, message: "Core did not confirm the change.")
         }
+        return result.warning
     }
 
     /// Unlock requests waiting for this device, held up to `wait` seconds until one appears.
@@ -863,7 +882,21 @@ actor AuthService {
     }
 }
 
-private struct StatusResponse: Decodable { let status: String; let request_id: UUID? }
+private struct StatusResponse: Decodable {
+    let status: String
+    let request_id: UUID?
+    let warning: String?
+
+    private enum CodingKeys: String, CodingKey { case status, request_id, warning }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        status = try values.decode(String.self, forKey: .status)
+        request_id = try values.decodeIfPresent(UUID.self, forKey: .request_id)
+        // A warning that is not text never turns a completed change into a failure.
+        warning = try? values.decode(String.self, forKey: .warning)
+    }
+}
 private struct AgentApprovalResult: Decodable { let action: String }
 
 /// Too many unlock requests have live choice sets; deny some before picking another.

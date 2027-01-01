@@ -51,6 +51,11 @@ struct EnrollmentView: View {
                     Text(detail).font(JV.font(15)).foregroundStyle(JV.textSecondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                if let warning = model.unlinkWarning {
+                    Text(verbatim: "This device is unlinked. Warning: " + warning)
+                        .font(JV.font(15)).foregroundStyle(JV.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 actions
             }
             .frame(maxWidth: 480, alignment: .leading)
@@ -60,7 +65,7 @@ struct EnrollmentView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(JV.bgPage)
-        .onDisappear { password = ""; activationCode = "" }
+        .onDisappear { password = ""; activationCode = ""; if model.isAuthenticated { model.unlinkWarning = nil } }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { password = ""; activationCode = "" }
         }

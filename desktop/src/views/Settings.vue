@@ -6,6 +6,7 @@ import HostResources from "../components/settings/HostResources.vue";
 import ThemeCards from "../components/settings/ThemeCards.vue";
 import { currentTheme, setTheme, type ThemeChoice } from "../theme";
 import { currentAuthStatus, currentShellMode, deregisterDevice, type AuthStatus } from "../auth";
+import { OutcomeUnknownError } from "../devices";
 import { configureHomeNode, homeNodeConfig, loadHomeNodeConfig } from "../homeNode";
 import { lockEnabled, lockAvailable, lockMode, setLockEnabled } from "../lock";
 import { initPlatformCapabilities, platformCapabilities } from "../platform";
@@ -100,13 +101,16 @@ async function doUnlink() {
   unlinkMessage.value = null;
   const deviceId = session.value?.device_id;
   try {
-    await deregisterDevice();
+    const warning = await deregisterDevice();
     session.value = await currentAuthStatus().catch(() => null);
     // Off macOS the device stays active until revoked on the Home Node. The
     // sign-in screen replaces this page, so the hint travels with the app store.
     if (!signer.value && deviceId) app.notice = `Unlinked. Revoke it on the Home Node: sudo jarvis devices revoke ${deviceId}`;
-  } catch {
-    unlinkMessage.value = "Unlinking did not finish. Try again.";
+    if (warning) app.notice = `Unlinked. Warning: ${warning}`;
+  } catch (error) {
+    unlinkMessage.value = error instanceof OutcomeUnknownError
+      ? "The Home Node did not answer, so the outcome is unknown. This device may already be revoked."
+      : "Unlinking did not finish. Try again.";
     // Signing out may already have replaced this page with the sign-in screen.
     if (currentShellMode.value !== "app") app.notice = unlinkMessage.value;
   } finally {

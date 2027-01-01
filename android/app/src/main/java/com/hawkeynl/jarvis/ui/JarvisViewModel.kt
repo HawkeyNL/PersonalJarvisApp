@@ -100,6 +100,8 @@ data class JarvisUiState(
     val ownFingerprint: String? = null,
     /** Why Core did not revoke this device; set while the user decides on erasing locally only. */
     val localEraseOffer: String? = null,
+    /** Core's warning about the unlink that just finished; shown until the next sign-in. */
+    val unlinkWarning: String? = null,
     val conversations: List<ConversationSummary> = emptyList(),
     val conversationId: String? = null,
     val conversationTitle: String = "New conversation",
@@ -817,8 +819,9 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
         if (unlinking) return
         unlinking = true
         viewModelScope.launch {
+            var warning: String? = null
             val failure = try {
-                container.accountApprovals.unlinkThisDevice()
+                warning = container.accountApprovals.unlinkThisDevice()
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -827,12 +830,14 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
             } finally {
                 unlinking = false
             }
-            if (failure == null) eraseLocally() else _state.update { afterFailedUnlink(it, failure) }
+            if (failure == null) erase(warning) else _state.update { afterFailedUnlink(it, failure) }
         }
     }
 
     /** The user chose to erase this device here although Core still lists it as active. */
-    fun eraseLocally() {
+    fun eraseLocally() = erase(null)
+
+    private fun erase(unlinkWarning: String?) {
         _state.update { it.copy(localEraseOffer = null) }
         container.sessions.modelAuthorization.invalidate()
         clearPhotos()
@@ -845,7 +850,8 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.enrollment.eraseLocally()
             _state.update {
-                JarvisUiState(endpoint = it.endpoint, endpointDraft = it.endpointDraft, connection = it.connection, themeMode = it.themeMode)
+                JarvisUiState(endpoint = it.endpoint, endpointDraft = it.endpointDraft, connection = it.connection, themeMode = it.themeMode,
+                    unlinkWarning = unlinkWarning)
             }
         }
     }
@@ -941,6 +947,7 @@ class JarvisViewModel(private val container: AppContainer) : ViewModel() {
                         activationRequired = false,
                         locked = true,
                         error = null,
+                        unlinkWarning = null,
                     )
                 }
             }

@@ -7,7 +7,7 @@ import { currentAuthStatus, revokeDevice } from "../auth";
 import { homeNodeConfig, loadHomeNodeConfig } from "../homeNode";
 import { initPlatformCapabilities, platformCapabilities } from "../platform";
 import { failureText, type Availability } from "../hubModel";
-import { deviceRows, revokeFailureText, type Device, type DeviceRow } from "../devices";
+import { OutcomeUnknownError, deviceRows, revokeFailureText, type Device, type DeviceRow } from "../devices";
 
 // Devices (canvas D-Devices): the linked devices from GET /v1/devices. A Mac
 // revokes another device with a Touch ID approval; elsewhere the list is read-only.
@@ -19,10 +19,12 @@ const signer = computed(() => platformCapabilities.value.supportsBiometricSignin
 const rows = computed(() =>
   devices.value.state === "ok" ? deviceRows(devices.value.value.devices, thisDevice.value, signer.value, Date.now()) : []);
 
+const loadDevices = async () => { devices.value = await loadOptional<{ devices: Device[] }>("/v1/devices"); };
+
 onMounted(async () => {
   void loadHomeNodeConfig().catch(() => {});
   void initPlatformCapabilities().catch(() => {});
-  devices.value = await loadOptional<{ devices: Device[] }>("/v1/devices");
+  await loadDevices();
   try { thisDevice.value = (await currentAuthStatus()).device_id; } catch { /* browser preview */ }
 });
 
@@ -33,6 +35,8 @@ const confirming = ref<DeviceRow | null>(null);
 const revoking = ref(false);
 const revokeError = ref("");
 const notice = ref("");
+/** A warning or an unknown outcome stays until it is dismissed. */
+const noticeStays = ref(false);
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
 watch(confirming, (device) => {
@@ -45,25 +49,34 @@ function ask(device: DeviceRow) {
   confirming.value = device;
 }
 
+/** Close the dialog and say what happened. */
+async function finish(text: string, stays: boolean) {
+  confirming.value = null;
+  // The row and its Revoke button may be gone: land focus on the list, not <body>.
+  await nextTick();
+  listCard.value?.focus();
+  clearTimeout(noticeTimer);
+  notice.value = text;
+  noticeStays.value = stays;
+  if (!stays) noticeTimer = setTimeout(() => { notice.value = ""; }, 5000);
+}
+
 async function confirmRevoke() {
   const device = confirming.value;
   if (!device || revoking.value) return;
   revoking.value = true;
   revokeError.value = "";
   try {
-    await revokeDevice(device.id);
+    const warning = await revokeDevice(device.id);
     if (devices.value.state === "ok") {
       devices.value = { state: "ok", value: { devices: devices.value.value.devices.filter((d) => d.id !== device.id) } };
     }
-    confirming.value = null;
-    // The row and its Revoke button are gone: land focus on the list, not <body>.
-    await nextTick();
-    listCard.value?.focus();
-    clearTimeout(noticeTimer);
-    notice.value = `${device.name} revoked. Its sessions have ended.`;
-    noticeTimer = setTimeout(() => { notice.value = ""; }, 5000);
+    await finish(`${device.name} revoked. Its sessions have ended.${warning ? ` Warning: ${warning}` : ""}`, warning !== null);
   } catch (error) {
-    revokeError.value = revokeFailureText(error);
+    if (error instanceof OutcomeUnknownError) {
+      await finish(`${device.name}: ${revokeFailureText(error)}`, true);
+      await loadDevices();
+    } else revokeError.value = revokeFailureText(error);
   } finally {
     revoking.value = false;
   }
@@ -162,7 +175,10 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
     </dialog>
 
     <div class="toast-slot" role="status" aria-live="polite">
-      <div v-if="notice" class="toast">{{ notice }}</div>
+      <div v-if="notice" class="toast">
+        <span class="wrap">{{ notice }}</span>
+        <button v-if="noticeStays" type="button" class="btn btn-ghost btn-sm" @click="notice = ''">Dismiss</button>
+      </div>
     </div>
   </PageShell>
 </template>
@@ -194,7 +210,8 @@ onBeforeUnmount(() => clearTimeout(noticeTimer));
 .prose code { user-select: text; overflow-wrap: anywhere; }
 .dialog h2, .dialog p { margin: 0; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.toast-slot { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60; }
+.wrap { min-width: 0; overflow-wrap: anywhere; }
+.toast-slot { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60; width: max-content; max-width: calc(100vw - 32px); }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap;

@@ -7,7 +7,8 @@ import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { chatSession } from "./chatSession";
 import { homeNodeConfig, homeNodeOrigin } from "./homeNode";
-import { getJson, getJsonAuth, getJsonWithHeaders, postAuth, postJson, postJsonAuth, postJsonWithHeaders } from "./api";
+import { OutcomeUnknownError, revokeWarning } from "./devices";
+import { ApiError, getJson, getJsonAuth, getJsonWithHeaders, postAuth, postJson, postJsonAuth, postJsonWithHeaders } from "./api";
 import { initPlatformCapabilities } from "./platform";
 import { lockModeFor } from "./lockPolicy";
 import { scheduleAutomaticUpdateCheck } from "./updates";
@@ -169,15 +170,20 @@ type AccountApproval = {
   action: "password-set" | "device-revoke"; target: string; nonce: string; expires_at: number;
 };
 
-async function approveAccount(approval: AccountApproval): Promise<void> {
+async function approveAccount(approval: AccountApproval): Promise<unknown> {
   const signature = await invoke<string>("auth_sign_account_approval", { approval });
-  await postJsonAuth(`/v1/auth/account/requests/${approval.request_id}/approve`, { signature });
+  try {
+    return await postJsonAuth<unknown>(`/v1/auth/account/requests/${approval.request_id}/approve`, { signature });
+  } catch (error) {
+    throw error instanceof ApiError ? error : new OutcomeUnknownError();
+  }
 }
 
-export async function revokeDevice(deviceId: string): Promise<void> {
+/** Resolves once the device is revoked, with Core's warning if it gave one. */
+export async function revokeDevice(deviceId: string): Promise<string | null> {
   const approval = await postJsonAuth<AccountApproval>(`/v1/devices/${deviceId}/revoke-request`, {});
   if (approval.action !== "device-revoke" || approval.target !== deviceId) throw new Error("Invalid revocation request");
-  await approveAccount(approval);
+  return revokeWarning(await approveAccount(approval));
 }
 
 export async function setAccountPassword(password: string, currentPassword?: string): Promise<void> {
@@ -191,19 +197,22 @@ export async function setAccountPassword(password: string, currentPassword?: str
 
 /** On a Mac, revoke this device with a Touch ID approval before erasing the
  *  local signing identity. Elsewhere sign out and erase it; the device stays
- *  active on the Home Node until `jarvis devices revoke <id>` runs there. */
-export async function deregisterDevice(): Promise<void> {
+ *  active on the Home Node until `jarvis devices revoke <id>` runs there.
+ *  Resolves with Core's warning about the revoke, if it gave one. */
+export async function deregisterDevice(): Promise<string | null> {
+  let warning: string | null = null;
   if ((await initPlatformCapabilities()).supportsBiometricSigning) {
     chatSession.invalidate();
     await invoke("realtime_stop").catch(()=>{});
     const status = await currentAuthStatus();
     if (!status.authenticated || !status.device_id) throw new Error("Sign in to revoke this device safely.");
-    await revokeDevice(status.device_id);
+    warning = await revokeDevice(status.device_id);
   } else {
     await logout();
   }
   await invoke("auth_reset");
   markSignedOut();
+  return warning;
 }
 
 export async function listDevices(): Promise<DeviceItem[]> {

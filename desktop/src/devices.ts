@@ -1,6 +1,7 @@
 // Devices table rows from GET /v1/devices (id, name, platform, status,
 // created_at). Pure, so it is unit-tested without Vue or Tauri.
 import { relativeTime } from "./hubModel.ts";
+import { plain } from "./memeStrategies.ts";
 
 /** Platforms whose device key signs approvals; mirrors Core's APPROVER_PLATFORMS. */
 export const APPROVER_PLATFORMS = ["ios", "android", "macos"];
@@ -51,8 +52,18 @@ export function deviceRows(devices: Device[], thisDevice: string | null, signer:
   });
 }
 
+/** A signed approval was sent, but no usable answer came: Core may or may not have done it. */
+export class OutcomeUnknownError extends Error {}
+
+/** Core's warning about a revoke that is done, as bounded plain text; null without one. */
+export function revokeWarning(answer: unknown): string | null {
+  const text = plain((answer as { warning?: unknown } | null)?.warning)?.trim();
+  return text ? [...text].slice(0, 300).join("") : null;
+}
+
 /** Why a revoke did not finish; Core answers 409 for the last approver. */
 export function revokeFailureText(error: unknown): string {
+  if (error instanceof OutcomeUnknownError) return "The Home Node did not answer, so the outcome is unknown. The device may already be revoked; check the list.";
   const status = (error as { status?: unknown } | null)?.status;
   if (status === 409) return "This is your last approver device. Pair another iOS, Android or macOS device first.";
   return "Revocation not completed. Confirm with Touch ID and try again.";
