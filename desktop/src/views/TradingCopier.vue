@@ -124,7 +124,7 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
         <p v-else-if="!s.stops && !s.issues.includes('stops_unknown')" class="t-sm t-2">{{ STOPS_UNKNOWN }}</p>
 
         <div class="tc-accounts">
-          <CopierEnvCard v-for="env in ENVIRONMENTS" :key="env" :env="env" :status="s" :channels="channelList" :now="now" @halt="(close) => copierHalts.ask(env, close)" @resumed="status.reload" />
+          <CopierEnvCard v-for="env in ENVIRONMENTS" :key="env" :env="env" :status="s" :channels="channelList" :channels-known="channels.state.value.kind === 'ok' && !channels.quietFailure.value" :now="now" @halt="(close) => copierHalts.ask(env, close)" @resumed="status.reload" />
         </div>
 
         <section class="card td-tight" aria-labelledby="tc-open">

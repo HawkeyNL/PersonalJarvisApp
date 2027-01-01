@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type CopierEnv, type CopierStatus } from "../../copier";
+import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type ChannelUse, type CopierEnv, type CopierStatus } from "../../copier";
 import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
 
 // The limits of one channel in one account. Each account has its own form and
 // its own signature, so a value can never land in the other one by accident.
-const props = defineProps<{ channel: string; name: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null; /** The template tab holds edits. */ unsaved: boolean; /** Says whether the limits are switched on; null: not known. */ status: CopierStatus | null }>();
+const props = defineProps<{ channel: string; name: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null; /** What the channel may do; null: not known now. */ use: ChannelUse | null; /** The template tab holds edits. */ unsaved: boolean; /** Says whether the limits are switched on; null: not known. */ status: CopierStatus | null }>();
 const emit = defineEmits<{ settled: [] }>();
 const uid = useId();
 const text = computed(() => ENV_TEXT[props.env]);
@@ -15,7 +15,7 @@ const { state, quietFailure, reload } = useCopierRead({
   live: () => copierApi.mandate(props.channel, props.env), fixture: (f, set) => f.mandateFixture(set, props.env), read: (x) => readMandate(x, props.env), keepShown: true,
 });
 const signed = computed(() => (state.value.kind === "ok" ? state.value.data.signed : null));
-const use = computed(() => limitsState(props.env, props.channel, signed.value, props.status, props.now));
+const limits = computed(() => limitsState(props.env, props.channel, signed.value, props.status, props.now, props.use));
 const start = () => JSON.stringify(signed.value?.form ?? defaultForm(props.env));
 /** What the form started from, to know whether it was edited. */
 const base = ref(start());
@@ -69,7 +69,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
       <h2 :id="`${uid}-h`">{{ text.name }}</h2>
       <span class="badge" :class="text.badge">{{ text.money }}</span>
       <template v-if="state.kind === 'ok'">
-        <span v-if="use.badge" class="badge" :class="use.badge.tone"><span class="dot" aria-hidden="true"></span>{{ use.badge.label }}</span>
+        <span v-if="limits.badge" class="badge" :class="limits.badge.tone"><span class="dot" aria-hidden="true"></span>{{ limits.badge.label }}</span>
         <span v-if="isChanged" class="badge neg"><span class="dot" aria-hidden="true"></span>Changed, not signed</span>
       </template>
     </div>
@@ -82,7 +82,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
       <p v-if="quietFailure" class="t-sm td-neg" role="status">Could not refresh the signed limits. {{ copierFailureText(quietFailure) }}</p>
       <p v-if="!signed" class="t-sm t-2">Nothing is signed for this account. These are {{ edited ? "your unsigned values" : "suggested values" }}.</p>
       <p v-else class="t-sm t-2">
-        {{ use.text }}
+        {{ limits.text }}
         {{ isChanged ? "Your changes are not signed; the signed value is next to each." : "These are the signed values." }}
       </p>
       <div class="td-col" :inert="busy">
@@ -133,7 +133,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
         <span :id="`${uid}-days-e`" class="err">{{ issues.days }}</span>
       </div>
 
-      <p class="t-sm cm-any"><strong>May trade now:</strong> {{ use.trades }}</p>
+      <p class="t-sm cm-any"><strong>May trade now:</strong> {{ limits.trades }}</p>
       <p class="t-sm cm-any"><strong>Would be signed:</strong> {{ contracts === null ? "unknown. Core did not list the active template version." : contracts.length ? `${contracts.join(", ")}, from the active template.` : `nothing. There is no active template with contracts for ${text.name.toLowerCase()}.` }}</p>
       <p class="t-sm t-2">Nothing you change here is saved or used until you sign it.<template v-if="env === 'production'"> Live trading must also be switched on at the Home Node.</template></p>
       </div>

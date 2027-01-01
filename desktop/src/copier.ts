@@ -445,11 +445,17 @@ export function channelEntriesText(channel: string, s: CopierStatus | null, now:
       ...(stopped ? [`this channel ${STOPPED_TEXT}`] : []),
     ].map((line) => `${ENV_TEXT[env].name} (${ENV_TEXT[env].money.toLowerCase()}): ${line}`);
   });
-  const known = isCurrent(s.as_of_ms, now) && ENVIRONMENTS.every((env) => s[env]?.reconciled && !entryOrders(s[env], channel).unknown);
+  // Only `stops` has the entries that were sent without a known result.
+  const known = isCurrent(s.as_of_ms, now) && s.stops !== null && ENVIRONMENTS.every((env) => s[env]?.reconciled && !entryOrders(s[env], channel).unknown);
   if (!known) lines.push(lines.length ? unknown.replace("an entry", "another entry") : unknown);
   if (!lines.length && unfinishedStops(s).some((x) => x.channel_id === channel)) return "The last report shows that this stop is not finished.";
   return lines.join(" ") || "The last report shows no entry order from this channel that may still fill.";
 }
+
+/** The same under a stop that ended at `stoppedAt`; null while the report was
+ *  asked for before that. Both times are this device's own. */
+export const entriesAfterStop = (channel: string, s: CopierStatus | null, now: number, askedAt: number, stoppedAt: number | null) =>
+  s && stoppedAt !== null && askedAt >= stoppedAt ? channelEntriesText(channel, s, now) : null;
 
 const isStopDone = (x: StopState | null) => !!x && !x.entries_in_flight && x.resting_entries_cancelled && !x.order_unresolved;
 /** Only what Core reported. Whether anything cancels a waiting order depends
@@ -472,9 +478,10 @@ export const unfinishedStops = (s: CopierStatus | null) =>
   (s?.stops ?? []).map((r) => ({ channel_id: r.channel_id, facts: stopFacts(r, ENVIRONMENTS.filter((env) => !isStopDone(r[env]))) })).filter((r) => r.facts.length);
 export const STOPS_UNKNOWN = "It is unknown whether every stopped channel is finished. An entry order may be left; check WEEX.";
 /** Why Core refuses a new approval now, and what helps; null when it does not
- *  say so now. An order that was given up does not hold it up. */
-export const approvalWaitsText = (channel: string, s: CopierStatus | null, now: number) =>
-  s && isCurrent(s.as_of_ms, now) && (s.stops ?? []).some((r) => r.channel_id === channel && ENVIRONMENTS.some((env) => !r[env]?.resting_entries_cancelled))
+ *  say so now. An order that was given up does not hold it up, and neither
+ *  does the stop of a channel that is active again. */
+export const approvalWaitsText = (channel: Pick<CopierChannel, "id" | "active_version">, s: CopierStatus | null, now: number) =>
+  channel.active_version === null && s && isCurrent(s.as_of_ms, now) && (s.stops ?? []).some((r) => r.channel_id === channel.id && ENVIRONMENTS.some((env) => !r[env]?.resting_entries_cancelled))
     ? "The last stop is not finished: the broker has not confirmed that every entry order of this channel is gone, and until then Core refuses an approval. If this stays, look on WEEX for waiting orders of this channel, cancel them there and refresh."
     : null;
 
@@ -514,10 +521,11 @@ export const haltKeepText = (...args: Parameters<typeof haltKeepFacts>) => haltK
 export const liveOff = (env: CopierEnv, s: CopierStatus) =>
   env === "production" && !s.live_enabled && s.production !== null && !openTrades(s.production).length;
 
-/** One account's state. Old news never reads as the state now. */
-export function envState(env: CopierEnv, s: CopierStatus, now: number): Label {
+/** One account's state. Old news never reads as the state now. `channels` is
+ *  null while it is not known which are active. */
+export function envState(env: CopierEnv, s: CopierStatus, now: number, channels: CopierChannel[] | null): Label {
   const e = s[env], doubt = doubtFacts([entryOrders(e)]).join(" ");
-  const st = reportedState(env, s, now);
+  const st = reportedState(env, s, now, channels);
   if (doubt) {
     // The halted text has it already.
     if (!st.detail?.includes(doubt)) st.detail = [st.detail, doubt].filter(Boolean).join(" ");
@@ -527,19 +535,26 @@ export function envState(env: CopierEnv, s: CopierStatus, now: number): Label {
 }
 
 /** Most restrictive first. */
-function reportedState(env: CopierEnv, s: CopierStatus, now: number): Label {
+function reportedState(env: CopierEnv, s: CopierStatus, now: number, channels: CopierChannel[] | null): Label {
   const e = s[env];
   if (!e) return { label: "Unknown", tone: "neg", detail: "Core has no report from the broker, so this account's state is unknown." };
   if (env === "production" && !s.live_enabled) {
     return openTrades(e).length
       ? { label: "Off, trades still open", tone: "dng", detail: "Live trading is switched off at the Home Node, but real-money trades are still open. Check them on WEEX." }
-      : { label: "Off", tone: "", detail: `Live trading is switched off at the Home Node.${doubtFacts([entryOrders(e)]).length || (s.stops ?? []).some((r) => !isStopDone(r[env])) ? "" : " No real money is used."}` };
+      : { label: "Off", tone: "", detail: `Live trading is switched off at the Home Node.${!doubtFacts([entryOrders(e)]).length && s.stops?.every((r) => isStopDone(r[env])) ? " No real money is used." : ""}` };
   }
   if (e.flatten_pending) return { label: "Halted, closing positions", tone: "dng", detail: "No new trades. The broker is closing the open positions." };
   if (e.halted) return { label: "Halted", tone: "dng", detail: `No new trades. ${haltKeepText(env, s, now)} Resuming needs your signature.` };
   if (!e.credentials || !e.available) return { label: "Not connected", tone: "neg", detail: "The broker has no working WEEX key for this account." };
   if (!e.reconciled) return { label: "Checking WEEX", tone: "neg", detail: "New trades wait until the open trades match WEEX." };
-  if (!activeStrategies(e, now).length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
+  const signed = activeStrategies(e, now);
+  if (!signed.length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
+  // A strategy that is no channel has no template here, but it can trade.
+  if (!signed.some((x) => x.channel_id === null || channels?.some((c) => c.id === x.channel_id && c.active_version !== null && c.approval_valid))) {
+    return channels
+      ? { label: "No active channel", tone: "", detail: "No channel with signed limits here has an approved template, so no new signals are copied." }
+      : { label: "Signed", tone: "neg", detail: "It is unknown now whether a channel with signed limits is active." };
+  }
   return { label: "Trading", tone: "pos" };
 }
 
@@ -559,10 +574,32 @@ export type LimitsState = {
   /** After "May trade now:". */
   trades: string;
 };
-/** Whether one channel's signed limits are in use. The mandate itself does not
- *  say so: only the status tells that the broker switched it off. A status
- *  with another end date is about other limits than these, so it says nothing. */
-export function limitsState(env: CopierEnv, channel: string, signed: { expires_at_ms: number; instruments: string[] } | null, s: CopierStatus | null, now: number): LimitsState {
+/** What decides, besides the limits, whether a channel trades. `contracts` are
+ *  the active template's for this account; null: not known. */
+export type ChannelUse = Pick<CopierChannel, "active_version" | "approval_valid"> & { contracts: string[] | null };
+
+/** Whether one channel's signed limits are in use, and what it may trade with
+ *  them; `channel` is null when its state is not known now. A stop does not
+ *  decide that, but an entry from before it may still open. */
+export function limitsState(env: CopierEnv, id: string, signed: { expires_at_ms: number; instruments: string[] } | null, s: CopierStatus | null, now: number, channel: ChannelUse | null): LimitsState {
+  const limits = brokerLimits(env, id, signed, s, now);
+  if (!signed || limits.kind === "expired") return { ...limits, trades: limits.trades ?? "nothing." };
+  const mayOpen = !s || !isCurrent(s.as_of_ms, now) || !s.stops || s.stops.some((r) => r.channel_id === id);
+  return { ...limits, trades: `${channelTrades(channel) ?? limits.trades ?? signedTrades(signed.instruments, channel?.contracts ?? null)}${mayOpen ? " An entry that was already sent may still open a trade." : ""}` };
+}
+const channelTrades = (c: ChannelUse | null): string | null =>
+  !c ? "unknown. Refresh to check, or stop again if a stop was not confirmed." : c.active_version === null ? "nothing, this channel has no approved template." : !c.approval_valid ? "nothing, the approval is no longer valid." : null;
+function signedTrades(signed: string[], contracts: string[] | null): string {
+  if (!contracts) return "unknown. Core did not list the active template version.";
+  const both = signed.filter((x) => contracts.includes(x));
+  return both.length ? `${both.join(", ")}, as signed.` : "nothing, the active template has no contract that is signed.";
+}
+
+/** The mandate itself does not say whether it is on: only the status tells
+ *  that the broker switched it off. A status with another end date is about
+ *  other limits than these, so it says nothing. `trades` is null when the
+ *  broker has nothing against it. */
+function brokerLimits(env: CopierEnv, channel: string, signed: { expires_at_ms: number } | null, s: CopierStatus | null, now: number): Omit<LimitsState, "trades"> & { trades: string | null } {
   if (!signed) return { kind: "none", badge: null, text: "Nothing is signed for this account.", trades: "nothing, there is no signature." };
   const until = formatDateTime(new Date(signed.expires_at_ms));
   if (signed.expires_at_ms <= now) return { kind: "expired", badge: { label: "Expired", tone: "dng" }, text: `The signature expired on ${until}, so no new trades.`, trades: "nothing, the signature expired." };
@@ -573,7 +610,7 @@ export function limitsState(env: CopierEnv, channel: string, signed: { expires_a
   if (!row.enabled) {
     return { kind: "off", badge: { label: "Switched off", tone: "dng" }, text: `Signed until ${until}, but switched off${row.disabled_reason === null ? "" : `: ${disabledText(row.disabled_reason)}`}. No new trades until you sign again.`, trades: "nothing, it is switched off." };
   }
-  const trades = s[env]?.halted ? "nothing while this account is halted." : env === "production" && !s.live_enabled ? "nothing while live trading is off at the Home Node." : `${signed.instruments.join(", ")}, as signed.`;
+  const trades = s[env]?.halted ? "nothing while this account is halted." : env === "production" && !s.live_enabled ? "nothing while live trading is off at the Home Node." : null;
   return { kind: "on", badge: null, text: `Signed, valid until ${until}.`, trades };
 }
 

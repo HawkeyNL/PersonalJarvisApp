@@ -20,6 +20,7 @@ import {
   type CopierChannel, type CopierEnv, type Outcome,
 } from "./copier.ts";
 import { isBool, isCount, isDec, isList, isObj, isText, nullable, type Obj } from "./memecoin.ts";
+import type { SignRequest } from "./copierSign.ts";
 import { plain, type DiffRow } from "./memeStrategies.ts";
 
 export const HISTORY_DAYS = [7, 30, 60] as const;
@@ -174,13 +175,18 @@ export async function stopCopying(channel: string, send: () => Promise<unknown>)
     answer = await send();
   } catch (error) {
     const e = error as { name?: string; status?: number } | null;
-    if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) throw `Not stopped. ${setupError(error)} New trades can still open; use Halt to stop them all.`;
+    if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) throw `${NOT_STOPPED} ${setupError(error)} New trades can still open; use Halt to stop them all.`;
     if (e?.name === "ApiError" && e.status === 503) throw "The stop could not be confirmed. Core may already refuse new entries of this channel, but after a restart they may still open, and so may an entry that was already sent. Stop again, which is safe, or use Halt to stop all new trades now.";
     throw STOP_UNKNOWN;
   }
   if (!isObj(answer) || answer.status !== "inactive" || answer.channel_id !== channel) throw STOP_UNKNOWN;
   return stopFacts(readStopReport(answer));
 }
+const NOT_STOPPED = "Not stopped.";
+/** The last stop of this channel may or may not hold: it is on its way, had no
+ *  clear answer, or was confirmed after the channel was last read. */
+export const stopUnconfirmed = (r: SignRequest | null) =>
+  !!r && (!r.note || (r.note.ok ? r.after === null : !r.note.text.startsWith(`${r.label}: ${NOT_STOPPED}`)));
 const STOP_UNKNOWN = "Core did not confirm it, so new trades may still open. Refresh to see the channel's state, or use Halt to stop all new trades now.";
 
 // ---- authors ------------------------------------------------------------------

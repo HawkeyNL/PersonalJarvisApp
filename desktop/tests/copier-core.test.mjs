@@ -14,9 +14,10 @@ import test from "node:test";
 
 import {
   UNAVAILABLE_TEXT, copierFailure, copierMissing, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
-  channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, unfinishedStops, unsavedHaltText, approvalWaitsText, haltKeepFacts, tradeIssueText, tradePnl,
+  channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, unfinishedStops, unsavedHaltText, approvalWaitsText, entriesAfterStop, haltKeepFacts, tradeIssueText, tradePnl,
 } from "../src/copier.ts";
-import { stopCopying, draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
+import { stopCopying, stopUnconfirmed, draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
+import { createSigns } from "../src/copierSign.ts";
 import { LIMIT_READS_PER_MINUTE, createSignedLimits } from "../src/copierLimits.ts";
 import { humanizeCode } from "../src/memeStrategies.ts";
 
@@ -64,7 +65,7 @@ test("Core's status passes, without prices, results or limits it does not send",
 test("without an answer from the broker nothing reads as off, closed or unsigned", () => {
   const s = readStatus(NO_BROKER);
   assert.ok(s?.enabled);
-  for (const env of ["simulation", "production"]) assert.equal(envState(env, s, 5).label, "Unknown");
+  for (const env of ["simulation", "production"]) assert.equal(envState(env, s, 5, null).label, "Unknown");
   assert.match(haltKeepText("production", s, 5), /not known right now/);
   assert.match(channelAccounts("11", s, 5), /unknown/);
   assert.match(channelAccounts("11", readStatus(STATUS), 5), /^Signed for simulation and live/);
@@ -126,10 +127,11 @@ test("a halt is read from Core's own answer, and a timeout is not a halt", async
 test("a mandate only counts as on when a recent status says so about these limits", () => {
   const now = 1_790_000_000_000;
   const { signed } = readMandate({ mandate: MANDATE, mandate_sha256: SHA }, "simulation");
-  const kind = (change = {}, top = {}, limits = signed, env = "simulation") => {
+  const ACTIVE = { active_version: 2, approval_valid: true, contracts: ["BTCUSDT", "XAUTUSDT"] };
+  const kind = (change = {}, top = {}, limits = signed, env = "simulation", channel = ACTIVE) => {
     const row = { id: "dc-11", enabled: true, expires_at_ms: MANDATE.expires_at_ms, disabled_reason: null, ...change };
     const side = { ...environment(false), strategies: [row] };
-    return limitsState(env, "11", limits, readStatus({ ...STATUS, as_of_ms: now, simulation: side, production: side, ...top }), now);
+    return limitsState(env, "11", limits, readStatus({ ...STATUS, as_of_ms: now, stops: [], simulation: side, production: side, ...top }), now, channel);
   };
   assert.equal(kind().kind, "on");
   assert.equal(kind().trades, "BTCUSDT, as signed.");
@@ -139,7 +141,7 @@ test("a mandate only counts as on when a recent status says so about these limit
   for (const s of [
     kind({}, { as_of_ms: now - 3_600_000 }), kind({}, { simulation: null }), kind({ id: "dc-12" }),
     kind({ expires_at_ms: MANDATE.expires_at_ms - 1 }), // from before the last signature
-    limitsState("simulation", "11", signed, null, now),
+    limitsState("simulation", "11", signed, null, now, ACTIVE),
   ]) {
     assert.equal(s.kind, "unknown");
     assert.match(s.trades, /^unknown/);
@@ -148,6 +150,37 @@ test("a mandate only counts as on when a recent status says so about these limit
   assert.equal(kind({}, {}, null).kind, "none");
   assert.match(kind({}, { simulation: { ...environment(true), strategies: [{ id: "dc-11", enabled: true, expires_at_ms: MANDATE.expires_at_ms, disabled_reason: null }] } }).trades, /^nothing while this account is halted/);
   assert.match(kind({}, { live_enabled: false }, signed, "production").trades, /^nothing while live trading is off/);
+
+  // The channel comes before the broker, and the signature before both.
+  const off2 = { enabled: false, disabled_reason: "weekly_limit" };
+  const trades = (channel, change = {}, top = {}, limits = signed) => kind(change, top, limits, "simulation", channel).trades;
+  assert.equal(trades(null, off2), "unknown. Refresh to check, or stop again if a stop was not confirmed.");
+  assert.equal(trades({ ...ACTIVE, active_version: null, approval_valid: false }, off2), "nothing, this channel has no approved template.");
+  assert.equal(trades({ ...ACTIVE, approval_valid: false }, off2), "nothing, the approval is no longer valid.");
+  assert.equal(trades({ ...ACTIVE, contracts: null }, off2), "nothing, it is switched off.");
+  assert.match(trades({ ...ACTIVE, contracts: null }), /^unknown\. Core did not list/);
+  assert.equal(trades({ ...ACTIVE, contracts: ["XAUTUSDT"] }), "nothing, the active template has no contract that is signed.");
+  assert.equal(trades(ACTIVE, {}, {}, { ...signed, instruments: ["ETHUSDT", "BTCUSDT"] }), "BTCUSDT, as signed.");
+  assert.equal(trades(null, {}, {}, null), "nothing, there is no signature.");
+  assert.equal(trades(null, {}, {}, { ...signed, expires_at_ms: now }), "nothing, the signature expired.");
+  assert.match(kind({}, {}, signed, "simulation", { ...ACTIVE, active_version: null }).text, /^Signed, valid until/);
+  // A stop decides nothing, but what was sent before it may still open.
+  const listed = [{ channel_id: "11", simulation: null, production: null }];
+  for (const stops of [listed, null, undefined]) {
+    assert.equal(trades(ACTIVE, {}, { stops }), "BTCUSDT, as signed. An entry that was already sent may still open a trade.");
+    assert.match(trades({ ...ACTIVE, active_version: null }, {}, { stops }), /^nothing, .* may still open a trade\.$/);
+  }
+  assert.equal(trades(ACTIVE, {}, { stops: [{ ...listed[0], channel_id: "12" }] }), "BTCUSDT, as signed.");
+});
+
+test("an account only trades with a channel that is signed and active", () => {
+  const s = readStatus({ ...STATUS, stops: [] });
+  const channel = { id: "11", guild_id: "1", guild_name: null, name: "signals", active_version: 1, latest_version: 1, approval_valid: true };
+  const label = (...channels) => envState("simulation", s, 5, channels).label;
+  assert.equal(label(channel), "Trading");
+  for (const channels of [[], [{ ...channel, id: "12" }], [{ ...channel, active_version: null }], [{ ...channel, approval_valid: false }]]) assert.equal(label(...channels), "No active channel");
+  assert.equal(label({ ...channel, active_version: null }, { ...channel, id: "12" }), "No active channel", "the active one has no limits");
+  assert.equal(envState("simulation", s, 5, null).label, "Signed", "the channels are not known");
 });
 
 test("used loss is a share of the equity, with the signed limits beside it", () => {
@@ -176,14 +209,14 @@ test("a route Core does not have yet is not an error, and never hides Halt", () 
   assert.match(page, /<button v-if="!missing"[^>]*>Halt everything</);
 });
 
-const withTrades = (...trades) => readStatus({ ...STATUS, simulation: { ...STATUS.simulation, trades }, production: { ...STATUS.production, trades: [] } });
+const withTrades = (...trades) => readStatus({ ...STATUS, stops: [], simulation: { ...STATUS.simulation, trades }, production: { ...STATUS.production, trades: [] } });
 
 test("a strategy that is no channel stays visible, with its trades", () => {
   const s = readStatus({ ...STATUS, simulation: { ...STATUS.simulation, strategies: [{ id: "alpha", enabled: true, expires_at_ms: 9, disabled_reason: null }], trades: [{ ...OPEN_TRADE, strategy_id: "alpha", message_id: "m-1", protected: false }] } });
   const [t] = openTrades(s?.simulation);
   assert.deepEqual([t.channel_id, t.strategy, t.message_id], [null, "alpha", "m-1"]);
   assert.match(haltKeepText("simulation", s, 5), /^1 open position has no confirmed stop/);
-  assert.equal(envState("simulation", s, 5).label, "Trading");
+  assert.equal(envState("simulation", s, 5, []).label, "Trading");
   assert.match(unknownStrategyText(s.simulation.strategies[0], 5), /^Unknown channel \(alpha\): may trade until .*Halt stops/);
   assert.match(unknownStrategyText(s.simulation.strategies[0], 9), /expired/);
   const off = (disabled_reason) => unknownStrategyText({ ...s.simulation.strategies[0], enabled: false, disabled_reason }, 5);
@@ -226,21 +259,21 @@ for (const [name, trade] of [
 }
 
 test("an order with an unknown result is also said where live is off", () => {
-  const s = readStatus({ ...STATUS, live_enabled: false, production: { ...STATUS.production, trades: [{ ...CLOSED_TRADE, issue: "order_unresolved" }] } });
-  const card = envState("production", s, 5);
+  const s = readStatus({ ...STATUS, stops: [], live_enabled: false, production: { ...STATUS.production, trades: [{ ...CLOSED_TRADE, issue: "order_unresolved" }] } });
+  const card = envState("production", s, 5, null);
   assert.equal(card.tone, "neg");
   assert.equal(card.detail, "Live trading is switched off at the Home Node. 1 trade has an order whose result stayed unknown. Check WEEX.");
-  assert.equal(envState("production", { ...s, production: { ...s.production, trades: [] } }, 5).detail, "Live trading is switched off at the Home Node. No real money is used.");
+  assert.equal(envState("production", { ...s, production: { ...s.production, trades: [] } }, 5, null).detail, "Live trading is switched off at the Home Node. No real money is used.");
   const on = { ...s, live_enabled: true, production: { ...s.production, halted: false, strategies: [] } };
-  assert.match(envState("production", on, 5).detail, /stayed unknown\. Check WEEX\.$/, "also with live on");
-  const halted = envState("production", { ...on, production: { ...on.production, halted: true } }, 5).detail;
+  assert.match(envState("production", on, 5, null).detail, /stayed unknown\. Check WEEX\.$/, "also with live on");
+  const halted = envState("production", { ...on, production: { ...on.production, halted: true } }, 5, null).detail;
   assert.equal(halted.split("stayed unknown").length, 2, "said once");
   assert.match(haltKeepText("production", s, 5), /^1 trade has an order whose result stayed unknown/);
 });
 
 test("a channel switched off over an order is not certain when its trade names another issue", () => {
   const strategies = [{ id: "dc-11", enabled: false, expires_at_ms: 9, disabled_reason: "order_unresolved" }];
-  const s = (...trades) => readStatus({ ...STATUS, simulation: { ...STATUS.simulation, strategies, trades }, production: { ...STATUS.production, trades: [] } });
+  const s = (...trades) => readStatus({ ...STATUS, stops: [], simulation: { ...STATUS.simulation, strategies, trades }, production: { ...STATUS.production, trades: [] } });
   for (const trades of [[], [CLOSED_TRADE], [{ ...OPEN_TRADE, entries_resting: false, issue: "stop_missing" }]]) {
     assert.match(channelEntriesText("11", s(...trades), 5), /^Simulation \(play money\): this channel was switched off because .* may still fill\. Check WEEX\.$/);
     assert.match(haltKeepText("simulation", s(...trades), 5), /A channel was switched off because .* may still fill/);
@@ -308,16 +341,51 @@ test("an unfinished stop stays in view until Core no longer lists it", () => {
     assert.deepEqual(unfinishedStops(s), []);
   }
   assert.equal(readStatus({ ...STATUS, stops: [{ channel_id: "../1" }] }), null);
-  assert.match(envState("production", { ...withStops(stop(DONE, IN_FLIGHT)), live_enabled: false, production: { ...readStatus(STATUS).production, trades: [] } }, 5).detail, /at the Home Node\.$/, "not: no real money is used");
+  assert.match(envState("production", { ...withStops(stop(DONE, IN_FLIGHT)), live_enabled: false, production: { ...readStatus(STATUS).production, trades: [] } }, 5, null).detail, /at the Home Node\.$/, "not: no real money is used");
+});
+
+test("stops that Core did not report are never nothing left", () => {
+  const quiet = { ...STATUS, live_enabled: false, simulation: { ...STATUS.simulation, trades: [] }, production: { ...STATUS.production, trades: [] } };
+  const entries = (x) => channelEntriesText("11", readStatus(x), 5), live = (x) => envState("production", readStatus(x), 5, null).detail;
+  assert.match(entries({ ...quiet, stops: [] }), /^The last report shows no entry order/);
+  assert.match(live({ ...quiet, stops: [] }), /No real money is used\.$/);
+  for (const x of [quiet, { ...quiet, stops: null }]) {
+    assert.match(entries(x), /^It is not known right now/);
+    assert.match(live(x), /at the Home Node\.$/);
+  }
+});
+
+test("a report from before the stop does not say how it is now", () => {
+  const s = withStops();
+  const text = (askedAt, stoppedAt) => entriesAfterStop("11", s, 5, askedAt, stoppedAt);
+  assert.equal(text(99, 100), null);
+  assert.equal(text(100, null), null);
+  assert.equal(text(100, 100), channelEntriesText("11", s, 5));
+  assert.equal(entriesAfterStop("11", null, 5, 101, 100), null);
+});
+
+test("a stop without a clear answer leaves the channel unknown", async () => {
+  const signs = createSigns(() => "a", () => 7);
+  const after = async (answer) => { await signs.run("s", "Stop", "Done.", () => stopCopying("11", async () => { if (answer.name) throw answer; return answer; }), "1"); return stopUnconfirmed(signs.get("s")); };
+  assert.equal(stopUnconfirmed(null), false);
+  for (const a of [{ name: "ApiError", status: 503 }, { name: "NetworkError" }, {}]) assert.equal(await after(a), true);
+  assert.equal(await after({ name: "ApiError", status: 429 }), false, "refused: nothing changed");
+  assert.equal(await after({ status: "inactive", channel_id: "11" }), true, "the channel was read before the stop");
+  assert.equal(signs.get("s").at, 7);
+  signs.report("s", "null");
+  assert.equal(stopUnconfirmed(signs.get("s")), false);
+  void signs.run("s", "Stop", "Done.", () => new Promise(() => {}));
+  assert.equal(stopUnconfirmed(signs.get("s")), true, "on its way");
 });
 
 test("an approval that Core refuses until the stop is finished says why", () => {
-  const waits = (s, channel = "11", now = 5) => approvalWaitsText(channel, s, now);
+  const waits = (s, channel = "11", now = 5, active_version = null) => approvalWaitsText({ id: channel, active_version }, s, now);
   for (const x of [IN_FLIGHT, RESTS, null]) assert.match(waits(withStops(stop(x))), /last stop is not finished.*cancel them there/);
   // Given up does not hold up an approval in Core.
   for (const s of [withStops(stop(GIVEN_UP)), withStops(), readStatus(STATUS), null]) assert.equal(waits(s), null);
   assert.equal(waits(withStops(stop(RESTS)), "12"), null);
   assert.equal(waits(withStops(stop(RESTS)), "11", 3_600_000), null, "an old report does not block; Core decides");
+  assert.equal(waits(withStops(stop(RESTS)), "11", 5, 2), null, "active again");
 });
 
 test("the halt question has one item per fact", () => {

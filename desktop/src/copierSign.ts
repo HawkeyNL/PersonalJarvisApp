@@ -13,6 +13,8 @@ export type SignRequest = {
   /** The reported state it was asked in, and the first other one after it. */
   from: string | null;
   after: string | null;
+  /** When the outcome came, on this device's clock. */
+  at: number | null;
 };
 /** What Core reports now: `reported` identifies the state (null: not known),
  *  `agrees` says that it is what a signature with text `done` led to. */
@@ -20,7 +22,7 @@ export type SignState = { done: string; reported: string | null; agrees: boolean
 
 const sentence = (error: unknown) => (typeof error === "string" ? error.replace(/[^.]$/, "$&.") : "It is not confirmed. Refresh to see the current state.");
 
-export function createSigns(origin: () => string | null) {
+export function createSigns(origin: () => string | null, clock: () => number = Date.now) {
   const state = reactive({ requests: {} as Record<string, SignRequest> });
   const at = (id: string) => `${origin()} ${id}`;
   const get = (id: string): SignRequest | null => state.requests[at(id)] ?? null;
@@ -29,14 +31,14 @@ export function createSigns(origin: () => string | null) {
   /** Only for a question, never over one that is on its way. */
   function clear(id: string, note: SignNote | null = null): void {
     if (isBusy(id)) return;
-    if (note) state.requests[at(id)] = { label: "", note, from: null, after: null };
+    if (note) state.requests[at(id)] = { label: "", note, from: null, after: null, at: clock() };
     else delete state.requests[at(id)];
   }
   /** `label` names what is signed, so a late outcome still says what it is about. */
   async function run(id: string, label: string, done: string, sign: () => Promise<string[] | void>, from: string | null = null): Promise<void> {
     if (isBusy(id)) return;
     const key = at(id); // the Home Node it was asked for, whatever comes next
-    state.requests[key] = { label, note: null, from, after: null };
+    state.requests[key] = { label, note: null, from, after: null, at: null };
     let note: SignNote;
     try {
       const facts = await sign();
@@ -45,7 +47,7 @@ export function createSigns(origin: () => string | null) {
       // Native errors are fixed sentences without secrets.
       note = { ok: false, text: `${label}: ${sentence(error)}` };
     }
-    state.requests[key] = { label, note, from, after: null };
+    state.requests[key] = { label, note, from, after: null, at: clock() };
   }
 
   /** Each newly reported state. A success goes once Core reports another state

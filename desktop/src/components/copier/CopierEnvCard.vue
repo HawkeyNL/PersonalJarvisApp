@@ -6,12 +6,12 @@ import { copierApi, signedLimits } from "../../copierApi";
 import { signTone } from "../../trading";
 
 // One account. Simulation and live never share a card, a total or a button.
-const props = defineProps<{ env: CopierEnv; status: CopierStatus; channels: CopierChannel[]; now: number }>();
+const props = defineProps<{ env: CopierEnv; status: CopierStatus; channels: CopierChannel[]; /** That list is from now. */ channelsKnown: boolean; now: number }>();
 defineEmits<{ halt: [close: boolean]; resumed: [] }>();
 
 const text = computed(() => ENV_TEXT[props.env]);
 const e = computed(() => props.status[props.env]);
-const st = computed(() => envState(props.env, props.status, props.now));
+const st = computed(() => envState(props.env, props.status, props.now, props.channelsKnown ? props.channels : null));
 const off = computed(() => liveOff(props.env, props.status));
 const open = computed(() => openTrades(e.value).length);
 const account = computed(() => e.value?.account ?? null);

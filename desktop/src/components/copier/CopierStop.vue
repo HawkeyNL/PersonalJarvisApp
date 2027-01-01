@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { STOP_FACTS, STOP_LABEL, stopCopying, stopState } from "../../copierSetup";
+import { STOP_FACTS, STOP_LABEL, stopCopying, stopState, stopUnconfirmed } from "../../copierSetup";
 import { copierApi, copierSigns } from "../../copierApi";
-import { channelEntriesText, type CopierChannel, type CopierStatus } from "../../copier";
+import { channelEntriesText, entriesAfterStop, type CopierChannel, type CopierStatus } from "../../copier";
 
 // Stop copying one channel. It only reduces risk, so it needs no signature.
 // The outcome is kept outside the page, like a signature's.
-const props = defineProps<{ channel: CopierChannel; status: CopierStatus | null; now: number }>();
+const props = defineProps<{ channel: CopierChannel; status: CopierStatus | null; now: number; /** When that status was asked for. */ askedAt: number }>();
 /** Kept apart from the outcome: it follows each new report. */
 const entries = computed(() => channelEntriesText(props.channel.id, props.status, props.now));
+const after = computed(() => entriesAfterStop(props.channel.id, props.status, props.now, props.askedAt, request.value?.at ?? null));
 const emit = defineEmits<{ settled: [] }>();
 
 const id = computed(() => `stop ${props.channel.id}`);
@@ -22,7 +23,8 @@ const openBtn = ref<HTMLButtonElement | null>(null);
 const noteEl = ref<HTMLElement | null>(null);
 
 async function ask(): Promise<void> {
-  copierSigns.clear(id.value);
+  // A stop without a clear answer stays said, also when this one is cancelled.
+  if (!stopUnconfirmed(request.value)) copierSigns.clear(id.value);
   asking.value = true;
   await nextTick();
   cancelBtn.value?.focus();
@@ -77,7 +79,7 @@ watch([busy, note], async () => {
       <p class="t-sm"><strong>When you stopped:</strong></p>
       <ul class="t-sm"><li v-for="fact in note.facts" :key="fact">{{ fact }}</li></ul>
     </template>
-    <p v-if="note?.ok" class="t-sm"><strong>Now:</strong> {{ entries }}</p>
+    <p v-if="note?.ok && after" class="t-sm"><strong>Now:</strong> {{ after }}</p>
   </section>
 </template>
 

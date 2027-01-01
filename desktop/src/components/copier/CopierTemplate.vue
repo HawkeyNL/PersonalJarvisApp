@@ -6,7 +6,7 @@ import {
   DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, prettyJson, readNewVersion, readReplay, readSymbols, replayKind, setupError, showHidden, templateWarnings,
   unmappedIn, type ChannelDetail, type Config, type HistoryDays, type Replay, type ReplayFilter,
 } from "../../copierSetup";
-import { copierApi, useCopierRead } from "../../copierApi";
+import { copierApi, copierSigns, useCopierRead } from "../../copierApi";
 import { devDataSet } from "../../tradingApi";
 
 // One channel's template versions: edit, map names to contracts, compare with
@@ -139,7 +139,7 @@ const signing = ref(false);
 const approved = computed(() => version.value?.version === props.detail.channel.active_version && props.detail.channel.approval_valid);
 const approveBlocked = computed(() => {
   if (differs.value || !config.value) return `${isSaved.value ? "Refresh to open the draft you saved" : "Save or discard your changes"} before you approve. A signature covers a saved version, not what is in the editor.`;
-  return busy.value ? "Wait until the test is done." : approvalWaitsText(props.detail.channel.id, props.status, props.now);
+  return busy.value ? "Wait until the test is done." : approvalWaitsText(props.detail.channel, props.status, props.now);
 });
 /** Per account the instruments that have no contract there. */
 const unmapped = computed(() => ENVIRONMENTS.map((env) => ({ env, names: instruments.value.filter((i) => unmappedIn(i.name, symbols.value).includes(env)).map((i) => i.name) })).filter((u) => u.names.length));
@@ -149,6 +149,11 @@ const approve = async () => {
   if (!version.value || !config.value) throw "Nothing was signed.";
   await copierApi.approve(props.detail.channel.id, { version: version.value.version, activeVersion: props.detail.channel.active_version, config: config.value });
 };
+/** A new approval replaces a stop, also one that was never confirmed. */
+function settled(ok: boolean): void {
+  if (ok) copierSigns.clear(`stop ${props.detail.channel.id}`);
+  emit("saved");
+}
 const versionLabel = (n: number, author: string) => `Version ${n}, by ${author === "jarvis" ? "Jarvis" : "you"}${n === props.detail.channel.active_version ? " (active)" : ""}`;
 </script>
 
@@ -268,7 +273,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
         </template>
         <CopierSign
           :id="`template ${detail.channel.id}`" :label="`Approve version ${version.version}`" :title="`Approve version ${version.version}?`" :live="realMoney" :finished="approved" :agrees="approved" :reported="`${detail.channel.active_version} ${detail.channel.approval_valid}`" :blocked="approveBlocked"
-          :subject="`${version.version} ${detail.channel.active_version} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @busy="signing = $event" @settled="emit('saved')"
+          :subject="`${version.version} ${detail.channel.active_version} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @busy="signing = $event" @settled="settled"
         >
           <li>Channel: {{ detail.channel.name }} (ID <span class="mono">{{ detail.channel.id }}</span>)</li>
           <li>{{ detail.channel.active_version === null ? "It becomes the first active version." : `It replaces version ${detail.channel.active_version}.` }} Only messages posted after this can open a trade.</li>

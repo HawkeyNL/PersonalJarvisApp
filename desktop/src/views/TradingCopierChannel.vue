@@ -9,9 +9,9 @@ import JvSegmented from "../components/jv/JvSegmented.vue";
 import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
-import { ENVIRONMENTS, STOPS_UNKNOWN, ageNotice, channelState, copierFailureText, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText, unfinishedStops } from "../copier";
-import { activeContracts, readChannelDetail } from "../copierSetup";
-import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
+import { ENVIRONMENTS, STOPS_UNKNOWN, ageNotice, channelState, copierFailureText, isCurrent, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText, unfinishedStops, type CopierEnv } from "../copier";
+import { activeContracts, readChannelDetail, stopUnconfirmed } from "../copierSetup";
+import { COPIER_REFRESH_MS, copierApi, copierSigns, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
 import { autoRefresher } from "../memecoin";
 import { COPIER_DATA_SETS } from "../tradingApi";
@@ -20,13 +20,15 @@ import { COPIER_DATA_SETS } from "../tradingApi";
 // stay mounted, so switching never loses an edit.
 const route = useRoute();
 const id = computed(() => (isSnowflake(route.params.channel) ? route.params.channel : ""));
+/** When the newest request went out. Only that one may set what is shown. */
+const asked = { channel: 0, status: 0 };
 const { state, quietFailure, reload } = useCopierRead({
-  live: () => (id.value ? copierApi.channel(id.value) : Promise.reject({ name: "ApiError", status: 404 })),
-  fixture: (f, set) => f.channelFixture(set, id.value), read: (x) => readChannelDetail(x, id.value), keepShown: true,
+  live: () => ((asked.channel = Date.now()), id.value ? copierApi.channel(id.value) : Promise.reject({ name: "ApiError", status: 404 })),
+  fixture: (f, set) => ((asked.channel = Date.now()), f.channelFixture(set, id.value)), read: (x) => readChannelDetail(x, id.value), keepShown: true,
 });
 const signals = useCopierRead({ live: copierApi.signals, fixture: (f, set) => f.signalsFixture(set), read: readSignals, keepShown: true });
 // Whether the signed limits are switched on, kept recent while in view.
-const status = useCopierRead({ live: copierApi.status, fixture: (f, set) => f.statusFixture(set), read: readStatus, keepShown: true });
+const status = useCopierRead({ live: () => ((asked.status = Date.now()), copierApi.status()), fixture: (f, set) => ((asked.status = Date.now()), f.statusFixture(set)), read: readStatus, keepShown: true });
 const statusFailure = computed(() => status.quietFailure.value ?? (status.state.value.kind === "failed" ? status.state.value.failure : null));
 const report = computed(() => (status.state.value.kind === "ok" && status.state.value.data.enabled ? status.state.value.data : null));
 /** After a stop: the channel, and what is left of it. */
@@ -43,6 +45,14 @@ const tab = ref("template");
 const template = ref<InstanceType<typeof CopierTemplate> | null>(null);
 const forms = ref<InstanceType<typeof CopierMandateForm>[]>([]);
 const d = computed(() => (state.value.kind === "ok" ? state.value.data : null));
+/** When what is shown was asked for; a failed refresh changes neither. */
+const channelAt = ref(0), statusAt = ref(0);
+watch(d, () => (channelAt.value = asked.channel), { flush: "sync" });
+watch(report, () => (statusAt.value = asked.status), { flush: "sync" });
+/** What the channel may do in an account; null while that is not known now. */
+const use = (env: CopierEnv) =>
+  !d.value || quietFailure.value || !isCurrent(channelAt.value, now.value) || stopUnconfirmed(copierSigns.get(`stop ${id.value}`)) ? null
+    : { active_version: d.value.channel.active_version, approval_valid: d.value.channel.approval_valid, contracts: activeContracts(d.value, env) };
 const own = computed(() => (signals.state.value.kind === "ok" ? signals.state.value.data.filter((s) => s.channel_id === id.value) : []));
 const refresh = () => Promise.all([reload(), signals.reload(), status.reload(), ...forms.value.map((f) => f.reload())]);
 
@@ -95,8 +105,8 @@ onUnmounted(() => {
         <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :status="report" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade. Halting or letting limits expire stops new trades; it does not close open ones.</p>
-          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :status="report" @settled="status.reload" /></div>
-          <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" @settled="settled" />
+          <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :use="use(env)" :status="report" @settled="status.reload" /></div>
+          <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" :asked-at="statusAt" @settled="settled" />
         </div>
         <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>
