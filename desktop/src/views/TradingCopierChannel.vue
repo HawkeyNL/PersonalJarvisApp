@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import InfoTip from "../components/InfoTip.vue";
 import CopierMandateForm from "../components/copier/CopierMandateForm.vue";
 import CopierSignals from "../components/copier/CopierSignals.vue";
 import CopierStop from "../components/copier/CopierStop.vue";
@@ -10,6 +11,7 @@ import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { ENVIRONMENTS, STOPS_UNKNOWN, ageNotice, channelState, copierFailureText, isAfterStop, isCurrent, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText, unfinishedStops, type CopierEnv, type KnownUse } from "../copier";
+import { RULES } from "../copierRules";
 import { activeContracts, readChannelDetail, stopUnclear, stopUnconfirmed } from "../copierSetup";
 import { COPIER_REFRESH_MS, copierApi, copierSigns, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
@@ -107,6 +109,7 @@ onUnmounted(() => {
         <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :status="report" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. A follow-up can only lower the risk of an open trade, and is carried out in simulation only. In simulation, an edited signal can only move the stop of an open trade to a lower risk, which also cancels its entry orders that still wait. Deleting a signal only cancels those orders. Neither closes a position. Halting or letting limits expire stops new trades; it does not close open ones.</p>
+          <p class="t-sm tc-more"><span>Follow-ups <InfoTip about="follow-ups" :text="RULES.followups" /></span><span>Edited and deleted signals <InfoTip about="edited and deleted signals" :text="RULES.changes" /></span><span>Revoked devices <InfoTip about="revoked devices" :text="RULES.approval" /></span></p>
           <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :use="use(env)" :after-stop="!lastStop || isAfterStop(statusAt, lastStop.at)" :status="report" @settled="status.reload" /></div>
           <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" :asked-at="statusAt" @settled="settled" />
         </div>
@@ -123,6 +126,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.tc-more { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .tc-tabs { align-self: flex-start; }
 .tc-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; align-items: start; }
 </style>

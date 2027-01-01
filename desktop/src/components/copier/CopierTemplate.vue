@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
+import InfoTip from "../InfoTip.vue";
+import { RULES } from "../../copierRules";
 import { ENVIRONMENTS, ENV_TEXT, approvalWaitsText, copierFailureText, isoTime, outcomeText, timeText, type CopierStatus } from "../../copier";
 import {
   DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, prettyJson, readNewVersion, readReplay, readSymbols, replayKind, setupError, showHidden, templateWarnings,
@@ -227,7 +229,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
       </section>
 
       <section class="card td-col" :aria-labelledby="`${uid}-t`">
-        <h2 :id="`${uid}-t`">Test on past messages</h2>
+        <div class="td-title"><h2 :id="`${uid}-t`">Test on past messages</h2><InfoTip about="which messages are follow-ups" :text="RULES.followups" /></div>
         <p class="t-sm t-2">See what these rules{{ dirty ? ", with your unsaved changes," : "" }} would have read in each message. It places no orders and does not check prices or limits. It reads Discord with your own account.</p>
         <div class="ct-actions">
           <div class="seg" role="group" aria-label="Days to test"><button v-for="d in HISTORY_DAYS" :key="d" type="button" :aria-pressed="days === d" @click="days = d">{{ d }} days</button></div>

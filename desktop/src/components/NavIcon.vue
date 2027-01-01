@@ -44,6 +44,7 @@ export const PATHS = {
   play: "M7 4l13 8-13 8z",
   calendar: "M4 6h16v14H4zM4 10h16M9 3v4M15 3v4",
   alert: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 8v5M12 16h.01",
+  info: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 11v5M12 8h.01",
   goal: "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zM12 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2z",
   spark: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4",
   briefcase: "M3 8h18v12H3zM8 8V5h8v3M3 13h18",
