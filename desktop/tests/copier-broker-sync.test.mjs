@@ -135,7 +135,10 @@ test("revoking a Mac names the command that ends its limits, other devices do no
 });
 
 test("a first start does not read as damage, and each fix is named in full", () => {
-  for (const code of ["ledger_reset", "state_reset"]) assert.match(issueText(code), /missing or damaged.* This is normal on a first start\./);
+  assert.match(issueText("ledger_reset"), /missing or damaged.* This is normal on a first start\./);
+  // Core never reports this one on a first start: it is always a real loss.
+  assert.match(issueText("state_reset"), /missing or damaged/);
+  assert.doesNotMatch(issueText("state_reset"), /first start/);
   assert.match(issueText("signer_not_trusted"), /Approve the templates of its channels again and sign the limits again, then resume\./);
   assert.match(issueText("trusted_keys_missing"), /sudo systemctl restart jarvis-copier-broker\.service\.$/);
 });
