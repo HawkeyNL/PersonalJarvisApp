@@ -64,7 +64,7 @@ export function statusFixture(set: FixtureSet) {
       simulation: env({
         halted: true, halt_persisted: false, reconciled: false, trades: worstTrades(),
         strategies: [strategy(0, { enabled: false, disabled_reason: "stop_failed" }), strategy(1, { expires_at_ms: ago(5) })],
-        account: { equity: "-99999999999.123456", pnl_24h: "-1234567.891", pnl_7d: null, daily_used_pct: "412.55", daily_limit_pct: "3", weekly_used_pct: null, weekly_limit_pct: "8", max_open_trades: 3 },
+        account: { equity: "-99999999999.123456", pnl_24h: "-1234567.891", pnl_7d: null, daily_used_pct: "412.55", daily_limit_pct: "3", weekly_used_pct: null, weekly_limit_pct: "10", max_open_trades: 3 },
       }),
       production: env({ trades: [trade(3, { ...liveBtc, protected: false, issue: "close_failed", unrealized_pnl: "-88.4" })], strategies: [strategy(1)] }),
     };
@@ -243,7 +243,7 @@ export function mandateFixture(set: FixtureSet, environment: CopierEnv) {
     mandate_sha256: "b".repeat(64),
     mandate: {
       environment, expires_at_ms: ahead(set === "worst" ? -1 : live ? 14 : 30), instruments: ["BTCUSDT"], risk_per_trade_pct: live ? "0.25" : "1", daily_loss_pct: live ? "1" : "3",
-      weekly_loss_pct: live ? "2" : "8", max_open_positions: live ? 1 : 3, max_trades_per_day: 10, max_leverage: 5, sl_min_distance_pct: "0.2", sl_max_distance_pct: "10",
+      weekly_loss_pct: "10", max_open_positions: live ? 1 : 3, max_trades_per_day: 10, max_leverage: 5, sl_min_distance_pct: "0.2", sl_max_distance_pct: "10",
       tp_max_distance_pct: "50", max_signal_age_ms: 60_000, max_entry_deviation_bps: 50, slippage_bps: 30, stop_slippage_bps: 100, maintenance_margin_pct: "2.5",
       cooldown_after_losses: 3, cooldown_ms: 14_400_000,
       strategy: { entry_mode: live ? "best_price" : "split", tp1_moves_sl_to_entry: true, tp_allocation_pct: ["50", "30"], trim_some: "move_sl_to_entry" },

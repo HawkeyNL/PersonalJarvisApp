@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
 import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type KnownUse, type CopierEnv, type CopierStatus } from "../../copier";
-import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, type MandateForm } from "../../copierSetup";
+import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, weeklyNote, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
 
 // The limits of one channel in one account. Each account has its own form and
@@ -35,6 +35,8 @@ const isChanged = computed(() => Object.keys(changed.value).length > 0);
 defineExpose({ reload });
 
 const issues = computed(() => formIssues(form.value));
+/** Notes under a field without an issue. */
+const notes = computed<Record<string, string | null>>(() => ({ weekly_loss_pct: issues.value.weekly_loss_pct || issues.value.daily_loss_pct ? null : weeklyNote(form.value) }));
 const runner = computed(() => runnerPct(form.value.targets));
 const groups = [
   { title: "Limits", fields: LIMIT_FIELDS.filter((f) => !f.more) },
@@ -99,7 +101,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
                 :aria-invalid="!!issues[f.key]" :aria-describedby="`${uid}-${f.key}-e`"
               /><span class="cm-unit t-sm t-2">{{ f.unit }}</span>
             </span>
-            <span :id="`${uid}-${f.key}-e`" class="err">{{ issues[f.key] }}</span>
+            <span :id="`${uid}-${f.key}-e`" :class="notes[f.key] ? 'td-note' : 'err'">{{ issues[f.key] ?? notes[f.key] }}</span>
           </div>
         </component>
       </template>
@@ -162,7 +164,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
 .cm-group summary { cursor: pointer; font-weight: 600; color: var(--accent-text); padding: 4px 0; }
 .cm-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--separator); font-size: 14px; }
 .cm-set legend > span, .cm-row label > span, .cm-option > span > span, .cm-switch > span > span { display: block; }
-.cm-row .err { grid-column: 1 / -1; }
+.cm-row > :is(.err, .td-note) { grid-column: 1 / -1; }
 .cm-row .err:empty { display: none; }
 .cm-value { display: flex; align-items: center; gap: 6px; }
 .cm-value .input { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }

@@ -352,7 +352,7 @@ fn outcome(status: u16, confirmed: bool) -> Result<(), String> {
         200..=299 => {
             "Core answered, but did not confirm it. The outcome is unknown; refresh to check."
         }
-        400 | 422 => "Core refused it as not valid. Nothing changed.",
+        400 | 422 => NOT_VALID,
         401 | 403 => {
             "Core refused the signature, or this device may not approve. Nothing changed."
         }
@@ -368,6 +368,17 @@ fn outcome(status: u16, confirmed: bool) -> Result<(), String> {
         }
     };
     Err(text.into())
+}
+
+const NOT_VALID: &str = "Core refused it as not valid. Nothing changed.";
+const WEEKLY_OVER_50: &str = "Core refused these limits as not valid. Nothing changed. This can be because an older Core accepts at most 50% as the 7-day loss limit: update Core, or lower that limit.";
+
+/// Above 50%, a Core from before the 1 to 100% range can be the cause.
+fn mandate_refusal(error: String, weekly_loss_pct: &str) -> String {
+    if error == NOT_VALID && weekly_loss_pct.parse::<f64>().is_ok_and(|pct| pct > 50.0) {
+        return WEEKLY_OVER_50.into();
+    }
+    error
 }
 
 const STOP_PENDING: &str = "Nothing was approved: the last stop of this channel is not finished. The broker has not confirmed that every entry order is gone. Try again later. If this stays, look on WEEX for waiting orders of this channel and cancel them there.";
@@ -487,6 +498,7 @@ pub(super) async fn copier_set_mandate(
     let now_ms =
         u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp()).unwrap_or(0) * 1000;
     let expires_at_ms = mandate.expires_at_ms;
+    let weekly_loss_pct = mandate.weekly_loss_pct.clone();
     let operation = mandate_operation(&detail, id, mandate, &seen_sha256, state, now_ms)?;
     let strategy = operation.0.strategy_id.clone();
     sign(session, operation, format!("{BASE}/mandates"), |answer| {
@@ -496,6 +508,7 @@ pub(super) async fn copier_set_mandate(
             && answer["expires_at_ms"] == expires_at_ms
     })
     .await
+    .map_err(|error| mandate_refusal(error, &weekly_loss_pct))
 }
 
 /// Lift the halt of one account.
@@ -836,6 +849,24 @@ mod tests {
             Value::Null,
         ] {
             assert!(!stop_pending(&other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_refused_7_day_limit_above_50_mentions_an_older_core() {
+        let said = |status, weekly| mandate_refusal(outcome(status, false).unwrap_err(), weekly);
+        for (status, weekly, older) in [
+            (400, "50.5", true),
+            (422, "100", true),
+            (400, "50", false),
+            (409, "100", false),
+            (500, "100", false),
+        ] {
+            assert_eq!(
+                said(status, weekly) == WEEKLY_OVER_50,
+                older,
+                "{status} {weekly}"
+            );
         }
     }
 

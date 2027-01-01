@@ -4,7 +4,7 @@ import test from "node:test";
 
 import {
   LIMIT_FIELDS, activeContracts, authorsOf, buildConfig, cleanText, changedFrom, contractIssue, defaultForm, draftError, editorState, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, printConfig, readChannelDetail, readConfig,
-  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, STOP_FACTS, stopCopying, stopState, templateWarnings, unmappedIn,
+  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, STOP_FACTS, stopCopying, stopState, templateWarnings, unmappedIn, weeklyNote,
 } from "../src/copierSetup.ts";
 import { createSigns } from "../src/copierSign.ts";
 import {
@@ -91,7 +91,8 @@ test("a combined follow-up that ends open gets a warning", () => {
 test("the suggested limits are valid, and live starts smaller", () => {
   for (const env of ["simulation", "production"]) assert.deepEqual(formIssues(defaultForm(env)), {});
   const sim = defaultForm("simulation").limits, live = defaultForm("production").limits;
-  for (const k of ["risk_per_trade_pct", "daily_loss_pct", "weekly_loss_pct", "max_open_positions"]) assert.ok(Number(live[k]) < Number(sim[k]), k);
+  for (const k of ["risk_per_trade_pct", "daily_loss_pct", "max_open_positions"]) assert.ok(Number(live[k]) < Number(sim[k]), k);
+  assert.deepEqual([sim.weekly_loss_pct, live.weekly_loss_pct], ["10", "10"]);
   assert.deepEqual(Object.keys(sim).sort(), LIMIT_FIELDS.map((f) => f.key).sort());
 });
 
@@ -117,6 +118,17 @@ test("limits outside the broker's bounds are named", () => {
   assert.match(said((f) => (f.targets = ["33,333", "", "", "", ""])).targets, /can mean 33333 or 33\.333/);
   assert.match(said((f) => (f.targets = ["60", "50", "", "", ""])).targets, /add up to/);
   assert.deepEqual(["0,125", "1.125", "0.3333333333", "2,5"].map(parseNumber), [0.125, 1.125, 0.3333333333, 2.5]);
+});
+
+test("the 7-day limit runs from 1 to 100, and says when it hardly protects", () => {
+  const at = (daily, weekly) => edit(defaultForm("production"), (f) => Object.assign(f.limits, { risk_per_trade_pct: "0.1", daily_loss_pct: daily, weekly_loss_pct: weekly }));
+  for (const ok of ["1", "1,0", "50.5", "100"]) assert.deepEqual(formIssues(at("1", ok)), {}, ok);
+  for (const bad of ["0", "0.99", "100.01"]) assert.equal(formIssues(at("0.5", bad)).weekly_loss_pct, "Must be 1 to 100.", bad);
+  assert.match(weeklyNote(at("1", "10")), /24-hour limit of 1%.*normally not/);
+  assert.match(weeklyNote(at("1,5", "11")), /24-hour limit of 1\.5%/);
+  for (const [daily, weekly] of [["1", "7.2"], ["3", "22.9"], ["10", "94.8"], ["20", "99.9"], ["", "10"], ["1", "x"]]) assert.equal(weeklyNote(at(daily, weekly)), null, `${daily} ${weekly}`);
+  for (const [daily, weekly] of [["1", "7.3"], ["3", "23"], ["10", "94.9"]]) assert.match(weeklyNote(at(daily, weekly)), /normally not/, `${daily} ${weekly}`);
+  for (const daily of ["1", "10", "20"]) assert.equal(weeklyNote(at(daily, "100")), "At 100%, this limit only switches the channel off after about half of the equity is lost.");
 });
 
 test("a mandate only fills the form of its own account", () => {

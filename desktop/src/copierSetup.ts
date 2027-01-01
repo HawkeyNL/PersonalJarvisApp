@@ -161,7 +161,7 @@ export const STOP_LABEL = "Stop copying this channel";
 export const STOP_FACTS = [
   "No new signals are copied. An entry that was already sent can still open.",
   "Trades that are open now stay open, with the stop they have on WEEX. Stopping closes nothing.",
-  'Follow-ups for these trades, such as "SL to entry" or "close all", may still be carried out, in simulation only. Check the trades on WEEX yourself.',
+  'Follow-ups for these trades, such as "SL to entry" or "close all", and edits or deletions of their signals may still be carried out, in simulation only. Check the trades on WEEX yourself.',
 ];
 /** The outcome of a stop and whether Core still reports it: a new approval ends it. */
 export const stopState = (c: { name: string; active_version: number | null }) => ({
@@ -319,7 +319,7 @@ export type LimitField = {
 export const LIMIT_FIELDS: LimitField[] = [
   { key: "risk_per_trade_pct", label: "Risk per trade", help: "of equity, fees and slippage included", unit: "%", min: 0, max: 5, above: true },
   { key: "daily_loss_pct", label: "24-hour loss limit", help: "losses plus open risk, all channels together", unit: "%", min: 0, max: 20, above: true },
-  { key: "weekly_loss_pct", label: "7-day loss limit", help: "reaching it switches the channel off", unit: "%", min: 0, max: 50, above: true },
+  { key: "weekly_loss_pct", label: "7-day loss limit", help: "reaching it switches the channel off", unit: "%", min: 1, max: 100 },
   { key: "max_open_positions", label: "Open trades", help: "at once, all channels together", unit: "", min: 1, max: 20, whole: true },
   { key: "max_trades_per_day", label: "Trades per day", help: "accepted signals", unit: "", min: 1, max: 100, whole: true },
   { key: "max_leverage", label: "Highest leverage", help: "isolated margin", unit: "×", min: 1, max: 20, whole: true },
@@ -354,13 +354,13 @@ export type MandateForm = {
 };
 
 const DEFAULT_LIMITS: Record<string, string> = {
-  risk_per_trade_pct: "1", daily_loss_pct: "3", weekly_loss_pct: "8", max_open_positions: "3", max_trades_per_day: "10", max_leverage: "5", max_signal_age_ms: "60",
+  risk_per_trade_pct: "1", daily_loss_pct: "3", weekly_loss_pct: "10", max_open_positions: "3", max_trades_per_day: "10", max_leverage: "5", max_signal_age_ms: "60",
   sl_min_distance_pct: "0.2", sl_max_distance_pct: "10", tp_max_distance_pct: "50", max_entry_deviation_bps: "50", slippage_bps: "30", stop_slippage_bps: "100",
   maintenance_margin_pct: "2.5", cooldown_after_losses: "3", cooldown_ms: "240",
 };
 /** Starting values: the broker's defaults, and much smaller ones for real money. */
 export const defaultForm = (env: CopierEnv): MandateForm => ({
-  limits: env === "simulation" ? { ...DEFAULT_LIMITS } : { ...DEFAULT_LIMITS, risk_per_trade_pct: "0.25", daily_loss_pct: "1", weekly_loss_pct: "2", max_open_positions: "1" },
+  limits: env === "simulation" ? { ...DEFAULT_LIMITS } : { ...DEFAULT_LIMITS, risk_per_trade_pct: "0.25", daily_loss_pct: "1", max_open_positions: "1" },
   days: "30", entry_mode: "split", targets: ["50", "50", "", "", ""], tp1_moves_sl_to_entry: true, trim_moves_sl_to_entry: true,
 });
 
@@ -492,6 +492,15 @@ export function runnerPct(targets: string[]): number | null {
   if (values.some((v) => v === null || v > 100)) return null;
   const left = 100 - values.reduce<number>((sum, v) => sum + (v ?? 0), 0);
   return left < -1e-9 ? null : Number(Math.max(0, left).toFixed(4));
+}
+
+/** Said under a valid 7-day limit that hardly protects; null when it does. Core
+ *  compares a loss with the equity that is left after it, so seven days at a
+ *  24-hour limit of d add up to (1 + d)^7 - 1, and 100% is half of the start. */
+export function weeklyNote(form: MandateForm): string | null {
+  const daily = parseNumber(form.limits.daily_loss_pct, 20), weekly = parseNumber(form.limits.weekly_loss_pct, 100);
+  if (weekly === 100) return "At 100%, this limit only switches the channel off after about half of the equity is lost.";
+  return daily && weekly && weekly > ((1 + daily / 100) ** 7 - 1) * 100 ? `With a 24-hour limit of ${daily}%, this 7-day limit will normally not be the one that stops trading.` : null;
 }
 
 /** Per field what the broker would refuse; empty when all of it is valid. */
