@@ -92,6 +92,8 @@ test("a filled trade without a confirmed stop never reads as protected", () => {
   const unfilled = { protected: false, filled: "0", remaining: "0" };
   for (const entries_resting of [true, null]) assert.equal(label({ ...unfilled, entries_resting }), "Waiting for entry");
   assert.equal(label({ ...unfilled, entries_resting: false }), "No entry order left");
+  assert.equal(label({ ...unfilled, entries_resting: false, issue: "order_unresolved" }), "Entry order not found");
+  assert.equal(label({ ...unfilled, entries_resting: true, issue: "order_unresolved" }), "Waiting for entry");
   assert.equal(label({ protected: false, phase: "closing" }), "Closing, no confirmed stop");
   assert.equal(label({ phase: "closing" }), "Closing");
   assert.equal(label({}, { current: false }), "Stop at last report");
@@ -184,7 +186,7 @@ test("a halt is only confirmed when the broker says so for every account asked",
     assert.equal(out.ok, false);
     assert.match(out.message, /did not confirm/);
   }
-  assert.match((await run("simulation", false, { simulation: { ...good, persisted: false } })).message, /could not save it/);
+  assert.match((await run("simulation", false, { simulation: { ...good, persisted: false } })).message, /^Halted at .*has not saved it yet for the simulation\. A restart may undo it, so halt again\.$/);
   assert.match((await run("all", false, { name: "NetworkError" })).message, /unknown whether the halt arrived/);
   assert.match((await run("all", false, { name: "ApiError", status: 401 })).message, /Sign in again/);
   assert.match((await run("all", false, { name: "ApiError", status: 503 })).message, /not confirmed, so trading may continue/);

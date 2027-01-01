@@ -382,7 +382,23 @@ export const activeStrategies = (e: EnvStatus, now: number) => e.strategies.filt
  *  counts what was closed again, and misses a fill that is still unknown. */
 const isExposed = (t: Trade) => t.phase !== "closed" && decimalSign(t.remaining) === 1;
 
-const entryOrders = (trades: Trade[]) => ({ resting: trades.filter((t) => t.entries_resting === true).length, unknown: trades.filter((t) => t.entries_resting === null).length });
+/** Given up, not ruled out: the broker never found the order. */
+const isLost = (t: Trade) => t.issue === "order_unresolved" && (t.phase === "closed" || t.entries_resting === false);
+/** What is known of an account's entry orders, of one channel or of all.
+ *  `stopped`: the broker switched a channel off over an order, and no trade
+ *  says so any more, because a later issue took its place. */
+function entryOrders(e: EnvStatus | null, channel?: string) {
+  const mine = (x: { channel_id: string | null }) => channel === undefined || x.channel_id === channel;
+  const trades = (e?.trades ?? []).filter(mine), open = openTrades(e).filter(mine);
+  return {
+    resting: open.filter((t) => t.entries_resting === true).length,
+    unknown: open.filter((t) => t.entries_resting === null).length,
+    lost: trades.filter(isLost).length,
+    stopped: !trades.some((t) => t.issue === "order_unresolved") && (e?.strategies ?? []).some((s) => mine(s) && s.disabled_reason === "order_unresolved"),
+  };
+}
+const lostText = (n: number) => `${n} ${n === 1 ? "trade has" : "trades have"} an entry order that was never found. Check WEEX.`;
+const STOPPED_TEXT = "was switched off because an order's result stayed unknown, so an entry order may still fill. Check WEEX.";
 /** Beside a trade that is not closed; null when no entry order is left. */
 export const entryOrderText = (t: Trade): string | null =>
   t.phase === "closed" || t.entries_resting === false ? null : t.entries_resting ? "An entry order may still fill." : "Unknown whether an entry order may still fill.";
@@ -392,10 +408,14 @@ export function channelEntriesText(channel: string, s: CopierStatus | null, now:
   const unknown = "It is not known right now whether an entry order from this channel may still fill. Check WEEX.";
   if (!s) return unknown;
   const lines = ENVIRONMENTS.flatMap((env) => {
-    const n = entryOrders(openTrades(s[env]).filter((t) => t.channel_id === channel)).resting;
-    return n ? [`${ENV_TEXT[env].name} (${ENV_TEXT[env].money.toLowerCase()}): ${n} ${n === 1 ? "trade has" : "trades have"} an entry order that may still fill.`] : [];
+    const { resting: n, lost, stopped } = entryOrders(s[env], channel);
+    return [
+      ...(n ? [`${n} ${n === 1 ? "trade has" : "trades have"} an entry order that may still fill.`] : []),
+      ...(lost ? [lostText(lost)] : []),
+      ...(stopped ? [`this channel ${STOPPED_TEXT}`] : []),
+    ].map((line) => `${ENV_TEXT[env].name} (${ENV_TEXT[env].money.toLowerCase()}): ${line}`);
   });
-  const known = isCurrent(s.as_of_ms, now) && ENVIRONMENTS.every((env) => s[env]?.reconciled && !entryOrders(openTrades(s[env]).filter((t) => t.channel_id === channel)).unknown);
+  const known = isCurrent(s.as_of_ms, now) && ENVIRONMENTS.every((env) => s[env]?.reconciled && !entryOrders(s[env], channel).unknown);
   if (!known) lines.push(lines.length ? unknown.replace("an entry", "another entry") : unknown);
   return lines.join(" ") || "The last report shows no entry order from this channel that may still fill.";
 }
@@ -403,9 +423,12 @@ export function channelEntriesText(channel: string, s: CopierStatus | null, now:
 /** What a halt without closing leaves behind, from what is known now. The
  *  worst comes first; what is not known is never called safe. */
 export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: number): string {
-  const envs = (scope === "all" ? ENVIRONMENTS : [scope]).filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
+  const asked = scope === "all" ? ENVIRONMENTS : [scope];
+  const envs = asked.filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
   let stuck = 0, bare = 0, closing = 0, unsure = 0, kept = 0;
-  const entries = entryOrders(envs.flatMap(openTrades));
+  // Also where live is off: an order that was never found may be left there.
+  const entries = asked.map((env) => entryOrders(s?.[env] ?? null));
+  const resting = entries.reduce((n, x) => n + x.resting, 0), lost = entries.reduce((n, x) => n + x.lost, 0);
   for (const e of envs) for (const t of openTrades(e)) {
     if (!isFilled(t) && !t.reconciling) continue; // only waiting for its entry
     if (t.issue === "close_failed") stuck++;
@@ -422,8 +445,10 @@ export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: numb
   const others = lines.length ? "Other open positions" : "Open positions";
   if (!known || unsure) lines.push(`${others} stay open. It is not known right now whether each has a stop, so check WEEX.`);
   else if (kept) lines.push(`${others} stay open and keep their stop on WEEX.`);
-  if (entries.resting) lines.push(`${entries.resting} ${entries.resting === 1 ? "trade has" : "trades have"} an entry order that may still fill until the broker confirms that it is cancelled.`);
-  if (entries.unknown) lines.push(`It is not known whether ${entries.resting ? "another" : "an"} entry order may still fill.`);
+  if (resting) lines.push(`${resting} ${resting === 1 ? "trade has" : "trades have"} an entry order that may still fill until the broker confirms that it is cancelled.`);
+  if (lost) lines.push(lostText(lost));
+  if (entries.some((x) => x.stopped)) lines.push(`A channel ${STOPPED_TEXT}`);
+  if (entries.some((x) => x.unknown)) lines.push(`It is not known whether ${resting ? "another" : "an"} entry order may still fill.`);
   return lines.join(" ") || "No copied position is open now.";
 }
 
@@ -513,7 +538,7 @@ const ISSUES: Record<string, string> = {
   credentials_missing: "The simulation has no working WEEX key.",
   trusted_keys_missing: "The broker trusts no device key yet, so nothing can be signed.",
   state_reset: "The broker's saved state was damaged. That account started halted, without mandates.",
-  halt_not_persisted: "A halt could not be saved. A restart may undo it, so halt again.",
+  halt_not_persisted: "The broker has not saved a halt yet. A restart may undo it, so halt again.",
   production_mandates_while_live_disabled: "A live mandate is signed, but live trading is off at the Home Node.",
   ledger_reset: "The broker's trade record was damaged. Positions from before are unknown to it, so check WEEX yourself.",
   ledger_not_persisted: "The broker could not save its trade record. That account is halted.",
@@ -554,7 +579,7 @@ export const disabledText = (code: string) => lookup(DISABLED, code);
 
 const TRADE_ISSUES: Record<string, string> = {
   entry_rejected: "WEEX refused an entry order.",
-  order_unresolved: "An entry order's result stayed unknown and it was never found.",
+  order_unresolved: "The result of an entry order stayed unknown. Check it on WEEX.",
   take_profit_missing: "A take-profit order was not confirmed. The stop still covers the position.",
   foreign_quantity: "The position is larger than what the copier bought. It keeps the stop, but you must close it on WEEX yourself.",
   stop_missing: "No confirmed stop. The broker is closing the position.",
@@ -563,7 +588,12 @@ const TRADE_ISSUES: Record<string, string> = {
   stop_move_failed: "The stop could not be moved. The earlier stop is still in place.",
   partial_close_failed: "A partial close was refused and is not sent again.",
 };
-export const tradeIssueText = (code: string) => lookup(TRADE_ISSUES, code);
+/** An unresolved order is either given up or still there; only
+ *  `entries_resting` tells which. */
+export const tradeIssueText = (code: string, resting: boolean | null) =>
+  code !== "order_unresolved" || typeof resting !== "boolean" ? lookup(TRADE_ISSUES, code)
+    : resting ? "The broker could not confirm that an entry order is gone. Check it on WEEX."
+    : "An entry order's result stayed unknown and it was never found. Check WEEX.";
 
 export const sideText = (side: Trade["side"]) => (side === "LONG" ? "Long" : "Short");
 export const usdt = (value: Decimal | null, sign = false) => (value === null ? "—" : `${formatDecimal(value, { places: 2, sign })} USDT`);
@@ -585,6 +615,7 @@ export function tradeState(t: Trade, { current, reconciled }: Trust): Label {
   if (!current) return { label: isExposed(t) ? "Stop at last report" : "Unknown", tone: "neg" };
   if (t.reconciling || !reconciled || (isFilled(t) && !isExposed(t))) return { label: "Checking WEEX", tone: "neg" };
   if (isExposed(t)) return { label: "Stop on WEEX", tone: "pos" };
+  if (isLost(t)) return { label: "Entry order not found", tone: "neg" };
   return t.entries_resting === false ? { label: "No entry order left", tone: "" } : { label: "Waiting for entry", tone: "acc" };
 }
 
@@ -754,7 +785,7 @@ export function channelState(c: CopierChannel): Label {
 export const UNKNOWN_CHANNEL = "Unknown channel";
 /** A strategy in the broker that is no channel: never hidden, as it can trade. */
 export function unknownStrategyText(s: CopierStrategy, now: number): string {
-  const state = !s.enabled ? "switched off" : s.expires_at_ms <= now ? "its limits have expired" : `may trade until ${formatDateTime(new Date(s.expires_at_ms))}`;
+  const state = s.disabled_reason !== null ? `switched off by the broker, ${disabledText(s.disabled_reason)}` : !s.enabled ? "switched off" : s.expires_at_ms <= now ? "its limits have expired" : `may trade until ${formatDateTime(new Date(s.expires_at_ms))}`;
   return `${UNKNOWN_CHANNEL} (${s.strategy}): ${state}. This app cannot change it; Halt stops its new trades too.`;
 }
 
@@ -785,6 +816,10 @@ export type HaltOutcome = { ok: boolean; message: string };
 
 export const scopeName = (scope: HaltScope) => (scope === "all" ? "both accounts" : scope === "production" ? "live (real money)" : "the simulation");
 
+/** Null when a restart cannot undo this account's halt. */
+export const unsavedHaltText = (env: CopierEnv, e: EnvStatus | null) =>
+  !e || e.halt_persisted ? null : `The broker has not saved the halt for ${scopeName(env)} yet. A restart may undo it, so halt again.`;
+
 /** Send the halt and word the outcome; it only reads as halted when the
  *  broker says so for every account asked for. */
 export async function sendHalt(scope: HaltScope, flatten: boolean, post: () => Promise<unknown>, now: () => Date = () => new Date()): Promise<HaltOutcome> {
@@ -811,7 +846,7 @@ export async function sendHalt(scope: HaltScope, flatten: boolean, post: () => P
   const unsaved = where((s) => !s?.persisted);
   const problems = [
     ...(refused ? [`the broker did not confirm that it closes positions in ${refused}. They may stay open. Try again, or close them on WEEX yourself.`] : []),
-    ...(unsaved ? [`the broker could not save it for ${unsaved}. A restart may undo it, so halt again.`] : []),
+    ...(unsaved ? [`the broker has not saved it yet for ${unsaved}. A restart may undo it, so halt again.`] : []),
   ];
   if (problems.length) return no(`Halted at ${at}, but ${problems.join(" Also, ")}`);
   const closing = where((s) => s?.flatten_pending === true);

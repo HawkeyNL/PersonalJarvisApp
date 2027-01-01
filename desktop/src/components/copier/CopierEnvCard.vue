@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, unknownStrategyText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
+import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, unknownStrategyText, unsavedHaltText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
 import { copierApi, signedLimits } from "../../copierApi";
 import { signTone } from "../../trading";
 
@@ -52,6 +52,7 @@ const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.chann
       </div>
     </div>
     <p v-if="st.detail" class="t-sm t-2">{{ st.detail }}</p>
+    <p v-if="unsavedHaltText(env, e)" class="t-sm td-neg">{{ unsavedHaltText(env, e) }}</p>
     <p v-for="x in unknown" :key="x.strategy" class="t-sm td-neg ce-any">{{ unknownStrategyText(x, now) }}</p>
     <template v-if="e && !off">
       <dl class="ce-figures">

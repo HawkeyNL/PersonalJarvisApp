@@ -3,7 +3,8 @@
 //      passes it on
 //   W  crates/copier-broker/tests/wire.rs, which pins every shape and code; its
 //      strategy "alpha" is "dc-11" here
-// `entries_resting` is from PersonalJarvis PR #414 at 13bdff5.
+// `entries_resting` is from PersonalJarvis PR #414 at 13bdff5; what it means
+// with `order_unresolved`, and a halt not saved yet, from #417 at b91592e1.
 // When Core changes one of these, copy it again: a guard that no longer fits
 // must fail here and not on the owner's screen.
 import assert from "node:assert/strict";
@@ -12,7 +13,7 @@ import test from "node:test";
 
 import {
   UNAVAILABLE_TEXT, copierFailure, copierMissing, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
-  channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, tradeIssueText, tradePnl,
+  channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, unsavedHaltText, tradeIssueText, tradePnl,
 } from "../src/copier.ts";
 import { draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
 import { LIMIT_READS_PER_MINUTE, createSignedLimits } from "../src/copierLimits.ts";
@@ -184,6 +185,9 @@ test("a strategy that is no channel stays visible, with its trades", () => {
   assert.equal(envState("simulation", s, 5).label, "Trading");
   assert.match(unknownStrategyText(s.simulation.strategies[0], 5), /^Unknown channel \(alpha\): may trade until .*Halt stops/);
   assert.match(unknownStrategyText(s.simulation.strategies[0], 9), /expired/);
+  const off = (disabled_reason) => unknownStrategyText({ ...s.simulation.strategies[0], enabled: false, disabled_reason }, 5);
+  assert.match(off("stop_failed"), /: switched off by the broker, a stop could not be confirmed\./);
+  assert.match(off(null), /: switched off\./);
 });
 
 test("an entry order that may still fill is said, and a missing field is unknown", () => {
@@ -203,6 +207,57 @@ test("an entry order that may still fill is said, and a missing field is unknown
   assert.match(shown(missing), /^Unknown/);
   assert.match(haltKeepText("simulation", withTrades(OPEN_TRADE), 5), /1 trade has an entry order that may still fill until/);
   assert.match(haltKeepText("simulation", withTrades(missing), 5), /not known whether an entry order/);
+});
+
+const LOST = { ...OPEN_TRADE, entries_resting: false, issue: "order_unresolved" };
+for (const [name, trade] of [
+  ["unfilled", { ...LOST, filled: "0", remaining: "0", protected: false }],
+  ["filled", LOST],
+  ["closed", { ...CLOSED_TRADE, issue: "order_unresolved" }],
+]) {
+  test(`an entry order that was never found is not certain: ${name} trade`, () => {
+    const s = withTrades(trade);
+    assert.equal(channelEntriesText("11", s, 5), "Simulation (play money): 1 trade has an entry order that was never found. Check WEEX.");
+    assert.match(channelEntriesText("12", s, 5), /^The last report shows no entry order/, "another channel");
+    for (const scope of ["simulation", "all"]) assert.match(haltKeepText(scope, s, 5), /1 trade has an entry order that was never found\. Check WEEX\.$/);
+    assert.doesNotMatch(haltKeepText("production", s, 5), /never found/);
+  });
+}
+
+test("an order that was never found is also said where live is off", () => {
+  const s = readStatus({ ...STATUS, live_enabled: false, production: { ...STATUS.production, trades: [{ ...CLOSED_TRADE, issue: "order_unresolved" }] } });
+  assert.match(haltKeepText("production", s, 5), /^1 trade has an entry order that was never found/);
+});
+
+test("a channel switched off over an order is not certain when its trade names another issue", () => {
+  const strategies = [{ id: "dc-11", enabled: false, expires_at_ms: 9, disabled_reason: "order_unresolved" }];
+  const s = (...trades) => readStatus({ ...STATUS, simulation: { ...STATUS.simulation, strategies, trades }, production: { ...STATUS.production, trades: [] } });
+  for (const trades of [[], [CLOSED_TRADE], [{ ...OPEN_TRADE, entries_resting: false, issue: "stop_missing" }]]) {
+    assert.match(channelEntriesText("11", s(...trades), 5), /^Simulation \(play money\): this channel was switched off because .* may still fill\. Check WEEX\.$/);
+    assert.match(haltKeepText("simulation", s(...trades), 5), /A channel was switched off because .* may still fill/);
+  }
+  assert.match(channelEntriesText("12", s(), 5), /^The last report shows no entry order/, "another channel");
+  assert.doesNotMatch(channelEntriesText("11", s(LOST), 5), /switched off/, "the trade says it already");
+});
+
+test("an unresolved order is only called never found when it is given up", () => {
+  const unresolved = (entries_resting) => tradeIssueText("order_unresolved", entries_resting);
+  assert.match(unresolved(false), /never found/);
+  assert.match(unresolved(true), /^The broker could not confirm that an entry order is gone/);
+  for (const text of [unresolved(null), unresolved(true)]) assert.doesNotMatch(text, /never found/);
+  assert.doesNotMatch(unresolved(null), /gone/);
+  assert.equal(channelEntriesText("11", withTrades({ ...LOST, entries_resting: true }), 5), "Simulation (play money): 1 trade has an entry order that may still fill.");
+  const missing = { ...LOST };
+  delete missing.entries_resting;
+  assert.match(channelEntriesText("11", withTrades(missing), 5), /^It is not known/);
+});
+
+test("a halt that is not saved yet is said per account, by name", () => {
+  const e = { ...readStatus(STATUS).simulation, halt_persisted: false };
+  assert.match(unsavedHaltText("simulation", e), /has not saved the halt for the simulation yet\. A restart may undo it/);
+  assert.match(unsavedHaltText("production", e), /for live \(real money\) yet/);
+  assert.equal(unsavedHaltText("production", { ...e, halt_persisted: true }), null);
+  assert.equal(unsavedHaltText("production", null), null);
 });
 
 test("a limit that could not be read is tried again, within the budget", async () => {

@@ -129,7 +129,7 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
                   <td><span class="badge" :class="ENV_TEXT[env].badge">{{ env === "production" ? "Live, real money" : "Simulation" }}</span></td>
                   <td class="tc-levels"><CopierLevels :trade="t" /></td>
                   <td v-if="results" class="r" :class="`td-${signTone(tradePnl(t))}`">{{ usdt(tradePnl(t), true) }}</td>
-                  <td class="tc-protection"><span class="badge" :class="tradeState(t, trust(env)).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t, trust(env)).label }}</span><span v-if="entryOrderText(t)" class="t-xs t-2">{{ entryOrderText(t) }}</span><span v-if="t.issue" class="t-xs td-neg">{{ tradeIssueText(t.issue) }}</span></td>
+                  <td class="tc-protection"><span class="badge" :class="tradeState(t, trust(env)).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t, trust(env)).label }}</span><span v-if="entryOrderText(t)" class="t-xs t-2">{{ entryOrderText(t) }}</span><span v-if="t.issue" class="t-xs td-neg">{{ tradeIssueText(t.issue, t.entries_resting) }}</span></td>
                 </tr>
               </tbody>
             </table>
