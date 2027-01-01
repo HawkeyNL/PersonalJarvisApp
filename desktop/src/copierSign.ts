@@ -4,7 +4,8 @@
 // tests load this file.
 import { reactive } from "vue";
 
-export type SignNote = { ok: boolean; text: string };
+/** `facts`: what Core answered, from the moment it was asked. */
+export type SignNote = { ok: boolean; text: string; facts?: string[] };
 /** One signature that was asked for; without a note it is still on its way. */
 export type SignRequest = {
   label: string;
@@ -32,14 +33,14 @@ export function createSigns(origin: () => string | null) {
     else delete state.requests[at(id)];
   }
   /** `label` names what is signed, so a late outcome still says what it is about. */
-  async function run(id: string, label: string, done: string, sign: () => Promise<void>, from: string | null = null): Promise<void> {
+  async function run(id: string, label: string, done: string, sign: () => Promise<string[] | void>, from: string | null = null): Promise<void> {
     if (isBusy(id)) return;
     const key = at(id); // the Home Node it was asked for, whatever comes next
     state.requests[key] = { label, note: null, from, after: null };
     let note: SignNote;
     try {
-      await sign();
-      note = { ok: true, text: done };
+      const facts = await sign();
+      note = { ok: true, text: done, ...(facts ? { facts } : {}) };
     } catch (error) {
       // Native errors are fixed sentences without secrets.
       note = { ok: false, text: `${label}: ${sentence(error)}` };
@@ -61,7 +62,7 @@ export function createSigns(origin: () => string | null) {
   function shown(id: string, now: SignState): SignNote | null {
     const r = get(id);
     if (!r?.note?.ok) return r?.note ?? null;
-    if (r.after === null) return { ok: true, text: "Core confirmed it. Refresh if this page does not show it yet." };
+    if (r.after === null) return { ...r.note, text: "Core confirmed it. Refresh if this page does not show it yet." };
     return r.note.text === now.done && r.after === now.reported && now.agrees ? r.note : null;
   }
   return { get, isBusy, clear, run, report, shown };

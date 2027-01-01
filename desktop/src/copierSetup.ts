@@ -9,13 +9,14 @@
 //   POST /channels/{id}/preview { days, config }              -> Replay (below)
 //   POST /channels/{id}/proposals { guild_id, days, authors } -> { version }
 //   POST /channels/{id}/versions { guild_id, config }         -> { version }
-//   DELETE /channels/{id}                -> { status: "inactive", channel_id }, no new trades
+//   DELETE /channels/{id}                -> { status: "inactive", channel_id, simulation, production }, no new
+//     trades; each account a StopState or null. 503: the stop is not confirmed
 //   GET  /mandates/dc-{channel id}/{environment}              -> { mandate: Mandate | null, mandate_sha256 }
 //   GET  /symbols?environment=                                -> { symbols: string[] }
 // A 4xx with { error } carries a reason in plain text, such as the template
 // compiler's. Message text passes through Core and is shown as text only.
 import {
-  ENVIRONMENTS, copierFailure, copierFailureText, isEnvironment, isMs, isSha256, isSnowflake, isVersionNumber, readChannel, readList, readOutcome,
+  ENVIRONMENTS, copierFailure, copierFailureText, isEnvironment, isMs, isSha256, isSnowflake, isVersionNumber, readChannel, readList, readOutcome, readStopReport, stopFacts,
   type CopierChannel, type CopierEnv, type Outcome,
 } from "./copier.ts";
 import { isBool, isCount, isDec, isList, isObj, isText, nullable, type Obj } from "./memecoin.ts";
@@ -165,17 +166,20 @@ export const STOP_FACTS = [
 export const stopState = (c: { name: string; active_version: number | null }) => ({
   done: `Stopped copying ${c.name}. ${STOP_FACTS.join(" ")}`, reported: `${c.active_version}`, agrees: c.active_version === null,
 });
-/** Stop one channel. Rejects with a sentence unless Core confirms this one. */
-export async function stopCopying(channel: string, send: () => Promise<unknown>): Promise<void> {
+/** Stop one channel. Rejects with a sentence unless Core confirms this one;
+ *  returns what Core knows per account. */
+export async function stopCopying(channel: string, send: () => Promise<unknown>): Promise<string[]> {
   let answer: unknown;
   try {
     answer = await send();
   } catch (error) {
     const e = error as { name?: string; status?: number } | null;
     if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) throw `Not stopped. ${setupError(error)} New trades can still open; use Halt to stop them all.`;
+    if (e?.name === "ApiError" && e.status === 503) throw "The stop could not be confirmed. Core may already refuse new entries of this channel, but after a restart they may still open, and so may an entry that was already sent. Stop again, which is safe, or use Halt to stop all new trades now.";
     throw STOP_UNKNOWN;
   }
   if (!isObj(answer) || answer.status !== "inactive" || answer.channel_id !== channel) throw STOP_UNKNOWN;
+  return stopFacts(readStopReport(answer));
 }
 const STOP_UNKNOWN = "Core did not confirm it, so new trades may still open. Refresh to see the channel's state, or use Halt to stop all new trades now.";
 

@@ -46,7 +46,7 @@ function worstTrades() {
 }
 
 export function statusFixture(set: FixtureSet) {
-  const base = { enabled: true, as_of_ms: ago(set === "stale" ? 47 : 0.1), live_enabled: true, issues: [] as string[], reader: { state: "connected", issues: [] as string[] } };
+  const base = { enabled: true, as_of_ms: ago(set === "stale" ? 47 : 0.1), live_enabled: true, issues: [] as string[], reader: { state: "connected", issues: [] as string[] }, stops: [] as unknown[] };
   switch (set) {
     case "disabled": return { enabled: false };
     case "empty": return { ...base, live_enabled: false, reader: { state: "idle", issues: [] }, simulation: env(), production: env({ available: false, credentials: false, halted: true }) };
@@ -60,6 +60,7 @@ export function statusFixture(set: FixtureSet) {
       ...base, live_enabled: false,
       issues: ["state_reset", "halt_not_persisted", "trade_needs_attention", "production_mandates_while_live_disabled", "a_code_from_a_newer_broker"],
       reader: { state: "stopped", issues: ["session_refused"] },
+      stops: [{ channel_id: CHANNELS[2], simulation: { entries_in_flight: 2, resting_entries_cancelled: false, order_unresolved: true }, production: null }],
       simulation: env({
         halted: true, halt_persisted: false, reconciled: false, trades: worstTrades(),
         strategies: [strategy(0, { enabled: false, disabled_reason: "stop_failed" }), strategy(1, { expires_at_ms: ago(5) })],
@@ -200,7 +201,8 @@ export function previewFixture(set: FixtureSet) {
 
 export function stopFixture(set: FixtureSet, channel_id: string) {
   if (set === "worst") throw { name: "ApiError", status: 503 };
-  return { status: "inactive", channel_id };
+  const done = { entries_in_flight: 0, resting_entries_cancelled: true, order_unresolved: false };
+  return { status: "inactive", channel_id, simulation: { ...done, entries_in_flight: 1, resting_entries_cancelled: false }, production: done };
 }
 
 export function newVersionFixture(set: FixtureSet) {

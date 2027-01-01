@@ -92,7 +92,7 @@ test("a filled trade without a confirmed stop never reads as protected", () => {
   const unfilled = { protected: false, filled: "0", remaining: "0" };
   for (const entries_resting of [true, null]) assert.equal(label({ ...unfilled, entries_resting }), "Waiting for entry");
   assert.equal(label({ ...unfilled, entries_resting: false }), "No entry order left");
-  assert.equal(label({ ...unfilled, entries_resting: false, issue: "order_unresolved" }), "Entry order not found");
+  assert.equal(label({ ...unfilled, entries_resting: false, issue: "order_unresolved" }), "Order result unknown");
   assert.equal(label({ ...unfilled, entries_resting: true, issue: "order_unresolved" }), "Waiting for entry");
   assert.equal(label({ protected: false, phase: "closing" }), "Closing, no confirmed stop");
   assert.equal(label({ phase: "closing" }), "Closing");

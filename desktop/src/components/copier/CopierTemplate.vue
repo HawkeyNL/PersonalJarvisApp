@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENVIRONMENTS, ENV_TEXT, copierFailureText, isoTime, outcomeText, timeText } from "../../copier";
+import { ENVIRONMENTS, ENV_TEXT, approvalWaitsText, copierFailureText, isoTime, outcomeText, timeText, type CopierStatus } from "../../copier";
 import {
   DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, prettyJson, readNewVersion, readReplay, readSymbols, replayKind, setupError, showHidden, templateWarnings,
   unmappedIn, type ChannelDetail, type Config, type HistoryDays, type Replay, type ReplayFilter,
@@ -12,7 +12,7 @@ import { devDataSet } from "../../tradingApi";
 // One channel's template versions: edit, map names to contracts, compare with
 // the active version and test on past messages. Saving makes a new draft;
 // a draft trades nothing.
-const props = defineProps<{ detail: ChannelDetail; now: number }>();
+const props = defineProps<{ detail: ChannelDetail; status: CopierStatus | null; now: number }>();
 const emit = defineEmits<{ saved: [] }>();
 const uid = useId();
 
@@ -139,7 +139,7 @@ const signing = ref(false);
 const approved = computed(() => version.value?.version === props.detail.channel.active_version && props.detail.channel.approval_valid);
 const approveBlocked = computed(() => {
   if (differs.value || !config.value) return `${isSaved.value ? "Refresh to open the draft you saved" : "Save or discard your changes"} before you approve. A signature covers a saved version, not what is in the editor.`;
-  return busy.value ? "Wait until the test is done." : null;
+  return busy.value ? "Wait until the test is done." : approvalWaitsText(props.detail.channel.id, props.status, props.now);
 });
 /** Per account the instruments that have no contract there. */
 const unmapped = computed(() => ENVIRONMENTS.map((env) => ({ env, names: instruments.value.filter((i) => unmappedIn(i.name, symbols.value).includes(env)).map((i) => i.name) })).filter((u) => u.names.length));

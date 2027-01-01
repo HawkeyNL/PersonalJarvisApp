@@ -56,6 +56,7 @@ watch([busy, note], async () => {
       <ul class="t-sm">
         <li v-for="fact in STOP_FACTS" :key="fact">{{ fact }}</li>
         <li>{{ entries }}</li>
+        <li>Do not count on waiting orders being cancelled. The result says what Core knows for each account.</li>
         <li>To copy again you approve a template version with a signature.</li>
       </ul>
       <div class="td-title cx-wrap">
@@ -72,7 +73,11 @@ watch([busy, note], async () => {
       <span>{{ note.text }}</span>
       <RouterLink v-if="!note.ok" class="btn btn-secondary btn-sm" to="/trading/copier">Go to Halt</RouterLink>
     </div>
-    <p v-if="note?.ok" class="t-sm">{{ entries }}</p>
+    <template v-if="note?.ok && note.facts">
+      <p class="t-sm"><strong>When you stopped:</strong></p>
+      <ul class="t-sm"><li v-for="fact in note.facts" :key="fact">{{ fact }}</li></ul>
+    </template>
+    <p v-if="note?.ok" class="t-sm"><strong>Now:</strong> {{ entries }}</p>
   </section>
 </template>
 

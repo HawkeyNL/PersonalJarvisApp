@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
-import { haltKeepText, scopeName, type CopierStatus } from "../../copier";
+import { haltKeepFacts, scopeName, type CopierStatus } from "../../copier";
 import { copierHalts } from "../../copierApi";
 
 // The halt questions and every halt on its way. Stopping new trades is one
@@ -52,7 +52,7 @@ async function confirm(event: MouseEvent): Promise<void> {
         </template>
         <template v-else>
           <li>No new trades are opened once the broker confirms the halt.</li>
-          <li>{{ haltKeepText(ask.scope, props.status, props.now) }}</li>
+          <li v-for="fact in haltKeepFacts(ask.scope, props.status, props.now)" :key="fact">{{ fact }}</li>
           <li>Resuming needs your signature, from Jarvis on a Mac with Touch ID.</li>
         </template>
       </ul>

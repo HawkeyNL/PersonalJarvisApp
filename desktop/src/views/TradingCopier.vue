@@ -10,8 +10,8 @@ import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { coalesce } from "../coalesce";
 import {
-  ENVIRONMENTS, ENV_TEXT, UNAVAILABLE_TEXT, UNKNOWN_CHANNEL, ageNotice, channelAccounts, channelState, copierFailureText, copierMissing, entryOrderText, isCurrent, isFilled, issueText, openTrades, partFailureText, quantity, readChannels, readSignals, readStatus,
-  readerIssueText, readerState, sideText, tradeIssueText, tradePnl, tradeState, usdt, type CopierEnv,
+  ENVIRONMENTS, ENV_TEXT, STOPS_UNKNOWN, UNAVAILABLE_TEXT, UNKNOWN_CHANNEL, ageNotice, channelAccounts, channelState, copierFailureText, copierMissing, entryOrderText, isCurrent, isFilled, issueText, openTrades, partFailureText, quantity, readChannels, readSignals, readStatus,
+  readerIssueText, readerState, sideText, tradeIssueText, tradePnl, tradeState, unfinishedStops, usdt, type CopierEnv,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, copierHalts, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
@@ -56,6 +56,7 @@ const trust = (env: CopierEnv) => ({ current: !!s.value && isCurrent(s.value.as_
 const quiet = computed(() => reads.map((r) => r.quietFailure.value).find((f) => f !== null) ?? null);
 const problems = computed(() => (s.value ? [...new Set([...s.value.issues.map(issueText), ...(s.value.reader?.issues ?? []).map(readerIssueText)])] : []));
 const channelList = computed(() => (channels.state.value.kind === "ok" ? channels.state.value.data : []));
+const stops = computed(() => unfinishedStops(s.value).map((x) => ({ ...x, name: channelList.value.find((c) => c.id === x.channel_id)?.name ?? `Channel ${x.channel_id}` })));
 /** Accounts without a report: their trades are not "none". */
 const unread = computed(() => ENVIRONMENTS.filter((env) => s.value && !s.value[env]).map((env) => ENV_TEXT[env].name.toLowerCase()).join(" and "));
 const trades = computed(() => ENVIRONMENTS.flatMap((env) => openTrades(s.value?.[env] ?? null).map((t) => ({ env, t }))));
@@ -109,8 +110,18 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
           <button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button>
         </div>
         <section v-if="problems.length" class="td-banner warn" aria-label="Needs your attention">
-          <ul class="tc-problems t-sm"><li v-for="p in problems" :key="p">{{ p }}</li></ul>
+          <ul class="td-list t-sm"><li v-for="p in problems" :key="p">{{ p }}</li></ul>
         </section>
+        <section v-if="stops.length" class="td-banner warn t-sm" aria-labelledby="tc-stops">
+          <div>
+            <h2 id="tc-stops">Stopped channels that need your attention</h2>
+            <template v-for="x in stops" :key="x.channel_id">
+              <p class="tc-stop"><RouterLink :to="`/trading/copier/${x.channel_id}`">{{ x.name }}</RouterLink></p>
+              <ul class="td-list"><li v-for="fact in x.facts" :key="fact">{{ fact }}</li></ul>
+            </template>
+          </div>
+        </section>
+        <p v-else-if="!s.stops && !s.issues.includes('stops_unknown')" class="t-sm t-2">{{ STOPS_UNKNOWN }}</p>
 
         <div class="tc-accounts">
           <CopierEnvCard v-for="env in ENVIRONMENTS" :key="env" :env="env" :status="s" :channels="channelList" :now="now" @halt="(close) => copierHalts.ask(env, close)" @resumed="status.reload" />
@@ -170,7 +181,7 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
 <style scoped>
 .tc-accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 16px; }
 .tc-halts { display: flex; flex-wrap: wrap; gap: 8px; }
-.tc-problems { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.tc-stop { margin-top: 8px; overflow-wrap: anywhere; }
 .tc-symbol { max-width: 220px; overflow-wrap: anywhere; }
 .tc-symbol > span, .tc-protection > .t-xs { display: block; }
 .tc-levels { width: 36%; min-width: 260px; }

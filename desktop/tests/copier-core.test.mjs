@@ -5,6 +5,7 @@
 //      strategy "alpha" is "dc-11" here
 // `entries_resting` is from PersonalJarvis PR #414 at 13bdff5; what it means
 // with `order_unresolved`, and a halt not saved yet, from #417 at b91592e1.
+// Stops are from #416 at 43709511: tests/copier/mod.rs and copier/store.rs.
 // When Core changes one of these, copy it again: a guard that no longer fits
 // must fail here and not on the owner's screen.
 import assert from "node:assert/strict";
@@ -13,9 +14,9 @@ import test from "node:test";
 
 import {
   UNAVAILABLE_TEXT, copierFailure, copierMissing, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
-  channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, unsavedHaltText, tradeIssueText, tradePnl,
+  channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, unfinishedStops, unsavedHaltText, approvalWaitsText, haltKeepFacts, tradeIssueText, tradePnl,
 } from "../src/copier.ts";
-import { draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
+import { stopCopying, draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
 import { LIMIT_READS_PER_MINUTE, createSignedLimits } from "../src/copierLimits.ts";
 import { humanizeCode } from "../src/memeStrategies.ts";
 
@@ -72,7 +73,7 @@ test("without an answer from the broker nothing reads as off, closed or unsigned
 test("every code Core can send has its own text", () => {
   const own = (text, codes) => { for (const c of codes.split(" ")) assert.notEqual(text(c), humanizeCode(c), c); };
   // routes/copier/trading.rs, then W: Issue
-  own(issueText, "broker_unavailable broker_timeout broker_busy ingest_off ingest_unavailable trades_not_all_listed");
+  own(issueText, "broker_unavailable broker_timeout broker_busy ingest_off ingest_unavailable trades_not_all_listed stops_unknown");
   own(issueText, "credentials_missing trusted_keys_missing state_reset halt_not_persisted production_mandates_while_live_disabled ledger_reset ledger_not_persisted strategy_auto_disabled trade_needs_attention");
   own(readerIssueText, "channel_list_not_applied channel_list_unknown no_credentials session_refused state_reset subscription_refused");
   own((state) => readerState({ state, issues: [] }).label, "no_credentials idle connecting connected backing_off stopped");
@@ -215,18 +216,26 @@ for (const [name, trade] of [
   ["filled", LOST],
   ["closed", { ...CLOSED_TRADE, issue: "order_unresolved" }],
 ]) {
-  test(`an entry order that was never found is not certain: ${name} trade`, () => {
+  test(`an order with an unknown result is not certain: ${name} trade`, () => {
     const s = withTrades(trade);
-    assert.equal(channelEntriesText("11", s, 5), "Simulation (play money): 1 trade has an entry order that was never found. Check WEEX.");
+    assert.equal(channelEntriesText("11", s, 5), "Simulation (play money): 1 trade has an order whose result stayed unknown. Check WEEX.");
     assert.match(channelEntriesText("12", s, 5), /^The last report shows no entry order/, "another channel");
-    for (const scope of ["simulation", "all"]) assert.match(haltKeepText(scope, s, 5), /1 trade has an entry order that was never found\. Check WEEX\.$/);
-    assert.doesNotMatch(haltKeepText("production", s, 5), /never found/);
+    for (const scope of ["simulation", "all"]) assert.match(haltKeepText(scope, s, 5), /1 trade has an order whose result stayed unknown\. Check WEEX\.$/);
+    assert.doesNotMatch(haltKeepText("production", s, 5), /stayed unknown/);
   });
 }
 
-test("an order that was never found is also said where live is off", () => {
+test("an order with an unknown result is also said where live is off", () => {
   const s = readStatus({ ...STATUS, live_enabled: false, production: { ...STATUS.production, trades: [{ ...CLOSED_TRADE, issue: "order_unresolved" }] } });
-  assert.match(haltKeepText("production", s, 5), /^1 trade has an entry order that was never found/);
+  const card = envState("production", s, 5);
+  assert.equal(card.tone, "neg");
+  assert.equal(card.detail, "Live trading is switched off at the Home Node. 1 trade has an order whose result stayed unknown. Check WEEX.");
+  assert.equal(envState("production", { ...s, production: { ...s.production, trades: [] } }, 5).detail, "Live trading is switched off at the Home Node. No real money is used.");
+  const on = { ...s, live_enabled: true, production: { ...s.production, halted: false, strategies: [] } };
+  assert.match(envState("production", on, 5).detail, /stayed unknown\. Check WEEX\.$/, "also with live on");
+  const halted = envState("production", { ...on, production: { ...on.production, halted: true } }, 5).detail;
+  assert.equal(halted.split("stayed unknown").length, 2, "said once");
+  assert.match(haltKeepText("production", s, 5), /^1 trade has an order whose result stayed unknown/);
 });
 
 test("a channel switched off over an order is not certain when its trade names another issue", () => {
@@ -238,15 +247,13 @@ test("a channel switched off over an order is not certain when its trade names a
   }
   assert.match(channelEntriesText("12", s(), 5), /^The last report shows no entry order/, "another channel");
   assert.doesNotMatch(channelEntriesText("11", s(LOST), 5), /switched off/, "the trade says it already");
-  assert.match(haltKeepText("simulation", s({ ...LOST, strategy_id: "dc-12" }), 5), /1 trade has .* never found.* A channel was switched off/, "another channel's trade does not hide it");
+  assert.match(haltKeepText("simulation", s({ ...LOST, strategy_id: "dc-12" }), 5), /1 trade has .* stayed unknown.* A channel was switched off/, "another channel's trade does not hide it");
 });
 
-test("an unresolved order is only called never found when it is given up", () => {
+test("an unresolved order is never said to be gone or not found", () => {
   const unresolved = (entries_resting) => tradeIssueText("order_unresolved", entries_resting);
-  assert.match(unresolved(false), /never found/);
+  for (const given of [false, null]) assert.equal(unresolved(given), "An order's result stayed unknown. Check WEEX.");
   assert.match(unresolved(true), /^The broker could not confirm that an entry order is gone/);
-  for (const text of [unresolved(null), unresolved(true)]) assert.doesNotMatch(text, /never found/);
-  assert.doesNotMatch(unresolved(null), /gone/);
   assert.equal(channelEntriesText("11", withTrades({ ...LOST, entries_resting: true }), 5), "Simulation (play money): 1 trade has an entry order that may still fill.");
   const missing = { ...LOST };
   delete missing.entries_resting;
@@ -259,6 +266,64 @@ test("a halt that is not saved yet is said per account, by name", () => {
   assert.match(unsavedHaltText("production", e), /for live \(real money\) yet/);
   assert.equal(unsavedHaltText("production", { ...e, halt_persisted: true }), null);
   assert.equal(unsavedHaltText("production", null), null);
+});
+
+// From a_stop_is_done_only_when_the_broker_says_so and the stop over HTTP.
+const stopState = (entries_in_flight, resting_entries_cancelled, order_unresolved) => ({ entries_in_flight, resting_entries_cancelled, order_unresolved });
+const DONE = stopState(0, true, false), IN_FLIGHT = stopState(1, false, false), RESTS = stopState(0, false, false), GIVEN_UP = stopState(0, true, true);
+const withStops = (...stops) => readStatus({ ...STATUS, stops });
+const stop = (simulation, production = DONE, channel_id = "11") => ({ channel_id, simulation, production });
+
+test("a stop says per account only what Core confirmed", async () => {
+  const facts = (simulation, production = DONE) => stopCopying("11", async () => ({ status: "inactive", channel_id: "11", simulation, production }));
+  const [sim, live] = await facts(IN_FLIGHT);
+  assert.equal(sim, "Simulation (play money): stopped. 1 entry was sent without a known result and may still open a trade. Not confirmed yet that every waiting order is removed, so one may still fill.");
+  assert.equal(live, "Live (real money): stopped, and Core knows of no entry order that is left.");
+  assert.match((await facts(RESTS))[0], /: stopped\. Not confirmed yet/);
+  assert.match((await facts(GIVEN_UP))[0], /: stopped\. An order's result stayed unknown\. Check WEEX\.$/);
+  // Null, a Core without these fields, and a shape that does not fit.
+  for (const x of [null, undefined, { ...DONE, entries_in_flight: "0" }]) assert.match((await facts(x))[0], /: could not confirm .* Check WEEX\.$/);
+});
+
+test("a 503 is not a stop, and not nothing either", async () => {
+  const e = await stopCopying("11", async () => { throw { name: "ApiError", status: 503, body: { error: "x" } }; }).then(() => null, (text) => text);
+  assert.match(e, /^The stop could not be confirmed\. Core may already refuse .* Stop again.*use Halt/);
+  assert.doesNotMatch(e, /^Stopped|Not stopped|nothing/i);
+});
+
+test("an unfinished stop stays in view until Core no longer lists it", () => {
+  const shown = (...stops) => unfinishedStops(withStops(...stops));
+  assert.deepEqual(shown(), []);
+  assert.deepEqual(shown(stop(DONE)), []);
+  for (const x of [IN_FLIGHT, RESTS, GIVEN_UP, null]) {
+    const [row, ...more] = shown(stop(x));
+    assert.deepEqual([row.channel_id, row.facts.length, more.length], ["11", 1, 0], "only the account that is not finished");
+    assert.match(row.facts[0], /^Simulation/);
+  }
+  assert.equal(channelEntriesText("11", readStatus({ ...STATUS, simulation: { ...STATUS.simulation, trades: [] }, production: { ...STATUS.production, trades: [] }, stops: [stop(IN_FLIGHT)] }), 5), "The last report shows that this stop is not finished.");
+  // An older Core, and one that could not read them: unknown, not an error.
+  for (const x of [STATUS, { ...STATUS, stops: null, issues: ["stops_unknown"] }]) {
+    const s = readStatus(x);
+    assert.equal(s?.stops, null);
+    assert.deepEqual(unfinishedStops(s), []);
+  }
+  assert.equal(readStatus({ ...STATUS, stops: [{ channel_id: "../1" }] }), null);
+  assert.match(envState("production", { ...withStops(stop(DONE, IN_FLIGHT)), live_enabled: false, production: { ...readStatus(STATUS).production, trades: [] } }, 5).detail, /at the Home Node\.$/, "not: no real money is used");
+});
+
+test("an approval that Core refuses until the stop is finished says why", () => {
+  const waits = (s, channel = "11", now = 5) => approvalWaitsText(channel, s, now);
+  for (const x of [IN_FLIGHT, RESTS, null]) assert.match(waits(withStops(stop(x))), /last stop is not finished.*cancel them there/);
+  // Given up does not hold up an approval in Core.
+  for (const s of [withStops(stop(GIVEN_UP)), withStops(), readStatus(STATUS), null]) assert.equal(waits(s), null);
+  assert.equal(waits(withStops(stop(RESTS)), "12"), null);
+  assert.equal(waits(withStops(stop(RESTS)), "11", 3_600_000), null, "an old report does not block; Core decides");
+});
+
+test("the halt question has one item per fact", () => {
+  const facts = haltKeepFacts("simulation", withTrades(OPEN_TRADE, { ...CLOSED_TRADE, issue: "order_unresolved" }), 5);
+  assert.equal(facts.length, 3);
+  assert.deepEqual(haltKeepFacts("simulation", withTrades(), 5), ["No copied position is open now."]);
 });
 
 test("a limit that could not be read is tried again, within the budget", async () => {

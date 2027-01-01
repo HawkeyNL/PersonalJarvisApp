@@ -9,7 +9,7 @@ import JvSegmented from "../components/jv/JvSegmented.vue";
 import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
-import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText } from "../copier";
+import { ENVIRONMENTS, STOPS_UNKNOWN, ageNotice, channelState, copierFailureText, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText, unfinishedStops } from "../copier";
 import { activeContracts, readChannelDetail } from "../copierSetup";
 import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
@@ -29,6 +29,10 @@ const signals = useCopierRead({ live: copierApi.signals, fixture: (f, set) => f.
 const status = useCopierRead({ live: copierApi.status, fixture: (f, set) => f.statusFixture(set), read: readStatus, keepShown: true });
 const statusFailure = computed(() => status.quietFailure.value ?? (status.state.value.kind === "failed" ? status.state.value.failure : null));
 const report = computed(() => (status.state.value.kind === "ok" && status.state.value.data.enabled ? status.state.value.data : null));
+/** After a stop: the channel, and what is left of it. */
+const settled = () => Promise.all([reload(), status.reload()]);
+/** An earlier stop that is not finished, in view until it is. */
+const stop = computed(() => unfinishedStops(report.value).find((x) => x.channel_id === id.value) ?? null);
 watch(id, () => {
   state.value = { kind: "loading" };
   void reload();
@@ -78,14 +82,21 @@ onUnmounted(() => {
     <template v-else-if="d">
       <div v-if="quietFailure" class="td-banner warn" role="status"><span class="t-sm"><strong>Could not refresh.</strong> {{ copierFailureText(quietFailure) }} Showing the last answer.</span></div>
       <div v-if="statusFailure" class="td-banner warn" role="status"><span class="t-sm">{{ statusFailureText(statusFailure, report, now) }}</span></div>
+      <section v-if="stop" class="td-banner warn t-sm" aria-labelledby="tc-stop">
+        <div>
+          <p><strong id="tc-stop">The stop of this channel needs your attention</strong><template v-if="report && ageNotice(report.as_of_ms, now)">, from an old report</template></p>
+          <ul class="td-list"><li v-for="fact in stop.facts" :key="fact">{{ fact }}</li></ul>
+        </div>
+      </section>
+      <p v-else-if="report && !report.stops && d.channel.active_version === null" class="t-sm t-2">{{ STOPS_UNKNOWN }}</p>
       <p class="t-sm t-2">{{ channelState(d.channel).detail }} Channel ID <span class="mono">{{ d.channel.id }}</span>.</p>
       <JvSegmented v-model="tab" class="td-seg tc-tabs" :items="TABS" label="Channel" controls="tc-panel" />
       <div id="tc-panel" role="tabpanel" :aria-label="TABS.find((t) => t.id === tab)?.label">
-        <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :now="now" @saved="reload" />
+        <CopierTemplate v-show="tab === 'template'" ref="template" :key="`t-${id}`" :detail="d" :status="report" :now="now" @saved="reload" />
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade. Halting or letting limits expire stops new trades; it does not close open ones.</p>
           <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :status="report" @settled="status.reload" /></div>
-          <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" @settled="reload" />
+          <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" @settled="settled" />
         </div>
         <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>

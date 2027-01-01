@@ -370,6 +370,15 @@ fn outcome(status: u16, confirmed: bool) -> Result<(), String> {
     Err(text.into())
 }
 
+const STOP_PENDING: &str = "Nothing was approved: the last stop of this channel is not finished. The broker has not confirmed that every entry order is gone. Try again later. If this stays, look on WEEX for waiting orders of this channel and cancel them there.";
+
+/// Core's one 409 with a cause of its own. Its text is compared, never shown.
+fn stop_pending(answer: &Value) -> bool {
+    answer["error"]
+        .as_str()
+        .is_some_and(|error| error.starts_with("the last stop is not finished"))
+}
+
 fn signer(session: &Session, me: &Me) -> Result<uuid::Uuid, String> {
     let device = session_device(session)?;
     if me.device_id != device {
@@ -419,6 +428,9 @@ async fn sign<O: CopierOperation>(
     let status = response.status().as_u16();
     let body = native_response::bounded(response, 64 * 1024).await.ok();
     let answer = body.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    if status == 409 && answer.as_ref().is_some_and(stop_pending) {
+        return Err(STOP_PENDING.into());
+    }
     outcome(status, answer.is_some_and(|answer| confirms(&answer)))
 }
 
@@ -811,6 +823,20 @@ mod tests {
         assert!(refused(halt(false, false, Some(NO_STATE)), NO_STATE).contains("not halted"));
         assert!(refused(halt(true, true, Some(NO_STATE)), NO_STATE).contains("still closing"));
         assert!(refused(halt(true, false, Some(NO_STATE)), "").contains("halt changed"));
+    }
+
+    #[test]
+    fn an_approval_that_waits_for_a_stop_says_so() {
+        // From Core's routes/copier.rs, PersonalJarvis #416.
+        assert!(stop_pending(
+            &serde_json::json!({"error": "the last stop is not finished: the broker has not confirmed that every entry order of this channel is gone. Try again when the status no longer lists the stop"})
+        ));
+        for other in [
+            serde_json::json!({"error": "the approval expired"}),
+            Value::Null,
+        ] {
+            assert!(!stop_pending(&other), "{other}");
+        }
     }
 
     #[test]

@@ -252,10 +252,18 @@ test("a channel only reads as stopped when Core confirms this channel", async ()
   const stop = (answer) => stopCopying("12", async () => { if (answer.name) throw answer; return answer; });
   await stop({ status: "inactive", channel_id: "12" });
   const unknown = /may still open\. Refresh.*use Halt/;
-  for (const a of [{ status: "inactive", channel_id: "13" }, { status: "active", channel_id: "12" }, {}, { name: "NetworkError" }, { name: "ApiError", status: 503 }]) {
+  for (const a of [{ status: "inactive", channel_id: "13" }, { status: "active", channel_id: "12" }, {}, { name: "NetworkError" }, { name: "ApiError", status: 500 }]) {
     await assert.rejects(stop(a), (e) => unknown.test(e), JSON.stringify(a));
   }
   await assert.rejects(stop({ name: "ApiError", status: 429 }), (e) => /^Not stopped\. Too many requests.*use Halt/.test(e));
+});
+
+test("a signed or sent outcome keeps what Core answered with it", async () => {
+  const signs = createSigns(() => "a");
+  await signs.run("s", "Stop", "Stopped.", async () => ["Simulation: stopped."], "1");
+  assert.deepEqual(signs.shown("s", { reported: "1", agrees: false, done: "Stopped." }).facts, ["Simulation: stopped."]);
+  signs.report("s", "null");
+  assert.deepEqual(signs.shown("s", { reported: "null", agrees: true, done: "Stopped." }), { ok: true, text: "Stopped.", facts: ["Simulation: stopped."] });
 });
 
 test("a success shows only while Core reports the state it led to", async () => {
