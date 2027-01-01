@@ -138,7 +138,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
       </div>
       <CopierSign
         :id="`limits ${channel} ${env}`"
-        :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" :subject="JSON.stringify([form, contracts, sha256])" :sign="sign"
+        :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" agrees :reported="sha256" :subject="JSON.stringify([form, contracts, sha256])" :sign="sign"
         :done="`The ${text.name.toLowerCase()} limits are signed.`" @busy="busy = $event" @settled="settled"
       >
         <li>Only for {{ text.name.toLowerCase() }}, {{ text.money.toLowerCase() }}. The other account keeps its own limits.</li>

@@ -267,7 +267,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
           <p class="t-sm t-2">You sign this hash: <code class="mono ct-hash">{{ version.config_sha256 }}</code></p>
         </template>
         <CopierSign
-          :id="`template ${detail.channel.id}`" :label="`Approve version ${version.version}`" :title="`Approve version ${version.version}?`" :live="realMoney" :finished="approved" :blocked="approveBlocked"
+          :id="`template ${detail.channel.id}`" :label="`Approve version ${version.version}`" :title="`Approve version ${version.version}?`" :live="realMoney" :finished="approved" :agrees="approved" :reported="`${detail.channel.active_version} ${detail.channel.approval_valid}`" :blocked="approveBlocked"
           :subject="`${version.version} ${detail.channel.active_version} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @busy="signing = $event" @settled="emit('saved')"
         >
           <li>Channel: {{ detail.channel.name }} (ID <span class="mono">{{ detail.channel.id }}</span>)</li>
