@@ -61,9 +61,9 @@ test("the explanations follow the broker, not the name of the field", () => {
   assert.match(limitRule("maintenance_margin_pct"), /uses only this number .* do not set it below what WEEX asks/);
   // entry.rs: IOC with a cap for a market leg, GTC at its own price for the others.
   assert.match(limitRule("slippage_bps"), /^An entry at the market price .* is cancelled\. A signal with its own price never gets a worse price than that, and what does not fill keeps waiting\./);
-  assert.match(RULES.changes, /only once the trade has a position; an entry that still waits keeps its old stop\./);
-  assert.match(limitRule("daily_loss_pct"), /full starting risk until it closes, also when its stop is already at the entry\./);
-  assert.match(limitRule("cooldown_after_losses"), /stopped at its entry usually counts as a loss/);
+  assert.match(RULES.changes, /only once the trade has a position; until then the waiting entry keeps its old stop\./);
+  assert.match(limitRule("daily_loss_pct"), /Trades that are open stay open\. An open trade counts with its full starting risk until it closes, also when its stop is already at the entry\./);
+  assert.match(limitRule("cooldown_after_losses"), /stopped at its entry without an earlier profit counts as a loss, because of the fees\./);
   assert.match(limitRule("max_leverage"), /little free balance, a lower leverage also makes the trade smaller/);
   assert.match(RULES.halt, /targets that were not placed yet wait until the halt ends/);
   assert.match(RULES.followups, /in simulation only/);
