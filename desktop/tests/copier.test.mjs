@@ -36,7 +36,7 @@ test("missing or wrong status fields fail closed", () => {
     (s) => delete s.enabled, (s) => delete s.as_of_ms, (s) => (s.live_enabled = "true"), (s) => (s.issues = null),
     (s) => delete s.production.halted, (s) => (s.production.halted = 0), (s) => delete s.simulation.halt_persisted, (s) => delete s.production.strategies,
     (s) => (s.production.trades[0].entry = 94200), (s) => (s.production.trades[0].entry = "NaN"), (s) => (s.production.trades[0].side = "BUY"),
-    (s) => (s.production.trades[0].phase = "paused"), (s) => delete s.production.trades[0].protected, (s) => (s.production.trades[0].strategy_id = "alpha"),
+    (s) => (s.production.trades[0].phase = "paused"), (s) => delete s.production.trades[0].protected, (s) => (s.production.trades[0].strategy_id = "Alpha!"), (s) => (s.production.trades[0].entries_resting = "no"), (s) => (s.production.trades[0].message_id = "a1"),
     (s) => (s.production.trades[0].issue = "Free text!"), (s) => (s.production.trades[0].remaining = "-0.1"), (s) => (s.production.trades[0].stop_loss = "0"),
     (s) => (s.production.trades[0].take_profits = ["-1"]), (s) => (s.production.trades[0].phase = "closed"), (s) => (s.production.trades[0].closed_at_ms = 1), (s) => (s.simulation.account.equity = 1), (s) => (s.simulation = "simulation"),
   ]) assert.equal(readStatus(edit(good, change)), null, String(change));
@@ -89,7 +89,9 @@ test("a filled trade without a confirmed stop never reads as protected", () => {
   assert.equal(label({ protected: false }), "No confirmed stop");
   assert.equal(label({ protected: false, reconciling: true }), "No confirmed stop");
   assert.equal(label({ protected: false, filled: "0" }), "No confirmed stop", "a fill the broker cannot confirm yet");
-  assert.equal(label({ protected: false, filled: "0", remaining: "0" }), "Waiting for entry");
+  const unfilled = { protected: false, filled: "0", remaining: "0" };
+  for (const entries_resting of [true, null]) assert.equal(label({ ...unfilled, entries_resting }), "Waiting for entry");
+  assert.equal(label({ ...unfilled, entries_resting: false }), "No entry order left");
   assert.equal(label({ protected: false, phase: "closing" }), "Closing, no confirmed stop");
   assert.equal(label({ phase: "closing" }), "Closing");
   assert.equal(label({}, { current: false }), "Stop at last report");

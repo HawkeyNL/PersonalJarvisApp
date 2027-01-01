@@ -3,6 +3,7 @@
 //      passes it on
 //   W  crates/copier-broker/tests/wire.rs, which pins every shape and code; its
 //      strategy "alpha" is "dc-11" here
+// `entries_resting` is from PersonalJarvis PR #414 at 13bdff5.
 // When Core changes one of these, copy it again: a guard that no longer fits
 // must fail here and not on the owner's screen.
 import assert from "node:assert/strict";
@@ -11,15 +12,16 @@ import test from "node:test";
 
 import {
   UNAVAILABLE_TEXT, copierFailure, copierMissing, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
-  channelAccounts, sendHalt, tradeIssueText, tradePnl,
+  channelAccounts, channelEntriesText, entryOrderText, openTrades, sendHalt, statusFailureText, unknownStrategyText, tradeIssueText, tradePnl,
 } from "../src/copier.ts";
 import { draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
+import { LIMIT_READS_PER_MINUTE, createSignedLimits } from "../src/copierLimits.ts";
 import { humanizeCode } from "../src/memeStrategies.ts";
 
 const SHA = "ab".repeat(32);
 // J: environment()
 const trade = (id) => ({
-  strategy_id: "dc-11", message_id: String(id), symbol: "XAUTUSDT", side: "LONG", phase: "open", reconciling: false, protected: true,
+  strategy_id: "dc-11", message_id: String(id), symbol: "XAUTUSDT", side: "LONG", phase: "open", reconciling: false, entries_resting: false, protected: true,
   filled: "1", remaining: "1", entry: "2450", stop_loss: "2400", moving_stop_to: null, take_profits: ["2500"], leverage: 5,
   opened_at_ms: 1, closed_at_ms: null, realized_pnl: null, issue: null,
 });
@@ -39,8 +41,8 @@ const STATUS = {
 const NO_BROKER = { enabled: true, as_of_ms: 5, live_enabled: false, issues: ["ingest_off", "broker_unavailable"], reader: null, simulation: null, production: null };
 // W: MANDATE, OPEN_TRADE, CLOSED_TRADE
 const MANDATE = JSON.parse('{"environment":"simulation","expires_at_ms":1800000000000,"instruments":["BTCUSDT"],"risk_per_trade_pct":"0.5","daily_loss_pct":"3","weekly_loss_pct":"8","max_open_positions":3,"max_trades_per_day":10,"max_leverage":5,"sl_min_distance_pct":"0.2","sl_max_distance_pct":"10","tp_max_distance_pct":"50","max_signal_age_ms":60000,"max_entry_deviation_bps":50,"slippage_bps":30,"stop_slippage_bps":100,"maintenance_margin_pct":"2.5","cooldown_after_losses":3,"cooldown_ms":14400000,"strategy":{"entry_mode":"split","tp1_moves_sl_to_entry":true,"tp_allocation_pct":["50","50"],"trim_some":"move_sl_to_entry"}}');
-const OPEN_TRADE = JSON.parse('{"strategy_id":"dc-11","message_id":"1200","symbol":"BTCUSDT","side":"LONG","phase":"open","reconciling":false,"protected":true,"filled":"0.02","remaining":"0.01","entry":"50000.5","stop_loss":"49000","moving_stop_to":"50000.5","take_profits":["51000","52000"],"leverage":5,"opened_at_ms":1800000000000,"closed_at_ms":null,"realized_pnl":null,"issue":null}');
-const CLOSED_TRADE = JSON.parse('{"strategy_id":"dc-11","message_id":"1100-e5","symbol":"BTCUSDT","side":"SHORT","phase":"closed","reconciling":false,"protected":false,"filled":"0.02","remaining":"0","entry":"50000","stop_loss":"51000","moving_stop_to":null,"take_profits":[],"leverage":null,"opened_at_ms":1,"closed_at_ms":2,"realized_pnl":"-1.5","issue":"pnl_estimated"}');
+const OPEN_TRADE = JSON.parse('{"strategy_id":"dc-11","message_id":"1200","symbol":"BTCUSDT","side":"LONG","phase":"open","reconciling":false,"entries_resting":true,"protected":true,"filled":"0.02","remaining":"0.01","entry":"50000.5","stop_loss":"49000","moving_stop_to":"50000.5","take_profits":["51000","52000"],"leverage":5,"opened_at_ms":1800000000000,"closed_at_ms":null,"realized_pnl":null,"issue":null}');
+const CLOSED_TRADE = JSON.parse('{"strategy_id":"dc-11","message_id":"1100-e5","symbol":"BTCUSDT","side":"SHORT","phase":"closed","reconciling":false,"entries_resting":false,"protected":false,"filled":"0.02","remaining":"0","entry":"50000","stop_loss":"51000","moving_stop_to":null,"take_profits":[],"leverage":null,"opened_at_ms":1,"closed_at_ms":2,"realized_pnl":"-1.5","issue":"pnl_estimated"}');
 
 test("Core's status passes, without prices, results or limits it does not send", () => {
   const s = readStatus(STATUS);
@@ -170,4 +172,65 @@ test("a route Core does not have yet is not an error, and never hides Halt", () 
   assert.match(page, /<p class="t-sm">\{\{ UNAVAILABLE_TEXT \}\}<\/p>/);
   assert.match(page, /const missing = computed\(\(\) => copierMissing\(status\.state\.value, channels\.state\.value\)\);/);
   assert.match(page, /<button v-if="!missing"[^>]*>Halt everything</);
+});
+
+const withTrades = (...trades) => readStatus({ ...STATUS, simulation: { ...STATUS.simulation, trades }, production: { ...STATUS.production, trades: [] } });
+
+test("a strategy that is no channel stays visible, with its trades", () => {
+  const s = readStatus({ ...STATUS, simulation: { ...STATUS.simulation, strategies: [{ id: "alpha", enabled: true, expires_at_ms: 9, disabled_reason: null }], trades: [{ ...OPEN_TRADE, strategy_id: "alpha", message_id: "m-1", protected: false }] } });
+  const [t] = openTrades(s?.simulation);
+  assert.deepEqual([t.channel_id, t.strategy, t.message_id], [null, "alpha", "m-1"]);
+  assert.match(haltKeepText("simulation", s, 5), /^1 open position has no confirmed stop/);
+  assert.equal(envState("simulation", s, 5).label, "Trading");
+  assert.match(unknownStrategyText(s.simulation.strategies[0], 5), /^Unknown channel \(alpha\): may trade until .*Halt stops/);
+  assert.match(unknownStrategyText(s.simulation.strategies[0], 9), /expired/);
+});
+
+test("an entry order that may still fill is said, and a missing field is unknown", () => {
+  const missing = { ...OPEN_TRADE };
+  delete missing.entries_resting;
+  const text = (...trades) => channelEntriesText("11", withTrades(...trades), 5);
+  const done = { ...OPEN_TRADE, entries_resting: false };
+  assert.match(text(OPEN_TRADE, { ...OPEN_TRADE, strategy_id: "dc-12" }), /^Simulation \(play money\): 1 trade has an entry order that may still fill\.$/);
+  assert.match(text(done, CLOSED_TRADE), /^The last report shows no entry order/);
+  assert.match(text(done, missing), /^It is not known/);
+  assert.match(text(OPEN_TRADE, missing), /1 trade has .* whether another entry order/);
+  assert.match(channelEntriesText("11", withTrades(done), 3_600_000), /^It is not known/, "an old report");
+  assert.match(channelEntriesText("11", null, 5), /^It is not known/);
+  assert.match(channelEntriesText("11", readStatus(NO_BROKER), 5), /^It is not known/);
+  const shown = (t) => entryOrderText(withTrades(t).simulation.trades[0]);
+  assert.deepEqual([shown(OPEN_TRADE), shown(done), shown(CLOSED_TRADE)], ["An entry order may still fill.", null, null]);
+  assert.match(shown(missing), /^Unknown/);
+  assert.match(haltKeepText("simulation", withTrades(OPEN_TRADE), 5), /1 trade has an entry order that may still fill until/);
+  assert.match(haltKeepText("simulation", withTrades(missing), 5), /not known whether an entry order/);
+});
+
+test("a limit that could not be read is tried again, within the budget", async () => {
+  let clock = 0, fail = true;
+  const asked = [];
+  const limits = createSignedLimits(async (channel) => { asked.push(channel); if (fail) throw { name: "ApiError", status: 429 }; return { mandate: MANDATE, mandate_sha256: SHA }; }, () => "a", () => clock);
+  const row = (n, expires_at_ms = MANDATE.expires_at_ms) => ({ strategy: `dc-${n}`, channel_id: String(n), enabled: true, expires_at_ms, disabled_reason: null });
+  const of = (active) => limits.of("simulation", active, "daily_loss_pct");
+  await limits.load("simulation", [row(11), row(12)]);
+  assert.equal(of([row(11), row(12)]), null);
+  fail = false;
+  await limits.load("simulation", [row(11), row(12)]);
+  assert.deepEqual(of([row(11), row(12)]), ["3", "3"]);
+  await limits.load("simulation", [row(11), row(12)]);
+  assert.equal(asked.length, 4, "what is known is not read again");
+  // Six channels: none is read. Another end date is another signature.
+  await limits.load("simulation", [1, 2, 3, 4, 5, 6].map((n) => row(n)));
+  assert.equal(asked.length, 4);
+  for (let i = 0; i < 40; i++) await limits.load("simulation", [row(11, 5)]);
+  assert.equal(of([row(11, 5)]), null);
+  assert.equal(asked.length, LIMIT_READS_PER_MINUTE);
+  clock = 60_000;
+  await limits.load("simulation", [row(13), { ...row(14), strategy: "alpha", channel_id: null }]);
+  assert.equal(asked.length, LIMIT_READS_PER_MINUTE + 1);
+  assert.equal(of([row(13), { ...row(14), strategy: "alpha", channel_id: null }]), null, "one unknown limit hides all");
+});
+
+test("the channel page says that the status is not from now", () => {
+  assert.match(statusFailureText("unreachable", readStatus(STATUS), 5), /^Could not refresh the broker's status\. No answer.*switched on is from /);
+  assert.match(statusFailureText("no-api", null, 5), /not available on this Home Node now\. .*is unknown\.$/);
 });

@@ -9,7 +9,7 @@ import JvSegmented from "../components/jv/JvSegmented.vue";
 import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
-import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, partFailureText, readSignals, readStatus } from "../copier";
+import { ENVIRONMENTS, channelState, copierFailureText, isSnowflake, partFailureText, readSignals, readStatus, statusFailureText } from "../copier";
 import { activeContracts, readChannelDetail } from "../copierSetup";
 import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
@@ -27,6 +27,7 @@ const { state, quietFailure, reload } = useCopierRead({
 const signals = useCopierRead({ live: copierApi.signals, fixture: (f, set) => f.signalsFixture(set), read: readSignals, keepShown: true });
 // Whether the signed limits are switched on, kept recent while in view.
 const status = useCopierRead({ live: copierApi.status, fixture: (f, set) => f.statusFixture(set), read: readStatus, keepShown: true });
+const statusFailure = computed(() => status.quietFailure.value ?? (status.state.value.kind === "failed" ? status.state.value.failure : null));
 const report = computed(() => (status.state.value.kind === "ok" && status.state.value.data.enabled ? status.state.value.data : null));
 watch(id, () => {
   state.value = { kind: "loading" };
@@ -76,6 +77,7 @@ onUnmounted(() => {
     </div>
     <template v-else-if="d">
       <div v-if="quietFailure" class="td-banner warn" role="status"><span class="t-sm"><strong>Could not refresh.</strong> {{ copierFailureText(quietFailure) }} Showing the last answer.</span></div>
+      <div v-if="statusFailure" class="td-banner warn" role="status"><span class="t-sm">{{ statusFailureText(statusFailure, report, now) }}</span></div>
       <p class="t-sm t-2">{{ channelState(d.channel).detail }} Channel ID <span class="mono">{{ d.channel.id }}</span>.</p>
       <JvSegmented v-model="tab" class="td-seg tc-tabs" :items="TABS" label="Channel" controls="tc-panel" />
       <div id="tc-panel" role="tabpanel" :aria-label="TABS.find((t) => t.id === tab)?.label">
@@ -83,7 +85,7 @@ onUnmounted(() => {
         <div v-show="tab === 'settings'" class="td-col">
           <p class="t-sm t-2">Each account has its own limits and its own signature. The broker checks them on every order. An edited message or a follow-up can only lower the risk of an open trade. Halting or letting limits expire stops new trades; it does not close open ones.</p>
           <div class="tc-forms"><CopierMandateForm v-for="env in ENVIRONMENTS" :key="`${id}-${env}`" ref="forms" :channel="id" :name="d.channel.name" :env="env" :now="now" :unsaved="template?.dirty ?? false" :contracts="activeContracts(d, env)" :status="report" @settled="status.reload" /></div>
-          <CopierStop :key="id" :channel="d.channel" @settled="reload" />
+          <CopierStop :key="id" :channel="d.channel" :status="report" :now="now" @settled="reload" />
         </div>
         <section v-show="tab === 'signals'" class="card td-tight" aria-labelledby="tc-messages">
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>

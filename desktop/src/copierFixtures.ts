@@ -17,7 +17,7 @@ const msg = (n: number) => `${1190000000000000000n + BigInt(n)}`;
 const LONG_NAME = `${"very-long-channel-name-".repeat(4)}end`;
 
 const trade = (n: number, extra: Record<string, unknown> = {}) => ({
-  strategy_id: `dc-${CHANNELS[1]}`, message_id: msg(n), symbol: "BTCUSDT", side: "LONG", phase: "open", reconciling: false, protected: true,
+  strategy_id: `dc-${CHANNELS[1]}`, message_id: msg(n), symbol: "BTCUSDT", side: "LONG", phase: "open", reconciling: false, entries_resting: false, protected: true,
   filled: "0.05", remaining: "0.05", entry: "94200", stop_loss: "93200", moving_stop_to: null, opened_at_ms: ago(74), closed_at_ms: null,
   realized_pnl: null, issue: null, take_profits: ["95400", "97000"], leverage: 5, mark_price: "94860", unrealized_pnl: "33", ...extra,
 });
@@ -41,7 +41,7 @@ function worstTrades() {
     trade(3, { protected: false, issue: "stop_missing", phase: "closing", filled: "0.000000000123", take_profits: null, mark_price: null, unrealized_pnl: null, leverage: null }),
     trade(5, { ...eth, issue: "foreign_quantity", unrealized_pnl: "-1234567.891", reconciling: true }),
     trade(6, { symbol: "1000000PEPEVERYLONGNAMEUSDT", protected: false, entry: "0.0000000123", stop_loss: "0.0000000101", take_profits: ["0.0000000124"], issue: "a_code_from_a_newer_broker" }),
-    ...Array.from({ length: 9 }, (_, i) => trade(20 + i, { filled: "0", remaining: "0", take_profits: ["95400"], unrealized_pnl: null, mark_price: "90000" })),
+    ...Array.from({ length: 9 }, (_, i) => trade(20 + i, { filled: "0", remaining: "0", entries_resting: i % 2 ? undefined : true, take_profits: ["95400"], unrealized_pnl: null, mark_price: "90000" })),
   ];
 }
 

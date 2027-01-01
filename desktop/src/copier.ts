@@ -27,14 +27,18 @@ export const ENV_TEXT: Record<CopierEnv, { name: string; money: string; badge: s
 };
 
 export type Trade = {
-  /** From the strategy id `dc-<channel id>`. */
-  channel_id: string;
+  /** The broker's name for it: `dc-<channel id>` for a channel. */
+  strategy: string;
+  /** Null: not a channel this app knows how to name. */
+  channel_id: string | null;
   message_id: string;
   symbol: string;
   side: "LONG" | "SHORT";
   phase: "open" | "closing" | "closed";
   /** An order's outcome is unknown and being looked up. */
   reconciling: boolean;
+  /** An entry order may still fill; null when Core does not say. */
+  entries_resting: boolean | null;
   /** Confirmed stop orders cover the whole position. */
   protected: boolean;
   filled: Decimal;
@@ -53,7 +57,7 @@ export type Trade = {
   unrealized_pnl: Decimal | null;
 };
 
-export type CopierStrategy = { channel_id: string; enabled: boolean; expires_at_ms: number; disabled_reason: string | null };
+export type CopierStrategy = { strategy: string; channel_id: string | null; enabled: boolean; expires_at_ms: number; disabled_reason: string | null };
 
 /** Rolling 24 hours and 7 days, all channels of the environment together. */
 export type Account = {
@@ -178,14 +182,18 @@ const orNull = <T>(x: unknown) => (x ?? null) as T | null;
  *  deletion; a message opens one trade at most, so the plain id names it. */
 const messageId = (x: unknown) => (typeof x === "string" ? (/^([1-9][0-9]{0,19})(?:-e[0-9]+|-d)?$/.exec(x)?.[1] ?? null) : null);
 /** `dc-<channel id>`: one channel is one strategy. */
-const strategyChannel = (x: unknown) => (typeof x === "string" && x.startsWith("dc-") && isSnowflake(x.slice(3)) ? x.slice(3) : null);
+const strategyChannel = (x: string) => (x.startsWith("dc-") && isSnowflake(x.slice(3)) ? x.slice(3) : null);
+/** The broker's own rule for a strategy's name. */
+const isStrategy = (x: unknown): x is string => typeof x === "string" && /^[a-z0-9_-]{1,64}$/.test(x);
 
 function readTrade(t: unknown): Trade | null {
-  if (!isObj(t)) return null;
+  if (!isObj(t) || !isStrategy(t.strategy_id)) return null;
   const channel_id = strategyChannel(t.strategy_id);
-  const message_id = messageId(t.message_id);
-  if (channel_id === null || message_id === null || !isSymbol(t.symbol) || !isSide(t.side)) return null;
-  if (!["open", "closing", "closed"].includes(t.phase as string) || !isBool(t.reconciling) || !isBool(t.protected)) return null;
+  // Only a channel's messages have Discord ids; for another strategy the
+  // broker's own rule holds.
+  const message_id = messageId(t.message_id) ?? (channel_id === null && typeof t.message_id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(t.message_id) ? t.message_id : null);
+  if (message_id === null || !isSymbol(t.symbol) || !isSide(t.side)) return null;
+  if (!["open", "closing", "closed"].includes(t.phase as string) || !isBool(t.reconciling) || !nullable(t.entries_resting, isBool) || !isBool(t.protected)) return null;
   // `remaining` may be above `filled`: the broker counts an entry order whose
   // outcome is still unknown towards the position.
   if (![t.filled, t.remaining].every(isQuantity) || ![t.entry, t.stop_loss].every(isAbove0)) return null;
@@ -194,8 +202,8 @@ function readTrade(t: unknown): Trade | null {
   if (!nullable(t.issue, isCodeText) || !nullable(t.leverage, isVersionNumber)) return null;
   if (!nullable(t.take_profits, (l) => isList(l, COPIER_LIMITS.tps, isAbove0))) return null;
   return {
-    channel_id, message_id, symbol: t.symbol as string, side: t.side as Trade["side"], phase: t.phase as Trade["phase"],
-    reconciling: t.reconciling, protected: t.protected, filled: t.filled as string, remaining: t.remaining as string,
+    strategy: t.strategy_id, channel_id, message_id, symbol: t.symbol as string, side: t.side as Trade["side"], phase: t.phase as Trade["phase"],
+    reconciling: t.reconciling, entries_resting: orNull(t.entries_resting), protected: t.protected, filled: t.filled as string, remaining: t.remaining as string,
     entry: t.entry as string, stop_loss: t.stop_loss as string, moving_stop_to: orNull(t.moving_stop_to),
     opened_at_ms: t.opened_at_ms as number, closed_at_ms: orNull(t.closed_at_ms), realized_pnl: orNull(t.realized_pnl),
     issue: orNull(t.issue), take_profits: orNull(t.take_profits), leverage: orNull(t.leverage),
@@ -211,10 +219,8 @@ export function readList<T>(x: unknown, max: number, read: (item: unknown) => T 
 }
 
 function readStrategy(s: unknown): CopierStrategy | null {
-  if (!isObj(s)) return null;
-  const channel_id = strategyChannel(s.id);
-  if (channel_id === null || !isBool(s.enabled) || !isMs(s.expires_at_ms) || !nullable(s.disabled_reason, isCodeText)) return null;
-  return { channel_id, enabled: s.enabled, expires_at_ms: s.expires_at_ms as number, disabled_reason: orNull(s.disabled_reason) };
+  if (!isObj(s) || !isStrategy(s.id) || !isBool(s.enabled) || !isMs(s.expires_at_ms) || !nullable(s.disabled_reason, isCodeText)) return null;
+  return { strategy: s.id, channel_id: strategyChannel(s.id), enabled: s.enabled, expires_at_ms: s.expires_at_ms as number, disabled_reason: orNull(s.disabled_reason) };
 }
 
 const ACCOUNT_DECIMALS = ["equity", "pnl_24h", "pnl_7d", "daily_used_pct", "daily_limit_pct", "weekly_used_pct", "weekly_limit_pct"] as const;
@@ -376,11 +382,30 @@ export const activeStrategies = (e: EnvStatus, now: number) => e.strategies.filt
  *  counts what was closed again, and misses a fill that is still unknown. */
 const isExposed = (t: Trade) => t.phase !== "closed" && decimalSign(t.remaining) === 1;
 
+const entryOrders = (trades: Trade[]) => ({ resting: trades.filter((t) => t.entries_resting === true).length, unknown: trades.filter((t) => t.entries_resting === null).length });
+/** Beside a trade that is not closed; null when no entry order is left. */
+export const entryOrderText = (t: Trade): string | null =>
+  t.phase === "closed" || t.entries_resting === false ? null : t.entries_resting ? "An entry order may still fill." : "Unknown whether an entry order may still fill.";
+
+/** The same for one channel, for when it is stopped: a stop cancels nothing. */
+export function channelEntriesText(channel: string, s: CopierStatus | null, now: number): string {
+  const unknown = "It is not known right now whether an entry order from this channel may still fill. Check WEEX.";
+  if (!s) return unknown;
+  const lines = ENVIRONMENTS.flatMap((env) => {
+    const n = entryOrders(openTrades(s[env]).filter((t) => t.channel_id === channel)).resting;
+    return n ? [`${ENV_TEXT[env].name} (${ENV_TEXT[env].money.toLowerCase()}): ${n} ${n === 1 ? "trade has" : "trades have"} an entry order that may still fill.`] : [];
+  });
+  const known = isCurrent(s.as_of_ms, now) && ENVIRONMENTS.every((env) => s[env]?.reconciled && !entryOrders(openTrades(s[env]).filter((t) => t.channel_id === channel)).unknown);
+  if (!known) lines.push(lines.length ? unknown.replace("an entry", "another entry") : unknown);
+  return lines.join(" ") || "The last report shows no entry order from this channel that may still fill.";
+}
+
 /** What a halt without closing leaves behind, from what is known now. The
  *  worst comes first; what is not known is never called safe. */
 export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: number): string {
   const envs = (scope === "all" ? ENVIRONMENTS : [scope]).filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
   let stuck = 0, bare = 0, closing = 0, unsure = 0, kept = 0;
+  const entries = entryOrders(envs.flatMap(openTrades));
   for (const e of envs) for (const t of openTrades(e)) {
     if (!isFilled(t) && !t.reconciling) continue; // only waiting for its entry
     if (t.issue === "close_failed") stuck++;
@@ -397,6 +422,8 @@ export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: numb
   const others = lines.length ? "Other open positions" : "Open positions";
   if (!known || unsure) lines.push(`${others} stay open. It is not known right now whether each has a stop, so check WEEX.`);
   else if (kept) lines.push(`${others} stay open and keep their stop on WEEX.`);
+  if (entries.resting) lines.push(`${entries.resting} ${entries.resting === 1 ? "trade has" : "trades have"} an entry order that may still fill until the broker confirms that it is cancelled.`);
+  if (entries.unknown) lines.push(`It is not known whether ${entries.resting ? "another" : "an"} entry order may still fill.`);
   return lines.join(" ") || "No copied position is open now.";
 }
 
@@ -557,7 +584,8 @@ export function tradeState(t: Trade, { current, reconciled }: Trust): Label {
   if (bare) return { label: "No confirmed stop", tone: "dng" };
   if (!current) return { label: isExposed(t) ? "Stop at last report" : "Unknown", tone: "neg" };
   if (t.reconciling || !reconciled || (isFilled(t) && !isExposed(t))) return { label: "Checking WEEX", tone: "neg" };
-  return isExposed(t) ? { label: "Stop on WEEX", tone: "pos" } : { label: "Waiting for entry", tone: "acc" };
+  if (isExposed(t)) return { label: "Stop on WEEX", tone: "pos" };
+  return t.entries_resting === false ? { label: "No entry order left", tone: "" } : { label: "Waiting for entry", tone: "acc" };
 }
 
 /** Result while open, or once closed; null when Core sent none. */
@@ -722,6 +750,18 @@ export function channelState(c: CopierChannel): Label {
   const newer = c.latest_version !== null && c.latest_version > c.active_version ? ` Version ${c.latest_version} waits for you.` : "";
   return { label: "Approved", tone: "pos", detail: `Template v${c.active_version}.${newer}` };
 }
+
+export const UNKNOWN_CHANNEL = "Unknown channel";
+/** A strategy in the broker that is no channel: never hidden, as it can trade. */
+export function unknownStrategyText(s: CopierStrategy, now: number): string {
+  const state = !s.enabled ? "switched off" : s.expires_at_ms <= now ? "its limits have expired" : `may trade until ${formatDateTime(new Date(s.expires_at_ms))}`;
+  return `${UNKNOWN_CHANNEL} (${s.strategy}): ${state}. This app cannot change it; Halt stops its new trades too.`;
+}
+
+/** The channel page could not read the newest status; `shown` is the one it
+ *  still uses. */
+export const statusFailureText = (f: CopierFailure, shown: CopierStatus | null, now: number) =>
+  `Could not refresh the broker's status. ${f === "no-api" ? "It is not available on this Home Node now." : copierFailureText(f)} ${shown ? `Whether the limits are switched on is from ${timeText(shown.as_of_ms, now)}.` : "Whether the limits are switched on is unknown."}`;
 
 /** "Simulation and live", from the mandates that are active now. */
 export function channelAccounts(id: string, s: CopierStatus | null, now: number): string {

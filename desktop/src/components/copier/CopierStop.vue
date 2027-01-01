@@ -2,18 +2,20 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { STOP_FACTS, STOP_LABEL, stopCopying, stopState } from "../../copierSetup";
 import { copierApi, copierSigns } from "../../copierApi";
-import type { CopierChannel } from "../../copier";
+import { channelEntriesText, type CopierChannel, type CopierStatus } from "../../copier";
 
 // Stop copying one channel. It only reduces risk, so it needs no signature.
 // The outcome is kept outside the page, like a signature's.
-const props = defineProps<{ channel: CopierChannel }>();
+const props = defineProps<{ channel: CopierChannel; status: CopierStatus | null; now: number }>();
+/** Kept apart from the outcome: it follows each new report. */
+const entries = computed(() => channelEntriesText(props.channel.id, props.status, props.now));
 const emit = defineEmits<{ settled: [] }>();
 
 const id = computed(() => `stop ${props.channel.id}`);
 const request = computed(() => copierSigns.get(id.value));
 const busy = computed(() => request.value !== null && request.value.note === null);
-const now = computed(() => stopState(props.channel));
-const note = computed(() => copierSigns.shown(id.value, now.value));
+const state = computed(() => stopState(props.channel));
+const note = computed(() => copierSigns.shown(id.value, state.value));
 const asking = ref(false);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 const openBtn = ref<HTMLButtonElement | null>(null);
@@ -33,12 +35,12 @@ async function cancel(): Promise<void> {
 function confirm(): void {
   const channel = props.channel.id;
   asking.value = false;
-  void copierSigns.run(id.value, STOP_LABEL, now.value.done, () => stopCopying(channel, () => copierApi.stop(channel)), now.value.reported);
+  void copierSigns.run(id.value, STOP_LABEL, state.value.done, () => stopCopying(channel, () => copierApi.stop(channel)), state.value.reported);
 }
 watch(busy, (_, was) => {
   if (was) emit("settled");
 });
-watch([() => request.value?.note, () => now.value.reported], () => copierSigns.report(id.value, now.value.reported), { immediate: true });
+watch([() => request.value?.note, () => state.value.reported], () => copierSigns.report(id.value, state.value.reported), { immediate: true });
 // A new message takes the focus its button had, never another control's.
 watch([busy, note], async () => {
   await nextTick();
@@ -53,6 +55,7 @@ watch([busy, note], async () => {
       <p class="t-sm"><strong>Stop copying {{ channel.name }}</strong> (ID <span class="mono">{{ channel.id }}</span>) in simulation and live?</p>
       <ul class="t-sm">
         <li v-for="fact in STOP_FACTS" :key="fact">{{ fact }}</li>
+        <li>{{ entries }}</li>
         <li>To copy again you approve a template version with a signature.</li>
       </ul>
       <div class="td-title cx-wrap">
@@ -69,6 +72,7 @@ watch([busy, note], async () => {
       <span>{{ note.text }}</span>
       <RouterLink v-if="!note.ok" class="btn btn-secondary btn-sm" to="/trading/copier">Go to Halt</RouterLink>
     </div>
+    <p v-if="note?.ok" class="t-sm">{{ entries }}</p>
   </section>
 </template>
 
