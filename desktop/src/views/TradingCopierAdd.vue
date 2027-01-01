@@ -38,7 +38,7 @@ const authorLimit = ref(AUTHOR_PAGE);
 let turn = 0;
 onUnmounted(() => turn++);
 
-async function run<T>(at: "channels" | "history" | "draft", ask: () => Promise<unknown>, read: (x: unknown) => T | null, done: (value: T) => void): Promise<void> {
+async function run<T>(at: "channels" | "history" | "draft", ask: () => Promise<unknown>, read: (x: unknown) => T | null, done: (value: T) => void, missing?: string): Promise<void> {
   const mine = ++turn;
   busy.value = at;
   error.value = null;
@@ -48,7 +48,7 @@ async function run<T>(at: "channels" | "history" | "draft", ask: () => Promise<u
     value = read(await ask());
     if (value === null) failed = at === "draft" ? DRAFT_UNKNOWN : copierFailureText("failed");
   } catch (e) {
-    failed = at === "draft" ? draftError(e) : setupError(e);
+    failed = at === "draft" ? draftError(e, missing) : setupError(e);
   }
   if (mine !== turn) return;
   busy.value = "";
@@ -84,12 +84,12 @@ watch(devDataSet, () => {
 function readMessages(): void {
   if (!busy.value && channel.value) void run("history", () => copierApi.history(channel.value, days.value), readHistory, (h) => (history.value = h));
 }
-function draft(ask: () => Promise<unknown>): void {
+function draft(ask: () => Promise<unknown>, missing?: string): void {
   if (busy.value || !authors.value.length) return;
   const target = channel.value;
-  void run("draft", ask, readNewVersion, () => void router.push(`/trading/copier/${target}`));
+  void run("draft", ask, readNewVersion, () => void router.push(`/trading/copier/${target}`), missing);
 }
-const propose = () => draft(() => copierApi.propose(channel.value, guild.value, days.value, [...authors.value]));
+const propose = () => draft(() => copierApi.propose(channel.value, guild.value, days.value, [...authors.value]), "Proposals are not available yet on this Home Node. Start from an example instead.");
 const startFromExample = () => draft(() => copierApi.saveVersion(channel.value, guild.value, exampleConfig([...authors.value])));
 const now = Date.now();
 const oldest = computed(() => {

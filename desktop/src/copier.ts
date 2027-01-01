@@ -12,7 +12,7 @@
 // else that is not this shape is an error state. Resuming and approving are
 // signed by native commands.
 import {
-  isBool, isCount, isDec, isList, isObj, isText, memeFailure, nullable, type MemeFailure, type Obj,
+  isBool, isCount, isDec, isList, isObj, isText, memeFailure, nullable, type MemeFailure, type MemeRead, type Obj,
 } from "./memecoin.ts";
 import { humanizeCode, isCode, plain } from "./memeStrategies.ts";
 import { ageText, asOfText, chartNumber, decimalSign, formatDecimal, type Decimal } from "./trading.ts";
@@ -174,13 +174,17 @@ const isAbove0 = (x: unknown) => isDec(x) && decimalSign(x) === 1;
 const isQuantity = (x: unknown) => isDec(x) && decimalSign(x) !== -1;
 const isSide = (x: unknown) => x === "LONG" || x === "SHORT";
 const orNull = <T>(x: unknown) => (x ?? null) as T | null;
+/** The broker's message id. Core adds `-e<ms>` for an edit and `-d` for a
+ *  deletion; a message opens one trade at most, so the plain id names it. */
+const messageId = (x: unknown) => (typeof x === "string" ? (/^([1-9][0-9]{0,19})(?:-e[0-9]+|-d)?$/.exec(x)?.[1] ?? null) : null);
 /** `dc-<channel id>`: one channel is one strategy. */
 const strategyChannel = (x: unknown) => (typeof x === "string" && x.startsWith("dc-") && isSnowflake(x.slice(3)) ? x.slice(3) : null);
 
 function readTrade(t: unknown): Trade | null {
   if (!isObj(t)) return null;
   const channel_id = strategyChannel(t.strategy_id);
-  if (channel_id === null || !isSnowflake(t.message_id) || !isSymbol(t.symbol) || !isSide(t.side)) return null;
+  const message_id = messageId(t.message_id);
+  if (channel_id === null || message_id === null || !isSymbol(t.symbol) || !isSide(t.side)) return null;
   if (!["open", "closing", "closed"].includes(t.phase as string) || !isBool(t.reconciling) || !isBool(t.protected)) return null;
   // `remaining` may be above `filled`: the broker counts an entry order whose
   // outcome is still unknown towards the position.
@@ -190,7 +194,7 @@ function readTrade(t: unknown): Trade | null {
   if (!nullable(t.issue, isCodeText) || !nullable(t.leverage, isVersionNumber)) return null;
   if (!nullable(t.take_profits, (l) => isList(l, COPIER_LIMITS.tps, isAbove0))) return null;
   return {
-    channel_id, message_id: t.message_id, symbol: t.symbol as string, side: t.side as Trade["side"], phase: t.phase as Trade["phase"],
+    channel_id, message_id, symbol: t.symbol as string, side: t.side as Trade["side"], phase: t.phase as Trade["phase"],
     reconciling: t.reconciling, protected: t.protected, filled: t.filled as string, remaining: t.remaining as string,
     entry: t.entry as string, stop_loss: t.stop_loss as string, moving_stop_to: orNull(t.moving_stop_to),
     opened_at_ms: t.opened_at_ms as number, closed_at_ms: orNull(t.closed_at_ms), realized_pnl: orNull(t.realized_pnl),
@@ -329,7 +333,10 @@ export function readTradeDetail(x: unknown, environment: CopierEnv, message: str
 
 export const copierFailure = memeFailure;
 export type CopierFailure = MemeFailure;
-export const UNAVAILABLE_TEXT = "The signal copier is not available on this Home Node. This Core does not have it yet, or it is switched off there.";
+export const UNAVAILABLE_TEXT = "The signal copier is not available on this Home Node. This Core does not have it yet, or it is switched off there. Trades copied earlier may still be open. Check WEEX.";
+/** No copier at all, so nothing to halt: both routes must say so. */
+export const copierMissing = (status: MemeRead<{ enabled: boolean }>, channels: MemeRead<unknown>) =>
+  status.kind === "ok" ? !status.data.enabled : status.kind === "failed" && status.failure === "no-api" && channels.kind === "failed" && channels.failure === "no-api";
 
 export function copierFailureText(f: CopierFailure): string {
   switch (f) {
@@ -340,6 +347,11 @@ export function copierFailureText(f: CopierFailure): string {
     case "failed": return "Core returned an answer this app does not understand, or an error. Try again later.";
   }
 }
+
+/** One part of a page that did not load. A route this Core does not have yet
+ *  is not an error, and never hides the rest of the page. */
+export const partFailureText = (part: string, f: CopierFailure) =>
+  f === "no-api" ? `${part}: not available yet on this Home Node.` : `${part}: could not be loaded. ${copierFailureText(f)}`;
 
 // ---- display ----------------------------------------------------------------
 
@@ -358,7 +370,7 @@ export const ageNotice = (asOf: number, now: number): string | null =>
   isCurrent(asOf, now) ? null : asOf > now ? "This report is dated in the future, so its age is unknown." : `This is ${ageText(now - asOf)} old.`;
 
 export const openTrades = (e: EnvStatus | null) => (e ? e.trades.filter((t) => t.phase !== "closed") : []);
-const activeStrategies = (e: EnvStatus, now: number) => e.strategies.filter((s) => s.enabled && s.expires_at_ms > now);
+export const activeStrategies = (e: EnvStatus, now: number) => e.strategies.filter((s) => s.enabled && s.expires_at_ms > now);
 
 /** Something is held on the exchange. `filled` alone does not say so: it also
  *  counts what was closed again, and misses a fill that is still unknown. */
@@ -401,7 +413,7 @@ export function envState(env: CopierEnv, s: CopierStatus, now: number): Label {
 /** Most restrictive first. */
 function reportedState(env: CopierEnv, s: CopierStatus, now: number): Label {
   const e = s[env];
-  if (!e) return { label: "Unknown", tone: "neg", detail: "Core cannot reach the broker, so this account's state is unknown." };
+  if (!e) return { label: "Unknown", tone: "neg", detail: "Core has no report from the broker, so this account's state is unknown." };
   if (env === "production" && !s.live_enabled) {
     return openTrades(e).length
       ? { label: "Off, trades still open", tone: "dng", detail: "Live trading is switched off at the Home Node, but real-money trades are still open. Check them on WEEX." }
@@ -423,7 +435,54 @@ export function mandateText(e: EnvStatus | null, now: number): string | null {
   return `${active.length === 1 ? "Mandate" : `${active.length} mandates, the first`} valid until ${formatDateTime(new Date(first))}.`;
 }
 
+export type LimitsState = {
+  kind: "none" | "expired" | "off" | "unknown" | "on";
+  badge: Label | null;
+  /** What the signature is worth now, as a sentence. */
+  text: string;
+  /** After "May trade now:". */
+  trades: string;
+};
+/** Whether one channel's signed limits are in use. The mandate itself does not
+ *  say so: only the status tells that the broker switched it off. A status
+ *  with another end date is about other limits than these, so it says nothing. */
+export function limitsState(env: CopierEnv, channel: string, signed: { expires_at_ms: number; instruments: string[] } | null, s: CopierStatus | null, now: number): LimitsState {
+  if (!signed) return { kind: "none", badge: null, text: "Nothing is signed for this account.", trades: "nothing, there is no signature." };
+  const until = formatDateTime(new Date(signed.expires_at_ms));
+  if (signed.expires_at_ms <= now) return { kind: "expired", badge: { label: "Expired", tone: "dng" }, text: `The signature expired on ${until}, so no new trades.`, trades: "nothing, the signature expired." };
+  const row = s && isCurrent(s.as_of_ms, now) ? s[env]?.strategies.find((x) => x.channel_id === channel) : undefined;
+  if (!s || !row || row.expires_at_ms !== signed.expires_at_ms) {
+    return { kind: "unknown", badge: { label: "On or off unknown", tone: "neg" }, text: `Signed until ${until}, but there is no recent report of whether the broker has it switched on.`, trades: "unknown. Refresh to check." };
+  }
+  if (!row.enabled) {
+    return { kind: "off", badge: { label: "Switched off", tone: "dng" }, text: `Signed until ${until}, but switched off${row.disabled_reason === null ? "" : `: ${disabledText(row.disabled_reason)}`}. No new trades until you sign again.`, trades: "nothing, it is switched off." };
+  }
+  const trades = s[env]?.halted ? "nothing while this account is halted." : env === "production" && !s.live_enabled ? "nothing while live trading is off at the Home Node." : `${signed.instruments.join(", ")}, as signed.`;
+  return { kind: "on", badge: null, text: `Signed, valid until ${until}.`, trades };
+}
+
+/** How much of a loss limit is used. Both are shares of the equity; the limit
+ *  is each channel's own, so `limits` may differ. Null: not known. */
+export function limitUse(used: Decimal | null, limits: (Decimal | null)[] | null): { text: string; pct: number | null; over: boolean } {
+  const u = chartNumber(used);
+  if (u === null) return { text: "unknown", pct: null, over: false };
+  const pct = (d: unknown) => `${formatDecimal(d, { maxPlaces: 2 })}%`;
+  const sorted = (limits ?? []).map((text) => ({ text, n: chartNumber(text) })).sort((a, b) => (a.n ?? 0) - (b.n ?? 0));
+  const low = sorted[0], high = sorted[sorted.length - 1];
+  if (!low || low.n === null || low.n <= 0) return { text: `${pct(used)} of equity`, pct: null, over: false };
+  const limit = low.n === high.n ? `limit ${pct(low.text)}` : `limits ${pct(low.text)} to ${pct(high.text)}`;
+  return { text: `${pct(used)} of equity, ${limit}`, pct: Math.min(100, Math.max(0, (u / low.n) * 100)), over: u >= low.n };
+}
+
 const ISSUES: Record<string, string> = {
+  // Core itself
+  broker_unavailable: "Core cannot reach the broker, so both accounts are unknown. Copied trades may still be open; check WEEX.",
+  broker_timeout: "The broker did not answer Core in time, so both accounts are unknown. Try again in a minute.",
+  broker_busy: "The broker is busy, so both accounts are unknown for now. Try again in a minute.",
+  ingest_off: "The Discord reader is switched off at the Home Node, so no signals come in.",
+  ingest_unavailable: "Core cannot reach the Discord reader, so signals may not come in.",
+  trades_not_all_listed: "An account has more than 100 trades. Open trades are listed first; some of the rest are left out.",
+  // the broker
   credentials_missing: "The simulation has no working WEEX key.",
   trusted_keys_missing: "The broker trusts no device key yet, so nothing can be signed.",
   state_reset: "The broker's saved state was damaged. That account started halted, without mandates.",
@@ -444,8 +503,8 @@ const READER_STATES: Record<string, Label> = {
   backing_off: { label: "Discord connection lost, retrying", tone: "neg" },
   stopped: { label: "Discord refused the session", tone: "dng" },
 };
-export const readerState = (r: Reader | null): Label =>
-  !r ? { label: "Discord reader not reachable", tone: "neg" }
+export const readerState = (r: Reader | null, issues: string[] = []): Label =>
+  !r ? (issues.includes("ingest_off") ? { label: "Discord reader off", tone: "" } : { label: "Discord reader not reachable", tone: "neg" })
     : Object.prototype.hasOwnProperty.call(READER_STATES, r.state) ? READER_STATES[r.state] : { label: humanizeCode(r.state), tone: "neg" };
 
 const READER_ISSUES: Record<string, string> = {
@@ -453,6 +512,8 @@ const READER_ISSUES: Record<string, string> = {
   state_reset: "The Discord reader lost its channel list and reads nothing until Core sends it again.",
   subscription_refused: "Discord refused the server subscription. Large servers may deliver no messages.",
   no_credentials: "The Discord reader has no token.",
+  channel_list_not_applied: "The Discord reader does not follow exactly your approved channels yet. This should clear within a minute.",
+  channel_list_unknown: "Core could not check whether the Discord reader follows your approved channels.",
 };
 export const readerIssueText = (code: string) => lookup(READER_ISSUES, code);
 
@@ -593,6 +654,16 @@ const REASONS: Record<string, string> = {
   size_below_min: "The size is below WEEX's minimum",
   liquidation_before_sl: "The position would be liquidated before the stop",
   risk_increasing: "It would add risk",
+  invalid_state: "The account figures could not be used",
+  too_many_take_profits: "It has more targets than the copier supports",
+  invalid_levels: "The entry prices do not fit together",
+  stop_beyond_market: "The new stop is already past the price",
+  invalid_followup: "The follow-up has a value that cannot be used",
+  not_allowed_for_link: "An edited or deleted message may not do this",
+  no_position: "Nothing was bought yet",
+  foreign_quantity: "The position also holds a quantity that is not the copier's",
+  too_many_followups: "The trade has had too many follow-ups",
+  closing_all: "The same message closes the whole trade",
   no_trade: "No copied trade belongs to it",
   trade_closed: "The trade is already closed",
   not_last_signal: "The author's last signal is another trade",
@@ -655,6 +726,7 @@ export function channelState(c: CopierChannel): Label {
 /** "Simulation and live", from the mandates that are active now. */
 export function channelAccounts(id: string, s: CopierStatus | null, now: number): string {
   if (!s) return "";
+  if (!isCurrent(s.as_of_ms, now) || ENVIRONMENTS.some((env) => !s[env])) return "Which accounts are signed is unknown now.";
   const on = ENVIRONMENTS.filter((env) => { const e = s[env]; return !!e && activeStrategies(e, now).some((x) => x.channel_id === id); });
   return on.length === 2 ? "Signed for simulation and live." : on.length ? `Signed for ${ENV_TEXT[on[0]].name.toLowerCase()} only.` : "Not signed for any account.";
 }

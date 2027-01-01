@@ -146,8 +146,9 @@ export function setupError(error: unknown): string {
 
 /** Why a draft was not made. Only a refusal proves that nothing was saved;
  *  after a timeout or a server error it may be there. */
-export function draftError(error: unknown): string {
-  const e = error as { name?: string; status?: number } | null;
+export function draftError(error: unknown, /** Said when Core does not have this route yet. */ missing?: string): string {
+  const e = error as { name?: string; status?: number; body?: unknown } | null;
+  if (missing && e?.name === "ApiError" && [404, 405].includes(e.status ?? 0) && !(isObj(e.body) && e.body.error)) return `Not saved. ${missing}`;
   if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) return `Not saved. ${setupError(error)}`;
   return `${DRAFT_UNKNOWN} ${setupError(error)}`;
 }

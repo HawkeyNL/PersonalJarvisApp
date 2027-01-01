@@ -1,21 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENV_TEXT, copierFailureText, type CopierEnv } from "../../copier";
+import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type CopierEnv, type CopierStatus } from "../../copier";
 import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
-import { formatDateTime } from "../../timeFormat";
 
 // The limits of one channel in one account. Each account has its own form and
 // its own signature, so a value can never land in the other one by accident.
-const props = defineProps<{ channel: string; name: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null; /** The template tab holds edits. */ unsaved: boolean }>();
+const props = defineProps<{ channel: string; name: string; env: CopierEnv; now: number; /** The active template's contracts; null: not known. */ contracts: string[] | null; /** The template tab holds edits. */ unsaved: boolean; /** Says whether the limits are switched on; null: not known. */ status: CopierStatus | null }>();
+const emit = defineEmits<{ settled: [] }>();
 const uid = useId();
 const text = computed(() => ENV_TEXT[props.env]);
 const { state, quietFailure, reload } = useCopierRead({
   live: () => copierApi.mandate(props.channel, props.env), fixture: (f, set) => f.mandateFixture(set, props.env), read: (x) => readMandate(x, props.env), keepShown: true,
 });
 const signed = computed(() => (state.value.kind === "ok" ? state.value.data.signed : null));
-const expired = computed(() => signed.value !== null && signed.value.expires_at_ms <= props.now);
+const use = computed(() => limitsState(props.env, props.channel, signed.value, props.status, props.now));
 const start = () => JSON.stringify(signed.value?.form ?? defaultForm(props.env));
 /** What the form started from, to know whether it was edited. */
 const base = ref(start());
@@ -56,6 +56,7 @@ const blocked = computed(() => {
 const summary = computed(() => signSummary(form.value, signed.value?.form ?? null));
 const sign = () => copierApi.signMandate(props.channel, buildMandate(form.value, props.env, props.contracts ?? [], signed.value, Date.now()), sha256.value ?? "");
 async function settled(ok: boolean): Promise<void> {
+  emit("settled");
   await reload();
   if (ok) discard(); // the signed values are the form now
 }
@@ -68,20 +69,20 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
       <h2 :id="`${uid}-h`">{{ text.name }}</h2>
       <span class="badge" :class="text.badge">{{ text.money }}</span>
       <template v-if="state.kind === 'ok'">
-        <span v-if="expired" class="badge dng"><span class="dot" aria-hidden="true"></span>Expired</span>
+        <span v-if="use.badge" class="badge" :class="use.badge.tone"><span class="dot" aria-hidden="true"></span>{{ use.badge.label }}</span>
         <span v-if="isChanged" class="badge neg"><span class="dot" aria-hidden="true"></span>Changed, not signed</span>
       </template>
     </div>
     <p v-if="state.kind === 'loading'" class="t-sm t-2" role="status">Loading the signed limits…</p>
-    <div v-else-if="state.kind === 'failed'" class="td-col" role="alert">
-      <p class="err">Could not load the signed limits. {{ copierFailureText(state.failure) }}</p>
+    <div v-else-if="state.kind === 'failed'" class="td-col" :role="state.failure === 'no-api' ? 'status' : 'alert'">
+      <p class="t-sm" :class="{ err: state.failure !== 'no-api' }">{{ partFailureText("Signed limits", state.failure) }}</p>
       <div><button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button></div>
     </div>
     <template v-else>
       <p v-if="quietFailure" class="t-sm td-neg" role="status">Could not refresh the signed limits. {{ copierFailureText(quietFailure) }}</p>
       <p v-if="!signed" class="t-sm t-2">Nothing is signed for this account. These are {{ edited ? "your unsigned values" : "suggested values" }}.</p>
       <p v-else class="t-sm t-2">
-        {{ expired ? `The signature expired on ${formatDateTime(new Date(signed.expires_at_ms))}, so no new trades.` : `Signed, valid until ${formatDateTime(new Date(signed.expires_at_ms))}.` }}
+        {{ use.text }}
         {{ isChanged ? "Your changes are not signed; the signed value is next to each." : "These are the signed values." }}
       </p>
       <div class="td-col" :inert="busy">
@@ -132,7 +133,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
         <span :id="`${uid}-days-e`" class="err">{{ issues.days }}</span>
       </div>
 
-      <p class="t-sm cm-any"><strong>May trade now:</strong> {{ signed && !expired ? `${signed.instruments.join(", ") || "nothing"}, as signed.` : signed ? "nothing, the signature expired." : "nothing, there is no signature." }}</p>
+      <p class="t-sm cm-any"><strong>May trade now:</strong> {{ use.trades }}</p>
       <p class="t-sm cm-any"><strong>Would be signed:</strong> {{ contracts === null ? "unknown. Core did not list the active template version." : contracts.length ? `${contracts.join(", ")}, from the active template.` : `nothing. There is no active template with contracts for ${text.name.toLowerCase()}.` }}</p>
       <p class="t-sm t-2">Nothing you change here is saved or used until you sign it.<template v-if="env === 'production'"> Live trading must also be switched on at the Home Node.</template></p>
       </div>

@@ -95,9 +95,9 @@ const events = computed<Event[]>(() => {
       <span class="skel" style="width: 40%; height: 14px" aria-hidden="true"></span>
       <span class="skel" style="width: 70%; height: 28px" aria-hidden="true"></span>
     </div>
-    <div v-else-if="state.kind === 'failed'" class="card td-col" role="alert">
-      <h2>Could not load this trade</h2>
-      <p class="t-sm t-2">{{ state.failure === "no-api" ? "Core has no such trade in this account, or the signal copier is not available on this Home Node." : copierFailureText(state.failure) }}</p>
+    <div v-else-if="state.kind === 'failed'" class="card td-col" :role="state.failure === 'no-api' ? 'status' : 'alert'">
+      <h2>{{ state.failure === "no-api" ? "Details are not available" : "Could not load this trade" }}</h2>
+      <p class="t-sm t-2">{{ state.failure === "no-api" ? "This Core cannot show the details of a trade yet, or has no such trade in this account. The Copy trading page shows every open trade, and Halt." : copierFailureText(state.failure) }}</p>
       <div><button type="button" class="btn btn-secondary btn-sm" @click="reload">Try again</button></div>
     </div>
     <template v-else-if="t && d">
