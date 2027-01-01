@@ -22,7 +22,12 @@ const props = defineProps<{
   subject: string;
   /** Rejects with a message. */
   sign: () => Promise<void>;
+  /** The outcome in words, shown only while `agrees`. */
   done: string;
+  /** Identifies the state Core reports now; null: not known. */
+  reported: string | null;
+  /** That state is what signing leads to. */
+  agrees: boolean;
 }>();
 const emit = defineEmits<{ busy: [on: boolean]; settled: [ok: boolean] }>();
 
@@ -32,7 +37,7 @@ const asking = ref(false);
 const accepted = ref(false);
 const request = computed(() => copierSigns.get(props.id));
 const busy = computed(() => request.value !== null && request.value.note === null);
-const note = computed(() => request.value?.note ?? null);
+const note = computed(() => copierSigns.shown(props.id, props));
 const cancelBtn = ref<HTMLButtonElement | null>(null);
 const openBtn = ref<HTMLButtonElement | null>(null);
 const noteEl = ref<HTMLElement | null>(null);
@@ -53,17 +58,20 @@ async function cancel(): Promise<void> {
 function confirm(): void {
   if (!asking.value || reason.value || (props.live && !accepted.value)) return;
   asking.value = false;
-  void copierSigns.run(props.id, props.label, props.done, props.sign);
+  void copierSigns.run(props.id, props.label, props.done, props.sign, props.reported);
 }
 // Also for a page opened again while the signature is on its way.
-watch(busy, async (on, was) => {
+watch(busy, (on, was) => {
   emit("busy", on);
-  if (was && note.value) emit("settled", note.value.ok);
-  if (on || was) {
-    await nextTick();
-    noteEl.value?.focus();
-  }
+  const ended = request.value?.note;
+  if (was && ended) emit("settled", ended.ok);
 }, { immediate: true });
+watch([() => request.value?.note, () => props.reported], () => copierSigns.report(props.id, props.reported), { immediate: true });
+// A new message takes the focus its button had, never another control's.
+watch([busy, note], async () => {
+  await nextTick();
+  if (document.activeElement === document.body) noteEl.value?.focus();
+});
 
 watch([() => props.subject, reason], () => {
   if (!asking.value) return;
@@ -73,7 +81,7 @@ watch([() => props.subject, reason], () => {
 </script>
 
 <template>
-  <div v-if="!finished || request" class="cg">
+  <div v-if="!finished || busy || note" class="cg">
     <section v-if="asking" class="cg-ask" :class="{ live }" role="group" :aria-label="title" @keydown.esc="cancel">
       <div class="td-title cg-wrap"><h3>{{ title }}</h3><span v-if="live" class="badge dng">Real money</span></div>
       <ul class="t-sm"><slot></slot></ul>

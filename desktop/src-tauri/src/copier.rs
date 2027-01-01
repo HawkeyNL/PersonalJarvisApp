@@ -207,22 +207,25 @@ fn config_operation(
         expected,
     );
     let live = contracts(&stored, CopierEnvironment::Production)?;
-    let money = if live.is_empty() {
-        "Play money only".to_string()
+    let (money, contracts) = if live.is_empty() {
+        ("Play money only", String::new())
     } else {
         let live: Vec<&str> = live.into_iter().collect();
-        format!("REAL MONEY where live is signed ({})", few(&live))
+        (
+            "REAL MONEY where live is signed",
+            format!(". Live contracts: {}", few(&live)),
+        )
     };
     let authors = stored["template"]["authors"]
         .as_array()
         .ok_or("Home Node response is invalid")?
         .len();
     let prompt = format!(
-        "{money}: approve copy trading template version {} for channel \"{}\" (ID {channel}), {authors} trusted author{}, hash {}…",
+        "{money}: approve copy trading template version {} for channel \"{}\" (ID {channel}), hash {}…, {authors} trusted author{}{contracts}",
         reviewed.version,
         display_name(&detail.channel.name, NAME_CHARS),
-        if authors == 1 { "" } else { "s" },
         &sha256[..8],
+        if authors == 1 { "" } else { "s" },
     );
     Ok((operation, prompt))
 }
@@ -564,7 +567,7 @@ mod tests {
         assert_eq!(
             prompt,
             format!(
-                "Play money only: approve copy trading template version 2 for channel \"calls x\" (ID {CHANNEL}), 1 trusted author, hash {}…",
+                "Play money only: approve copy trading template version 2 for channel \"calls x\" (ID {CHANNEL}), hash {}…, 1 trusted author",
                 &operation.config_sha256[..8]
             )
         );
@@ -576,12 +579,15 @@ mod tests {
         seen.config = serde_json::from_str(live).unwrap();
         let (_, prompt) = config_operation(&real, CHANNEL, &seen).unwrap();
         assert!(
-            prompt.starts_with(
-                "REAL MONEY where live is signed (AUSDT, BUSDT, CUSDT, DUSDT and 2 more): approve"
+            prompt.starts_with("REAL MONEY where live is signed: "),
+            "{prompt}"
+        );
+        assert!(
+            prompt.ends_with(
+                "…, 2 trusted authors. Live contracts: AUSDT, BUSDT, CUSDT, DUSDT and 2 more"
             ),
             "{prompt}"
         );
-        assert!(prompt.contains("2 trusted authors"), "{prompt}");
         let (next, _) = config_operation(&detail(Some(1)), CHANNEL, &reviewed(Some(1))).unwrap();
         assert_eq!(next.expected_state_sha256, sha256_hex(b"{}"));
 

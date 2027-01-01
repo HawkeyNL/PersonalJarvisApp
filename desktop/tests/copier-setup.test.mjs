@@ -248,6 +248,26 @@ test("a signature on its way outlives the page and belongs to one Home Node", as
   assert.deepEqual(signs.get("x").note, { ok: true, text: "Done." });
 });
 
+test("a success shows only while Core reports the state it led to", async () => {
+  const signs = createSigns(() => "a");
+  const run = (ok = true) => signs.run("x", "Resume live", "Live is resumed.", async () => { if (!ok) throw "Refused"; }, "h1");
+  const see = (reported, agrees, done = "Live is resumed.") => { signs.report("x", reported); return signs.shown("x", { reported, agrees, done })?.text ?? null; };
+  await run();
+  assert.match(see("h1", false), /^Core confirmed it\. Refresh/, "the page is not read again yet");
+  assert.equal(see(null, false), see("h1", false), "nor while it loads");
+  assert.equal(see("h2", true), "Live is resumed.");
+  assert.equal(see("h3", false), null, "halted again");
+  assert.equal(see("h2", true), null, "and it does not come back");
+  // The state changed again before the page was opened.
+  await run();
+  assert.equal(see("h3", false), null);
+  await run();
+  assert.equal(see("h4", true, "Version 4 is approved and active."), null, "about another version");
+  // A failure stays, whatever Core reports.
+  await run(false);
+  for (const h of ["h1", "h2", "h3"]) assert.equal(see(h, h === "h2"), "Resume live: Refused.");
+});
+
 test("history says what was edited or forwarded", () => {
   const { messages } = readHistory(historyFixture("demo"));
   assert.ok(messages.some((m) => m.edited_at_ms !== null) && messages.some((m) => m.forwarded));

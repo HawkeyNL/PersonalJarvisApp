@@ -72,7 +72,7 @@ const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disa
       <p v-for="d in disabled" :key="d" class="t-sm td-neg ce-any">{{ d }}</p>
       <CopierSign
         :id="`resume ${env}`"
-        :finished="!e.halted || e.flatten_pending" :label="`Resume ${text.name.toLowerCase()}`" :title="`Resume ${text.name.toLowerCase()}?`" :live="env === 'production'" :blocked="resumeBlocked"
+        :finished="!e.halted || e.flatten_pending" :agrees="!e.halted" :reported="`${e.halted} ${e.halt_sha256}`" :label="`Resume ${text.name.toLowerCase()}`" :title="`Resume ${text.name.toLowerCase()}?`" :live="env === 'production'" :blocked="resumeBlocked"
         :subject="`${e.halt_sha256}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. New trades can open again.`" @settled="$emit('resumed')"
       >
         <li>New trades can open again in this account only.</li>
