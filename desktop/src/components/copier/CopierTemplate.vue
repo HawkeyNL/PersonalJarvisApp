@@ -278,7 +278,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
           <li>Channel: {{ detail.channel.name }} (ID <span class="mono">{{ detail.channel.id }}</span>)</li>
           <li>{{ detail.channel.active_version === null ? "It becomes the active version." : `It replaces version ${detail.channel.active_version}.` }} Only messages posted after this can open a trade.</li>
           <li>{{ realMoney ? "It has contracts for live: with signed live limits it trades real money." : "It has no contracts for live, so it cannot trade real money." }}</li>
-          <li>Trades that are open now stay open. Of the messages posted after this, only replies can still change them, in simulation only. A message without a reply, such as "SL to entry", no longer reaches them.</li>
+          <li>Trades that are open now stay open. Of the messages posted after this, only replies can still change them, in simulation only. A message without a reply, such as "SL to entry", no longer reaches them. Editing or deleting their own signal still counts, also in simulation only.</li>
         </CopierSign>
       </section>
     </template>

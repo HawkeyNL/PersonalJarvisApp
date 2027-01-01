@@ -462,12 +462,14 @@ test("the page does not say a channel is being copied while its last stop is unc
 
 // Core (copier/followups.rs, reader.rs and store::approve): follow-ups go out in
 // simulation only, also for the open trades of a stopped channel. An approval
-// is a gap, so after it only a reply still finds an older trade.
+// is a gap, so after it only a reply still finds an older trade. An edit or a
+// deletion of an entry is about its own trade: update_sl or cancel, no more.
+// A stop move first cancels the waiting entries (copier-risk/src/manage.rs).
 test("the pages say which follow-ups Core still carries out", () => {
   const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
-  assert.match(read("copierSetup.ts"), /Follow-ups for these trades[^\n]+may still be carried out, in simulation only\./);
-  assert.match(read("components/copier/CopierTemplate.vue"), /only replies can still change them, in simulation only\. A message without a reply[^\n]+no longer reaches them\./);
+  assert.match(read("copierSetup.ts"), /Follow-ups for these trades[^\n]+ and edits or deletions of their signals may still be carried out, in simulation only\./);
+  assert.match(read("components/copier/CopierTemplate.vue"), /only replies can still change them, in simulation only\. A message without a reply[^\n]+no longer reaches them\. Editing or deleting their own signal still counts, also in simulation only\./);
   const settings = read("views/TradingCopierChannel.vue");
-  assert.match(settings, /Editing or deleting a signal does not change a trade that is already open\./);
+  assert.match(settings, /In simulation, an edited signal can only move the stop of an open trade to a lower risk, which also cancels its entry orders that still wait\. Deleting a signal only cancels those orders\. Neither closes a position\./);
   assert.doesNotMatch(settings, /An edited message or a follow-up can/);
 });

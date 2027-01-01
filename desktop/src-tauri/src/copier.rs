@@ -371,9 +371,9 @@ fn outcome(status: u16, confirmed: bool) -> Result<(), String> {
 }
 
 const NOT_VALID: &str = "Core refused it as not valid. Nothing changed.";
-const WEEKLY_OVER_50: &str = "Core refused these limits as not valid. Nothing changed. An older Core accepts a 7-day loss limit of at most 50%: update Core, or lower that limit.";
+const WEEKLY_OVER_50: &str = "Core refused these limits as not valid. Nothing changed. This can be because an older Core accepts at most 50% as the 7-day loss limit: update Core, or lower that limit.";
 
-/// A Core from before the 1 to 100% range is the likely cause above 50%.
+/// Above 50%, a Core from before the 1 to 100% range can be the cause.
 fn mandate_refusal(error: String, weekly_loss_pct: &str) -> String {
     if error == NOT_VALID && weekly_loss_pct.parse::<f64>().is_ok_and(|pct| pct > 50.0) {
         return WEEKLY_OVER_50.into();
@@ -853,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_7_day_limit_above_50_names_the_older_core() {
+    fn a_refused_7_day_limit_above_50_mentions_an_older_core() {
         let said = |status, weekly| mandate_refusal(outcome(status, false).unwrap_err(), weekly);
         for (status, weekly, older) in [
             (400, "50.5", true),

@@ -161,7 +161,7 @@ export const STOP_LABEL = "Stop copying this channel";
 export const STOP_FACTS = [
   "No new signals are copied. An entry that was already sent can still open.",
   "Trades that are open now stay open, with the stop they have on WEEX. Stopping closes nothing.",
-  'Follow-ups for these trades, such as "SL to entry" or "close all", may still be carried out, in simulation only. Check the trades on WEEX yourself.',
+  'Follow-ups for these trades, such as "SL to entry" or "close all", and edits or deletions of their signals may still be carried out, in simulation only. Check the trades on WEEX yourself.',
 ];
 /** The outcome of a stop and whether Core still reports it: a new approval ends it. */
 export const stopState = (c: { name: string; active_version: number | null }) => ({
@@ -494,12 +494,13 @@ export function runnerPct(targets: string[]): number | null {
   return left < -1e-9 ? null : Number(Math.max(0, left).toFixed(4));
 }
 
-/** Said under a valid 7-day limit that hardly protects; null when it does.
- *  Seven days at the 24-hour limit cannot add up to more than seven times it. */
+/** Said under a valid 7-day limit that hardly protects; null when it does. Core
+ *  compares a loss with the equity that is left after it, so seven days at a
+ *  24-hour limit of d add up to (1 + d)^7 - 1, and 100% is half of the start. */
 export function weeklyNote(form: MandateForm): string | null {
   const daily = parseNumber(form.limits.daily_loss_pct, 20), weekly = parseNumber(form.limits.weekly_loss_pct, 100);
-  if (weekly === 100) return "At 100%, the 7-day limit protects nothing.";
-  return daily && weekly && weekly > 7 * daily ? `With a 24-hour limit of ${daily}%, this 7-day limit will normally not be the one that stops trading.` : null;
+  if (weekly === 100) return "At 100%, this limit only switches the channel off after about half of the equity is lost.";
+  return daily && weekly && weekly > ((1 + daily / 100) ** 7 - 1) * 100 ? `With a 24-hour limit of ${daily}%, this 7-day limit will normally not be the one that stops trading.` : null;
 }
 
 /** Per field what the broker would refuse; empty when all of it is valid. */

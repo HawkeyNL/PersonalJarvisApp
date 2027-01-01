@@ -126,8 +126,9 @@ test("the 7-day limit runs from 1 to 100, and says when it hardly protects", () 
   for (const bad of ["0", "0.99", "100.01"]) assert.equal(formIssues(at("0.5", bad)).weekly_loss_pct, "Must be 1 to 100.", bad);
   assert.match(weeklyNote(at("1", "10")), /24-hour limit of 1%.*normally not/);
   assert.match(weeklyNote(at("1,5", "11")), /24-hour limit of 1\.5%/);
-  for (const [daily, weekly] of [["1", "7"], ["3", "10"], ["", "10"], ["1", "x"]]) assert.equal(weeklyNote(at(daily, weekly)), null, `${daily} ${weekly}`);
-  for (const daily of ["1", "20"]) assert.match(weeklyNote(at(daily, "100")), /protects nothing/);
+  for (const [daily, weekly] of [["1", "7.2"], ["3", "22.9"], ["10", "94.8"], ["20", "99.9"], ["", "10"], ["1", "x"]]) assert.equal(weeklyNote(at(daily, weekly)), null, `${daily} ${weekly}`);
+  for (const [daily, weekly] of [["1", "7.3"], ["3", "23"], ["10", "94.9"]]) assert.match(weeklyNote(at(daily, weekly)), /normally not/, `${daily} ${weekly}`);
+  for (const daily of ["1", "10", "20"]) assert.equal(weeklyNote(at(daily, "100")), "At 100%, this limit only switches the channel off after about half of the equity is lost.");
 });
 
 test("a mandate only fills the form of its own account", () => {
