@@ -10,7 +10,7 @@ import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { coalesce } from "../coalesce";
 import {
-  ENVIRONMENTS, ENV_TEXT, UNAVAILABLE_TEXT, ageNotice, channelAccounts, channelState, copierFailureText, isCurrent, isFilled, issueText, openTrades, partFailureText, quantity, readChannels, readSignals, readStatus,
+  ENVIRONMENTS, ENV_TEXT, UNAVAILABLE_TEXT, ageNotice, channelAccounts, channelState, copierFailureText, copierMissing, isCurrent, isFilled, issueText, openTrades, partFailureText, quantity, readChannels, readSignals, readStatus,
   readerIssueText, readerState, sideText, tradeIssueText, tradePnl, tradeState, usdt, type CopierEnv,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, copierHalts, useCopierRead } from "../copierApi";
@@ -50,10 +50,7 @@ const answer = computed(() => (status.state.value.kind === "ok" ? status.state.v
 const s = computed(() => (answer.value?.enabled ? answer.value : null));
 const failure = computed(() => (status.state.value.kind === "failed" ? status.state.value.failure : null));
 /** No copier at all. Without only the broker, the channels and Halt stay. */
-const missing = computed(() => {
-  const c = channels.state.value;
-  return answer.value?.enabled === false || (failure.value === "no-api" && (c.kind === "loading" || (c.kind === "failed" && c.failure === "no-api")));
-});
+const missing = computed(() => copierMissing(status.state.value, channels.state.value));
 const old = computed(() => (s.value ? ageNotice(s.value.as_of_ms, now.value) : null));
 const trust = (env: CopierEnv) => ({ current: !!s.value && isCurrent(s.value.as_of_ms, now.value), reconciled: s.value?.[env]?.reconciled === true });
 const quiet = computed(() => reads.map((r) => r.quietFailure.value).find((f) => f !== null) ?? null);

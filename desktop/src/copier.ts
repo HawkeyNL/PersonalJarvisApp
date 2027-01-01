@@ -12,7 +12,7 @@
 // else that is not this shape is an error state. Resuming and approving are
 // signed by native commands.
 import {
-  isBool, isCount, isDec, isList, isObj, isText, memeFailure, nullable, type MemeFailure, type Obj,
+  isBool, isCount, isDec, isList, isObj, isText, memeFailure, nullable, type MemeFailure, type MemeRead, type Obj,
 } from "./memecoin.ts";
 import { humanizeCode, isCode, plain } from "./memeStrategies.ts";
 import { ageText, asOfText, chartNumber, decimalSign, formatDecimal, type Decimal } from "./trading.ts";
@@ -333,7 +333,10 @@ export function readTradeDetail(x: unknown, environment: CopierEnv, message: str
 
 export const copierFailure = memeFailure;
 export type CopierFailure = MemeFailure;
-export const UNAVAILABLE_TEXT = "The signal copier is not available on this Home Node. This Core does not have it yet, or it is switched off there.";
+export const UNAVAILABLE_TEXT = "The signal copier is not available on this Home Node. This Core does not have it yet, or it is switched off there. Trades copied earlier may still be open. Check WEEX.";
+/** No copier at all, so nothing to halt: both routes must say so. */
+export const copierMissing = (status: MemeRead<{ enabled: boolean }>, channels: MemeRead<unknown>) =>
+  status.kind === "ok" ? !status.data.enabled : status.kind === "failed" && status.failure === "no-api" && channels.kind === "failed" && channels.failure === "no-api";
 
 export function copierFailureText(f: CopierFailure): string {
   switch (f) {

@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
-  copierFailure, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
+  UNAVAILABLE_TEXT, copierFailure, copierMissing, disabledText, envState, haltKeepText, issueText, limitUse, limitsState, partFailureText, readChannels, readStatus, readerIssueText, readerState, reasonText,
   channelAccounts, sendHalt, tradeIssueText, tradePnl,
 } from "../src/copier.ts";
 import { draftError, readChannelDetail, readGuildChannels, readGuilds, readHistory, readMandate, readReplay, readSymbols, setupError } from "../src/copierSetup.ts";
@@ -162,6 +162,12 @@ test("a route Core does not have yet is not an error, and never hides Halt", () 
   assert.match(setupError({ name: "ApiError", status: 422, body: { error: "the signal ingest has no usable Discord token" } }), /no usable Discord token/);
   // Halt depends on the whole copier being absent, not on one list or the broker.
   const page = readFileSync(new URL("../src/views/TradingCopier.vue", import.meta.url), "utf8");
-  assert.match(page, /failure\.value === "no-api" && \(c\.kind === "loading" \|\| \(c\.kind === "failed" && c\.failure === "no-api"\)\)/);
+  const off = { kind: "failed", failure: copierFailure({ name: "ApiError", status: 501 }) };
+  for (const channels of [{ kind: "loading" }, { kind: "ok", data: [] }, { kind: "failed", failure: "unreachable" }]) assert.equal(copierMissing(off, channels), false, channels.kind);
+  assert.equal(copierMissing({ kind: "loading" }, off), false);
+  assert.equal(copierMissing(off, off), true);
+  assert.match(UNAVAILABLE_TEXT, /Trades copied earlier may still be open\. Check WEEX\.$/);
+  assert.match(page, /<p class="t-sm">\{\{ UNAVAILABLE_TEXT \}\}<\/p>/);
+  assert.match(page, /const missing = computed\(\(\) => copierMissing\(status\.state\.value, channels\.state\.value\)\);/);
   assert.match(page, /<button v-if="!missing"[^>]*>Halt everything</);
 });
