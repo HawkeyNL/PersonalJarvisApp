@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
-import { copierApi, useCopierRead } from "../../copierApi";
-import { readMandate } from "../../copierSetup";
+import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, unknownStrategyText, unsavedHaltText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
+import { copierApi, signedLimits } from "../../copierApi";
 import { signTone } from "../../trading";
 
 // One account. Simulation and live never share a card, a total or a button.
@@ -21,32 +20,22 @@ const resumeBlocked = computed(() => {
   if (!isCurrent(props.status.as_of_ms, props.now)) return "Resuming needs a recent report. Refresh first.";
   return e.value?.halt_sha256 ? null : "This Home Node cannot accept a signed resume yet.";
 });
-// The loss limits are in each channel's mandate, not in the status. Read once
-// per signature; a mandate with another end date is not the one in use.
-// ponytail: up to 5 channels, as Core allows 30 such reads a minute.
+// The loss limits are in each channel's mandate, not in the status.
 const active = computed(() => (e.value ? activeStrategies(e.value, props.now) : []));
-const signed = useCopierRead({
-  live: () => Promise.all(active.value.length > 5 ? [] : active.value.map((s) => copierApi.mandate(s.channel_id, props.env))),
-  fixture: (f, set) => active.value.map(() => f.mandateFixture(set, props.env)),
-  read: (x) => (x as unknown[]).map((m) => readMandate(m, props.env)?.signed ?? null),
-});
-watch(() => active.value.map((s) => `${s.channel_id} ${s.expires_at_ms}`).join(), () => void signed.reload());
-function signedLimits(key: "daily_loss_pct" | "weekly_loss_pct"): string[] | null {
-  const list = signed.state.value.kind === "ok" ? signed.state.value.data : [];
-  return list.length === active.value.length && active.value.every((s, i) => list[i]?.expires_at_ms === s.expires_at_ms) ? list.map((m) => String(m?.mandate[key])) : null;
-}
+watch(() => props.status, () => void signedLimits.load(props.env, active.value), { immediate: true });
 const limits = computed(() => {
   const a = account.value;
   if (!a) return [];
   return [
-    { label: "24-hour loss and open risk", ...limitUse(a.daily_used_pct, a.daily_limit_pct === null ? signedLimits("daily_loss_pct") : [a.daily_limit_pct]) },
-    { label: "7-day loss and open risk", ...limitUse(a.weekly_used_pct, a.weekly_limit_pct === null ? signedLimits("weekly_loss_pct") : [a.weekly_limit_pct]) },
+    { label: "24-hour loss and open risk", ...limitUse(a.daily_used_pct, a.daily_limit_pct === null ? signedLimits.of(props.env, active.value, "daily_loss_pct") : [a.daily_limit_pct]) },
+    { label: "7-day loss and open risk", ...limitUse(a.weekly_used_pct, a.weekly_limit_pct === null ? signedLimits.of(props.env, active.value, "weekly_loss_pct") : [a.weekly_limit_pct]) },
   ];
 });
-const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disabled_reason !== null).map((s) => {
+const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.channel_id !== null && s.disabled_reason !== null).map((s) => {
   const name = props.channels.find((c) => c.id === s.channel_id)?.name ?? `Channel ${s.channel_id}`;
   return `${name}: switched off by the broker, ${disabledText(s.disabled_reason ?? "")}.`;
 }));
+const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.channel_id === null));
 </script>
 
 <template>
@@ -63,6 +52,8 @@ const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.disa
       </div>
     </div>
     <p v-if="st.detail" class="t-sm t-2">{{ st.detail }}</p>
+    <p v-if="unsavedHaltText(env, e)" class="t-sm td-neg">{{ unsavedHaltText(env, e) }}</p>
+    <p v-for="x in unknown" :key="x.strategy" class="t-sm td-neg ce-any">{{ unknownStrategyText(x, now) }}</p>
     <template v-if="e && !off">
       <dl class="ce-figures">
         <div class="ce-wide"><dt class="t-sm t-2">Equity</dt><dd class="big">{{ usdt(account?.equity ?? null) }}</dd></div>

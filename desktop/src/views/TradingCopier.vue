@@ -10,7 +10,7 @@ import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { coalesce } from "../coalesce";
 import {
-  ENVIRONMENTS, ENV_TEXT, UNAVAILABLE_TEXT, ageNotice, channelAccounts, channelState, copierFailureText, copierMissing, isCurrent, isFilled, issueText, openTrades, partFailureText, quantity, readChannels, readSignals, readStatus,
+  ENVIRONMENTS, ENV_TEXT, UNAVAILABLE_TEXT, UNKNOWN_CHANNEL, ageNotice, channelAccounts, channelState, copierFailureText, copierMissing, entryOrderText, isCurrent, isFilled, issueText, openTrades, partFailureText, quantity, readChannels, readSignals, readStatus,
   readerIssueText, readerState, sideText, tradeIssueText, tradePnl, tradeState, usdt, type CopierEnv,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, copierHalts, useCopierRead } from "../copierApi";
@@ -124,12 +124,12 @@ const results = computed(() => trades.value.some(({ t }) => tradePnl(t) !== null
             <table class="tbl" style="min-width: 820px">
               <thead><tr><th scope="col">Trade</th><th scope="col">Account</th><th scope="col">Stop to target</th><th v-if="results" scope="col" class="r">Open result</th><th scope="col">Protection</th></tr></thead>
               <tbody>
-                <tr v-for="{ env, t } in trades" :key="`${env}-${t.message_id}`">
-                  <td class="tc-symbol"><RouterLink class="mono" :to="`/trading/copier/trades/${env}/${t.message_id}`">{{ t.symbol }}</RouterLink><span class="t-xs t-2">{{ sideText(t.side) }}, {{ isFilled(t) ? quantity(t.remaining) : "not filled yet" }}</span></td>
+                <tr v-for="{ env, t } in trades" :key="`${env}-${t.strategy}-${t.message_id}`">
+                  <td class="tc-symbol"><RouterLink v-if="t.channel_id !== null" class="mono" :to="`/trading/copier/trades/${env}/${t.message_id}`">{{ t.symbol }}</RouterLink><span v-else class="mono">{{ t.symbol }}</span><span v-if="t.channel_id === null" class="t-xs td-neg">{{ UNKNOWN_CHANNEL }} ({{ t.strategy }})</span><span class="t-xs t-2">{{ sideText(t.side) }}, {{ isFilled(t) ? quantity(t.remaining) : "not filled yet" }}</span></td>
                   <td><span class="badge" :class="ENV_TEXT[env].badge">{{ env === "production" ? "Live, real money" : "Simulation" }}</span></td>
                   <td class="tc-levels"><CopierLevels :trade="t" /></td>
                   <td v-if="results" class="r" :class="`td-${signTone(tradePnl(t))}`">{{ usdt(tradePnl(t), true) }}</td>
-                  <td class="tc-protection"><span class="badge" :class="tradeState(t, trust(env)).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t, trust(env)).label }}</span><span v-if="t.issue" class="t-xs td-neg">{{ tradeIssueText(t.issue) }}</span></td>
+                  <td class="tc-protection"><span class="badge" :class="tradeState(t, trust(env)).tone"><span class="dot" aria-hidden="true"></span>{{ tradeState(t, trust(env)).label }}</span><span v-if="entryOrderText(t)" class="t-xs t-2">{{ entryOrderText(t) }}</span><span v-if="t.issue" class="t-xs td-neg">{{ tradeIssueText(t.issue, t.entries_resting) }}</span></td>
                 </tr>
               </tbody>
             </table>

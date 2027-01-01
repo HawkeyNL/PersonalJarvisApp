@@ -8,6 +8,7 @@ import { deleteJsonAuth, getJsonAuth, postJsonAuth } from "./api";
 import { watch } from "vue";
 import { type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
+import { createSignedLimits } from "./copierLimits";
 import { createSigns } from "./copierSign";
 import { type Config, type HistoryDays, type Mandate } from "./copierSetup";
 import { homeNodeConfig } from "./homeNode";
@@ -81,6 +82,8 @@ export const copierApi = {
 /** One for the whole app: a halt outlives the page that sent it. */
 export const copierHalts = createHalts(copierApi.halt, () => homeNodeConfig.value.origin);
 watch(devDataSet, copierHalts.reset);
+export const signedLimits = createSignedLimits((channel, env) => call((f, set) => f.mandateFixture(set, env), () => copierApi.mandate(channel, env)), () => homeNodeConfig.value.origin);
+watch(devDataSet, signedLimits.reset, { flush: "sync" });
 /** Likewise for signatures. */
 export const copierSigns = createSigns(() => homeNodeConfig.value.origin);
 

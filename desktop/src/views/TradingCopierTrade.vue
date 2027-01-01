@@ -7,7 +7,7 @@ import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import {
-  ENV_TEXT, ageNotice, copierFailureText, discordUrl, dispatchText, isCurrent, isEnvironment, isSnowflake, isoTime, outcomeText, preciseTime, price, quantity, readTradeDetail,
+  ENV_TEXT, ageNotice, copierFailureText, discordUrl, dispatchText, entryOrderText, isCurrent, isEnvironment, isSnowflake, isoTime, outcomeText, preciseTime, price, quantity, readTradeDetail,
   sideText, tradeIssueText, tradePnl, tradeState, usdt, type Signal,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
@@ -102,7 +102,9 @@ const events = computed<Event[]>(() => {
     </div>
     <template v-else-if="t && d">
       <div v-if="old || quietFailure" class="td-banner warn" role="status"><span class="t-sm"><strong>{{ old ?? "Could not refresh." }}</strong> {{ quietFailure ? copierFailureText(quietFailure) : "The real state may differ." }} Showing the last answer.</span></div>
-      <p v-if="t.issue" class="td-banner warn t-sm" role="alert">{{ tradeIssueText(t.issue) }}</p>
+      <p v-if="t.issue" class="td-banner warn t-sm" role="alert">{{ tradeIssueText(t.issue, t.entries_resting) }}</p>
+
+      <p v-if="entryOrderText(t)" class="t-sm">{{ entryOrderText(t) }}</p>
 
       <dl class="card tt-figures">
         <div><dt class="t-sm t-2">{{ t.phase === "closed" ? "Result" : "Open result" }}</dt><dd class="big" :class="`td-${signTone(tradePnl(t))}`">{{ usdt(tradePnl(t), true) }}</dd></div>
