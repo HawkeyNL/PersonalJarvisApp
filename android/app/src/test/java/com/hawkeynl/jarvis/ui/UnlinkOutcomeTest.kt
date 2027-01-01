@@ -30,6 +30,8 @@ class UnlinkOutcomeTest {
         val unknown = afterRevoke(running, null, ApprovalOutcomeUnknownException())
         assertTrue(unknown.revokeNotice!!.contains("outcome is unknown"))
         assertNull(unknown.revokeError)
+        val unlink = afterFailedUnlink(signedIn, ApprovalOutcomeUnknownException())
+        assertTrue(unlink.authenticated && unlink.localEraseOffer!!.contains("outcome is unknown"))
         val refused = afterRevoke(running, null, IllegalStateException("Core refused this change."))
         assertEquals("Not revoked: Core refused this change.", refused.revokeError)
         assertNull(refused.revokeNotice)

@@ -151,6 +151,30 @@ class AccountApprovalTest {
         assertTrue(runCatching { lost.service.unlinkThisDevice() }.exceptionOrNull() is ApprovalOutcomeUnknownException)
     }
 
+    @Test fun afterSigningOnlyA4xxRefusesARevoke() = runTest {
+        val refusal = """{"error":"no"}"""
+        for ((status, body) in listOf(
+            500 to refusal, 502 to "<html>", 503 to refusal, 504 to "", 302 to "", 202 to """{"status":"completing"}""",
+            200 to "not json", 200 to "", 200 to "[]", 200 to "{}", 200 to """{"status":"pending"}""",
+        )) {
+            val fixture = Fixture(approvalJson(), approveBody = body, approveStatus = HttpStatusCode.fromValue(status))
+            val failure = runCatching { fixture.service.unlinkThisDevice() }.exceptionOrNull()
+            assertTrue("$status $body: $failure", failure is ApprovalOutcomeUnknownException)
+            assertEquals("Nothing local is erased", DEVICE_ID, fixture.sessions.session().deviceId)
+            assertEquals("fixture-session-not-a-secret", fixture.sessions.session().token)
+        }
+        for (status in listOf(400, 401, 404, 409)) {
+            val fixture = Fixture(approvalJson(), approveBody = refusal, approveStatus = HttpStatusCode.fromValue(status))
+            val failure = runCatching { fixture.service.unlinkThisDevice() }.exceptionOrNull()
+            assertTrue("$status: $failure", failure != null && failure !is ApprovalOutcomeUnknownException)
+        }
+        // The password change keeps its own wording.
+        val password = Fixture(
+            approvalJson(target = USER_ID, action = AccountApproval.PASSWORD_SET), approveBody = refusal, approveStatus = HttpStatusCode.BadGateway,
+        )
+        assertEquals("no", runCatching { password.service.changePassword(OLD_PASSWORD, NEW_PASSWORD) }.exceptionOrNull()?.message)
+    }
+
     @Test fun revokingAnotherDeviceNeedsTheAppUnlockedBeforeAndAfterThePrompt() = runTest {
         val devices = """{"devices":[{"id":"$OTHER_ID","name":"Old laptop","platform":"linux","status":"active"}]}"""
         val locked = Fixture(approvalJson(target = OTHER_ID), devicesBody = devices)
@@ -261,7 +285,7 @@ class AccountApprovalTest {
         assertEquals("Core did not confirm the change.", runCatching { change.service.changePassword(OLD_PASSWORD, NEW_PASSWORD) }.exceptionOrNull()?.message)
         assertEquals("fixture-session-not-a-secret", change.sessions.session().token)
         val unlink = Fixture(approvalJson(), approveBody = pending)
-        assertEquals("Core did not confirm the change.", runCatching { unlink.service.unlinkThisDevice() }.exceptionOrNull()?.message)
+        assertTrue(runCatching { unlink.service.unlinkThisDevice() }.exceptionOrNull() is ApprovalOutcomeUnknownException)
     }
 
     @Test fun aSecondApprovalIsRefusedWhileOneIsRunning() = runTest {
@@ -285,6 +309,7 @@ class AccountApprovalTest {
         approveBody: String = """{"status":"completed"}""",
         devicesBody: String = """{"devices":[]}""",
         approveTimesOut: Boolean = false,
+        approveStatus: HttpStatusCode = HttpStatusCode.OK,
     ) {
         val timeouts = mutableListOf<Long?>()
         val paths = mutableListOf<String>()
@@ -309,7 +334,7 @@ class AccountApprovalTest {
                     path.endsWith("/revoke-request") || path.startsWith("/v1/auth/account/password/") -> respond(revokeBody, revokeStatus, JSON)
                     path == "/v1/devices" -> respond(devicesBody, HttpStatusCode.OK, JSON)
                     approveTimesOut -> throw SocketTimeoutException("fixture")
-                    else -> respond(approveBody, HttpStatusCode.OK, JSON)
+                    else -> respond(approveBody, approveStatus, JSON)
                 }
             }) {
                 expectSuccess = false

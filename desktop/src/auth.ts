@@ -179,11 +179,20 @@ async function approveAccount(approval: AccountApproval): Promise<unknown> {
   }
 }
 
-/** Resolves once the device is revoked, with Core's warning if it gave one. */
+/** Resolves once Core says the revoke is completed, with its warning if it gave one.
+ *  After signing only a 4xx is a refusal; any other answer leaves the outcome unknown. */
 export async function revokeDevice(deviceId: string): Promise<string | null> {
   const approval = await postJsonAuth<AccountApproval>(`/v1/devices/${deviceId}/revoke-request`, {});
   if (approval.action !== "device-revoke" || approval.target !== deviceId) throw new Error("Invalid revocation request");
-  return revokeWarning(await approveAccount(approval));
+  let answer: unknown;
+  try {
+    answer = await approveAccount(approval);
+  } catch (error) {
+    if (error instanceof ApiError && (error.status < 400 || error.status >= 500)) throw new OutcomeUnknownError();
+    throw error;
+  }
+  if ((answer as { status?: unknown } | null)?.status !== "completed") throw new OutcomeUnknownError();
+  return revokeWarning(answer);
 }
 
 export async function setAccountPassword(password: string, currentPassword?: string): Promise<void> {

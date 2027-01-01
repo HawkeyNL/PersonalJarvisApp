@@ -62,7 +62,7 @@ data class AccountApproval(
     }
 }
 
-/** The signed approval was sent, but no answer came: Core may or may not have done it. */
+/** The signed approval was sent, but no clear answer came: Core may or may not have done it. */
 class ApprovalOutcomeUnknownException :
     IllegalStateException("Home Node unreachable; the outcome is unknown. Refresh, or sign in again if asked.")
 
@@ -213,6 +213,7 @@ class AccountApprovalService(
                 val answer = runCatching { result.value.jsonObject }.getOrNull()
                 val status = runCatching { answer?.get("status")?.jsonPrimitive?.content }.getOrNull()
                 val request = runCatching { answer?.get("request_id")?.jsonPrimitive?.content }.getOrNull()
+                if (revoke && status != COMPLETED) throw ApprovalOutcomeUnknownException()
                 // A pending reset must name the request this device signed.
                 check(status == expected && (expected == COMPLETED || request.equals(approval.request_id, ignoreCase = true))) {
                     "Core did not confirm the change."
@@ -222,7 +223,12 @@ class AccountApprovalService(
             }
             // The signed approval may have reached Core before the connection failed.
             is ApiResult.Unreachable -> throw ApprovalOutcomeUnknownException()
-            else -> error(refusal(result))
+            else -> {
+                // Once a signed revoke is sent, only a 4xx says that it did not happen.
+                val refused = result is ApiResult.Unauthorized || (result is ApiResult.HttpError && result.status in 400..499)
+                if (revoke && !refused) throw ApprovalOutcomeUnknownException()
+                error(refusal(result))
+            }
         }
     }
 

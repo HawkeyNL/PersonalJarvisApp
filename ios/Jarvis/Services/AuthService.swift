@@ -17,7 +17,7 @@ enum DeviceLoginError: LocalizedError, Equatable {
     }
 }
 
-/// The signed approval was sent, but no answer came: Core may or may not have done it.
+/// The signed approval was sent, but no clear answer came: Core may or may not have done it.
 struct ApprovalOutcomeUnknown: LocalizedError {
     var errorDescription: String? { "Home Node unreachable; the outcome is unknown. Refresh, or sign in again if asked." }
 }
@@ -554,6 +554,7 @@ actor AuthService {
         }
         try Task.checkCancellation()
         let signature = try await identity.signAccountApproval(approval, context: context)
+        let revoke = approval.action == AccountApproval.deviceRevoke
         let result: StatusResponse
         do {
             result = try await accountDecision {
@@ -564,7 +565,12 @@ actor AuthService {
         } catch JarvisAPIError.rejected(let status, _) where status == 503 {
             // The signed approval may have reached Core before the connection failed.
             throw ApprovalOutcomeUnknown()
+        } catch let error where revoke {
+            // Once a signed revoke is sent, only a 4xx says that it did not happen.
+            if case let JarvisAPIError.rejected(status, _) = error, (400..<500).contains(status) { throw error }
+            throw ApprovalOutcomeUnknown()
         }
+        if revoke, result.status != expectedStatus { throw ApprovalOutcomeUnknown() }
         // A pending reset must name the request this device signed.
         guard result.status == expectedStatus, expectedStatus == "completed" || result.request_id == approval.request_id else {
             throw JarvisAPIError.rejected(status: 503, message: "Core did not confirm the change.")
