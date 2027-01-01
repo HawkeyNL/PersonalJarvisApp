@@ -90,6 +90,18 @@ export type EnvStatus = {
   account: Account | null;
 };
 
+/** How far the stop of a channel has got in one account. */
+export type StopState = {
+  /** Sent without a known result: these may still open a trade. */
+  entries_in_flight: number;
+  /** The broker said of every open trade that no entry order is left. */
+  resting_entries_cancelled: boolean;
+  /** The broker could not find out what became of an order. */
+  order_unresolved: boolean;
+};
+/** Null: that account is unknown. */
+export type StopReport = Record<CopierEnv, StopState | null>;
+
 /** The Discord reader; null when Core cannot reach it. */
 export type Reader = { state: string; issues: string[] };
 
@@ -103,6 +115,9 @@ export type CopierStatus = {
   /** Null when Core cannot reach the broker. */
   simulation: EnvStatus | null;
   production: EnvStatus | null;
+  /** Stopped channels that are not finished or need a look on WEEX; null when
+   *  Core cannot tell or does not send it yet. */
+  stops: (StopReport & { channel_id: string })[] | null;
 };
 
 export type CopierChannel = {
@@ -241,6 +256,13 @@ function readEnv(e: unknown): EnvStatus | null {
   };
 }
 
+function readStopState(x: unknown): StopState | null {
+  if (!isObj(x) || !isCount(x.entries_in_flight) || !isBool(x.resting_entries_cancelled) || !isBool(x.order_unresolved)) return null;
+  return { entries_in_flight: x.entries_in_flight as number, resting_entries_cancelled: x.resting_entries_cancelled, order_unresolved: x.order_unresolved };
+}
+/** What is missing or not readable is unknown, never done. */
+export const readStopReport = (x: Obj): StopReport => ({ simulation: readStopState(x.simulation), production: readStopState(x.production) });
+
 const isIssues = (x: unknown) => isList(x, COPIER_LIMITS.issues, isCodeText);
 
 export function readStatus(x: unknown): CopierStatus | { enabled: false } | null {
@@ -252,10 +274,12 @@ export function readStatus(x: unknown): CopierStatus | { enabled: false } | null
   const simulation = x.simulation == null ? null : readEnv(x.simulation);
   const production = x.production == null ? null : readEnv(x.production);
   if ((x.simulation != null && !simulation) || (x.production != null && !production)) return null;
+  const stops = x.stops == null ? null : readList(x.stops, COPIER_LIMITS.channels, (r) => (isObj(r) && isSnowflake(r.channel_id) ? { channel_id: r.channel_id, ...readStopReport(r) } : null));
+  if (x.stops != null && !stops) return null;
   const reader = x.reader as Reader | null | undefined;
   return {
     enabled: true, as_of_ms: x.as_of_ms as number, live_enabled: x.live_enabled, issues: x.issues as string[],
-    reader: reader ? { state: reader.state, issues: reader.issues } : null, simulation, production,
+    reader: reader ? { state: reader.state, issues: reader.issues } : null, simulation, production, stops,
   };
 }
 
@@ -382,7 +406,7 @@ export const activeStrategies = (e: EnvStatus, now: number) => e.strategies.filt
  *  counts what was closed again, and misses a fill that is still unknown. */
 const isExposed = (t: Trade) => t.phase !== "closed" && decimalSign(t.remaining) === 1;
 
-/** Given up, not ruled out: the broker never found the order. */
+/** Given up, not ruled out: the broker does not know what became of the order. */
 const isLost = (t: Trade) => t.issue === "order_unresolved" && (t.phase === "closed" || t.entries_resting === false);
 /** What is known of an account's entry orders, of one channel or of all.
  *  `stopped`: the broker switched a channel off over an order, and none of
@@ -397,13 +421,19 @@ function entryOrders(e: EnvStatus | null, channel?: string) {
     stopped: (e?.strategies ?? []).some((s) => mine(s) && s.disabled_reason === "order_unresolved" && !trades.some((t) => t.strategy === s.strategy && t.issue === "order_unresolved")),
   };
 }
-const lostText = (n: number) => `${n} ${n === 1 ? "trade has" : "trades have"} an entry order that was never found. Check WEEX.`;
+const lostText = (n: number) => `${n} ${n === 1 ? "trade has" : "trades have"} an order whose result stayed unknown. Check WEEX.`;
+const UNRESOLVED_TEXT = "An order's result stayed unknown. Check WEEX.";
 const STOPPED_TEXT = "was switched off because an order's result stayed unknown, so an entry order may still fill. Check WEEX.";
+function doubtFacts(entries: ReturnType<typeof entryOrders>[]): string[] {
+  const lost = entries.reduce((n, x) => n + x.lost, 0);
+  return [...(lost ? [lostText(lost)] : []), ...(entries.some((x) => x.stopped) ? [`A channel ${STOPPED_TEXT}`] : [])];
+}
 /** Beside a trade that is not closed; null when no entry order is left. */
 export const entryOrderText = (t: Trade): string | null =>
   t.phase === "closed" || t.entries_resting === false ? null : t.entries_resting ? "An entry order may still fill." : "Unknown whether an entry order may still fill.";
 
-/** The same for one channel, for when it is stopped: a stop cancels nothing. */
+/** What the last report says of one channel's entry orders, for its stop. An
+ *  unfinished stop is not "no entry order"; stopFacts says what it is. */
 export function channelEntriesText(channel: string, s: CopierStatus | null, now: number): string {
   const unknown = "It is not known right now whether an entry order from this channel may still fill. Check WEEX.";
   if (!s) return unknown;
@@ -415,20 +445,57 @@ export function channelEntriesText(channel: string, s: CopierStatus | null, now:
       ...(stopped ? [`this channel ${STOPPED_TEXT}`] : []),
     ].map((line) => `${ENV_TEXT[env].name} (${ENV_TEXT[env].money.toLowerCase()}): ${line}`);
   });
-  const known = isCurrent(s.as_of_ms, now) && ENVIRONMENTS.every((env) => s[env]?.reconciled && !entryOrders(s[env], channel).unknown);
+  // Only `stops` has the entries that were sent without a known result.
+  const known = isCurrent(s.as_of_ms, now) && s.stops !== null && ENVIRONMENTS.every((env) => s[env]?.reconciled && !entryOrders(s[env], channel).unknown);
   if (!known) lines.push(lines.length ? unknown.replace("an entry", "another entry") : unknown);
+  if (!lines.length && unfinishedStops(s).some((x) => x.channel_id === channel)) return "The last report shows that this stop is not finished.";
   return lines.join(" ") || "The last report shows no entry order from this channel that may still fill.";
 }
 
-/** What a halt without closing leaves behind, from what is known now. The
- *  worst comes first; what is not known is never called safe. */
-export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: number): string {
+/** Whether a report was asked for after a stop ended; `stoppedAt` is null while
+ *  it is on its way. Both times are this device's own. */
+export const isAfterStop = (askedAt: number, stoppedAt: number | null) => stoppedAt !== null && askedAt >= stoppedAt;
+/** The same under a stop; null while the report is from before it. */
+export const entriesAfterStop = (channel: string, s: CopierStatus | null, now: number, askedAt: number, stoppedAt: number | null) =>
+  s && isAfterStop(askedAt, stoppedAt) ? channelEntriesText(channel, s, now) : null;
+
+const isStopDone = (x: StopState | null) => !!x && !x.entries_in_flight && x.resting_entries_cancelled && !x.order_unresolved;
+/** Only what Core reported. Whether anything cancels a waiting order depends
+ *  on the Home Node, so that is never promised here. */
+function stopText(x: StopState | null): string {
+  if (!x) return "could not confirm whether entry orders are left. Check WEEX.";
+  if (isStopDone(x)) return "stopped, and Core knows of no entry order that is left.";
+  const n = x.entries_in_flight;
+  return ["stopped.",
+    ...(n ? [`${n} ${n === 1 ? "entry was" : "entries were"} sent without a known result and may still open a trade.`] : []),
+    ...(x.resting_entries_cancelled ? [] : ["Not confirmed yet that every waiting order is removed, so one may still fill."]),
+    ...(x.order_unresolved ? [UNRESOLVED_TEXT] : []),
+  ].join(" ");
+}
+/** One line per account. */
+export const stopFacts = (r: StopReport, envs: readonly CopierEnv[] = ENVIRONMENTS) =>
+  envs.map((env) => `${ENV_TEXT[env].name} (${ENV_TEXT[env].money.toLowerCase()}): ${stopText(r[env])}`);
+/** Stopped channels to keep in view, with the accounts that are not finished. */
+export const unfinishedStops = (s: CopierStatus | null) =>
+  (s?.stops ?? []).map((r) => ({ channel_id: r.channel_id, facts: stopFacts(r, ENVIRONMENTS.filter((env) => !isStopDone(r[env]))) })).filter((r) => r.facts.length);
+export const STOPS_UNKNOWN = "It is unknown whether every stopped channel is finished. An entry order may be left; check WEEX.";
+/** Why Core refuses a new approval now, and what helps; null when it does not
+ *  say so now. An order that was given up does not hold it up, and neither
+ *  does the stop of a channel that is active again. */
+export const approvalWaitsText = (channel: Pick<CopierChannel, "id" | "active_version">, s: CopierStatus | null, now: number) =>
+  channel.active_version === null && s && isCurrent(s.as_of_ms, now) && (s.stops ?? []).some((r) => r.channel_id === channel.id && ENVIRONMENTS.some((env) => !r[env]?.resting_entries_cancelled))
+    ? "The last stop is not finished: the broker has not confirmed that every entry order of this channel is gone, and until then Core refuses an approval. If this stays, look on WEEX for waiting orders of this channel, cancel them there and refresh."
+    : null;
+
+/** What a halt without closing leaves behind, from what is known now, one fact
+ *  each. The worst comes first; what is not known is never called safe. */
+export function haltKeepFacts(scope: HaltScope, s: CopierStatus | null, now: number): string[] {
   const asked = scope === "all" ? ENVIRONMENTS : [scope];
   const envs = asked.filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
   let stuck = 0, bare = 0, closing = 0, unsure = 0, kept = 0;
-  // Also where live is off: an order that was never found may be left there.
+  // Also where live is off: an order with an unknown result may be left there.
   const entries = asked.map((env) => entryOrders(s?.[env] ?? null));
-  const resting = entries.reduce((n, x) => n + x.resting, 0), lost = entries.reduce((n, x) => n + x.lost, 0);
+  const resting = entries.reduce((n, x) => n + x.resting, 0);
   for (const e of envs) for (const t of openTrades(e)) {
     if (!isFilled(t) && !t.reconciling) continue; // only waiting for its entry
     if (t.issue === "close_failed") stuck++;
@@ -446,36 +513,50 @@ export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: numb
   if (!known || unsure) lines.push(`${others} stay open. It is not known right now whether each has a stop, so check WEEX.`);
   else if (kept) lines.push(`${others} stay open and keep their stop on WEEX.`);
   if (resting) lines.push(`${resting} ${resting === 1 ? "trade has" : "trades have"} an entry order that may still fill until the broker confirms that it is cancelled.`);
-  if (lost) lines.push(lostText(lost));
-  if (entries.some((x) => x.stopped)) lines.push(`A channel ${STOPPED_TEXT}`);
+  lines.push(...doubtFacts(entries));
   if (entries.some((x) => x.unknown)) lines.push(`It is not known whether ${resting ? "another" : "an"} entry order may still fill.`);
-  return lines.join(" ") || "No copied position is open now.";
+  return lines.length ? lines : ["No copied position is open now."];
 }
+export const haltKeepText = (...args: Parameters<typeof haltKeepFacts>) => haltKeepFacts(...args).join(" ");
 
 /** Core says that live is switched off and that nothing is left in it. */
 export const liveOff = (env: CopierEnv, s: CopierStatus) =>
   env === "production" && !s.live_enabled && s.production !== null && !openTrades(s.production).length;
 
-/** One account's state. Old news never reads as the state now. */
-export function envState(env: CopierEnv, s: CopierStatus, now: number): Label {
-  const st = reportedState(env, s, now);
+/** One account's state. Old news never reads as the state now. `channels` is
+ *  null while it is not known which are active. */
+export function envState(env: CopierEnv, s: CopierStatus, now: number, channels: CopierChannel[] | null): Label {
+  const e = s[env], doubt = doubtFacts([entryOrders(e)]).join(" ");
+  const st = reportedState(env, s, now, channels);
+  if (doubt) {
+    // The halted text has it already.
+    if (!st.detail?.includes(doubt)) st.detail = [st.detail, doubt].filter(Boolean).join(" ");
+    st.tone ||= "neg";
+  }
   return !s[env] || isCurrent(s.as_of_ms, now) ? st : { ...st, label: `${st.label} at last report`, tone: st.tone === "dng" ? "dng" : "neg" };
 }
 
 /** Most restrictive first. */
-function reportedState(env: CopierEnv, s: CopierStatus, now: number): Label {
+function reportedState(env: CopierEnv, s: CopierStatus, now: number, channels: CopierChannel[] | null): Label {
   const e = s[env];
   if (!e) return { label: "Unknown", tone: "neg", detail: "Core has no report from the broker, so this account's state is unknown." };
   if (env === "production" && !s.live_enabled) {
     return openTrades(e).length
       ? { label: "Off, trades still open", tone: "dng", detail: "Live trading is switched off at the Home Node, but real-money trades are still open. Check them on WEEX." }
-      : { label: "Off", tone: "", detail: "Live trading is switched off at the Home Node. No real money is used." };
+      : { label: "Off", tone: "", detail: `Live trading is switched off at the Home Node.${!doubtFacts([entryOrders(e)]).length && s.stops?.every((r) => isStopDone(r[env])) ? " No real money is used." : ""}` };
   }
   if (e.flatten_pending) return { label: "Halted, closing positions", tone: "dng", detail: "No new trades. The broker is closing the open positions." };
   if (e.halted) return { label: "Halted", tone: "dng", detail: `No new trades. ${haltKeepText(env, s, now)} Resuming needs your signature.` };
   if (!e.credentials || !e.available) return { label: "Not connected", tone: "neg", detail: "The broker has no working WEEX key for this account." };
   if (!e.reconciled) return { label: "Checking WEEX", tone: "neg", detail: "New trades wait until the open trades match WEEX." };
-  if (!activeStrategies(e, now).length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
+  const signed = activeStrategies(e, now);
+  if (!signed.length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
+  // A strategy that is no channel has no template here, but it can trade.
+  if (!signed.some((x) => x.channel_id === null || channels?.some((c) => c.id === x.channel_id && c.active_version !== null && c.approval_valid))) {
+    return channels
+      ? { label: "No active channel", tone: "", detail: "No channel with signed limits here has an approved template, so no new signals are copied." }
+      : { label: "Signed", tone: "neg", detail: "It is unknown now whether a channel with signed limits is active." };
+  }
   return { label: "Trading", tone: "pos" };
 }
 
@@ -495,10 +576,34 @@ export type LimitsState = {
   /** After "May trade now:". */
   trades: string;
 };
-/** Whether one channel's signed limits are in use. The mandate itself does not
- *  say so: only the status tells that the broker switched it off. A status
- *  with another end date is about other limits than these, so it says nothing. */
-export function limitsState(env: CopierEnv, channel: string, signed: { expires_at_ms: number; instruments: string[] } | null, s: CopierStatus | null, now: number): LimitsState {
+/** What decides, besides the limits, whether a channel trades. `contracts` are
+ *  the active template's for this account; null: not known. */
+export type ChannelUse = Pick<CopierChannel, "active_version" | "approval_valid"> & { contracts: string[] | null };
+/** Null: the channel's state is not known now. */
+export type KnownUse = ChannelUse | "stop-unconfirmed" | null;
+
+/** Whether one channel's signed limits are in use, and what it may trade with
+ *  them. A stop does not decide that, but an entry from before it may still
+ *  open; `afterStop` is false when this report is from before the last one. */
+export function limitsState(env: CopierEnv, id: string, signed: { expires_at_ms: number; instruments: string[] } | null, s: CopierStatus | null, now: number, channel: KnownUse, afterStop: boolean): LimitsState {
+  const limits = brokerLimits(env, id, signed, s, now);
+  if (!signed || limits.kind === "expired") return { ...limits, trades: limits.trades ?? "nothing." };
+  const mayOpen = !afterStop || !s || !isCurrent(s.as_of_ms, now) || !s.stops || s.stops.some((r) => r.channel_id === id);
+  return { ...limits, trades: `${channelTrades(channel) ?? limits.trades ?? signedTrades(signed.instruments, typeof channel === "object" && channel ? channel.contracts : null)}${mayOpen ? " An entry that was already sent may still open a trade." : ""}` };
+}
+const channelTrades = (c: KnownUse): string | null =>
+  c === "stop-unconfirmed" ? "unknown. The last stop was not confirmed; stop again." : !c ? "unknown. Refresh to check." : c.active_version === null ? "nothing, this channel has no approved template." : !c.approval_valid ? "nothing, the approval is no longer valid." : null;
+function signedTrades(signed: string[], contracts: string[] | null): string {
+  if (!contracts) return "unknown. Core did not list the active template version.";
+  const both = signed.filter((x) => contracts.includes(x));
+  return both.length ? `${both.join(", ")}, as signed.` : "nothing, the active template has no contract that is signed.";
+}
+
+/** The mandate itself does not say whether it is on: only the status tells
+ *  that the broker switched it off. A status with another end date is about
+ *  other limits than these, so it says nothing. `trades` is null when the
+ *  broker has nothing against it. */
+function brokerLimits(env: CopierEnv, channel: string, signed: { expires_at_ms: number } | null, s: CopierStatus | null, now: number): Omit<LimitsState, "trades"> & { trades: string | null } {
   if (!signed) return { kind: "none", badge: null, text: "Nothing is signed for this account.", trades: "nothing, there is no signature." };
   const until = formatDateTime(new Date(signed.expires_at_ms));
   if (signed.expires_at_ms <= now) return { kind: "expired", badge: { label: "Expired", tone: "dng" }, text: `The signature expired on ${until}, so no new trades.`, trades: "nothing, the signature expired." };
@@ -509,7 +614,7 @@ export function limitsState(env: CopierEnv, channel: string, signed: { expires_a
   if (!row.enabled) {
     return { kind: "off", badge: { label: "Switched off", tone: "dng" }, text: `Signed until ${until}, but switched off${row.disabled_reason === null ? "" : `: ${disabledText(row.disabled_reason)}`}. No new trades until you sign again.`, trades: "nothing, it is switched off." };
   }
-  const trades = s[env]?.halted ? "nothing while this account is halted." : env === "production" && !s.live_enabled ? "nothing while live trading is off at the Home Node." : `${signed.instruments.join(", ")}, as signed.`;
+  const trades = s[env]?.halted ? "nothing while this account is halted." : env === "production" && !s.live_enabled ? "nothing while live trading is off at the Home Node." : null;
   return { kind: "on", badge: null, text: `Signed, valid until ${until}.`, trades };
 }
 
@@ -533,6 +638,7 @@ const ISSUES: Record<string, string> = {
   broker_busy: "The broker is busy, so both accounts are unknown for now. Try again in a minute.",
   ingest_off: "The Discord reader is switched off at the Home Node, so no signals come in.",
   ingest_unavailable: "Core cannot reach the Discord reader, so signals may not come in.",
+  stops_unknown: STOPS_UNKNOWN,
   trades_not_all_listed: "An account has more than 100 trades. Open trades are listed first; some of the rest are left out.",
   // the broker
   credentials_missing: "The simulation has no working WEEX key.",
@@ -579,7 +685,7 @@ export const disabledText = (code: string) => lookup(DISABLED, code);
 
 const TRADE_ISSUES: Record<string, string> = {
   entry_rejected: "WEEX refused an entry order.",
-  order_unresolved: "The result of an entry order stayed unknown. Check it on WEEX.",
+  order_unresolved: UNRESOLVED_TEXT,
   take_profit_missing: "A take-profit order was not confirmed. The stop still covers the position.",
   foreign_quantity: "The position is larger than what the copier bought. It keeps the stop, but you must close it on WEEX yourself.",
   stop_missing: "No confirmed stop. The broker is closing the position.",
@@ -588,12 +694,9 @@ const TRADE_ISSUES: Record<string, string> = {
   stop_move_failed: "The stop could not be moved. The earlier stop is still in place.",
   partial_close_failed: "A partial close was refused and is not sent again.",
 };
-/** An unresolved order is either given up or still there; only
- *  `entries_resting` tells which. */
+/** With `entries_resting` the broker still sees the order, or cannot read it. */
 export const tradeIssueText = (code: string, resting: boolean | null) =>
-  code !== "order_unresolved" || typeof resting !== "boolean" ? lookup(TRADE_ISSUES, code)
-    : resting ? "The broker could not confirm that an entry order is gone. Check it on WEEX."
-    : "An entry order's result stayed unknown and it was never found. Check WEEX.";
+  code === "order_unresolved" && resting ? "The broker could not confirm that an entry order is gone. Check it on WEEX." : lookup(TRADE_ISSUES, code);
 
 export const sideText = (side: Trade["side"]) => (side === "LONG" ? "Long" : "Short");
 export const usdt = (value: Decimal | null, sign = false) => (value === null ? "—" : `${formatDecimal(value, { places: 2, sign })} USDT`);
@@ -615,7 +718,7 @@ export function tradeState(t: Trade, { current, reconciled }: Trust): Label {
   if (!current) return { label: isExposed(t) ? "Stop at last report" : "Unknown", tone: "neg" };
   if (t.reconciling || !reconciled || (isFilled(t) && !isExposed(t))) return { label: "Checking WEEX", tone: "neg" };
   if (isExposed(t)) return { label: "Stop on WEEX", tone: "pos" };
-  if (isLost(t)) return { label: "Entry order not found", tone: "neg" };
+  if (isLost(t)) return { label: "Order result unknown", tone: "neg" };
   return t.entries_resting === false ? { label: "No entry order left", tone: "" } : { label: "Waiting for entry", tone: "acc" };
 }
 

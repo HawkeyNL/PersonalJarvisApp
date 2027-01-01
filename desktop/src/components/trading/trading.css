@@ -42,6 +42,7 @@
 }
 .td-banner.warn { background: var(--negative-subtle); }
 .td-banner strong { font-weight: 600; }
+.td-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 
 /* Badges: canvas dot size, needed while styles.css has a larger global .dot
    (applies to every badge; the size equals components.css), and an outlined

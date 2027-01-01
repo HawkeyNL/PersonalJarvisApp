@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
-import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepText, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, unknownStrategyText, unsavedHaltText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
+import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepFacts, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, unknownStrategyText, unsavedHaltText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
 import { copierApi, signedLimits } from "../../copierApi";
 import { signTone } from "../../trading";
 
 // One account. Simulation and live never share a card, a total or a button.
-const props = defineProps<{ env: CopierEnv; status: CopierStatus; channels: CopierChannel[]; now: number }>();
+const props = defineProps<{ env: CopierEnv; status: CopierStatus; channels: CopierChannel[]; /** That list is from now. */ channelsKnown: boolean; now: number }>();
 defineEmits<{ halt: [close: boolean]; resumed: [] }>();
 
 const text = computed(() => ENV_TEXT[props.env]);
 const e = computed(() => props.status[props.env]);
-const st = computed(() => envState(props.env, props.status, props.now));
+const st = computed(() => envState(props.env, props.status, props.now, props.channelsKnown ? props.channels : null));
 const off = computed(() => liveOff(props.env, props.status));
 const open = computed(() => openTrades(e.value).length);
 const account = computed(() => e.value?.account ?? null);
@@ -78,7 +78,7 @@ const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.chann
         :subject="`${e.halt_sha256}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. New trades can open again.`" @settled="$emit('resumed')"
       >
         <li>New trades can open again in this account only.</li>
-        <li>{{ haltKeepText(env, status, now) }}</li>
+        <li v-for="fact in haltKeepFacts(env, status, now)" :key="fact">{{ fact }}</li>
         <li>A channel the broker switched off stays off until you sign its limits again.</li>
       </CopierSign>
     </template>

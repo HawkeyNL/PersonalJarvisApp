@@ -60,7 +60,7 @@ test("a trade only opens for the account and message asked for", () => {
 
 test("account state: the most restrictive fact wins, and unknown is never fine", () => {
   const now = Date.now();
-  const label = (set, env, change = () => {}) => envState(env, readStatus(edit(statusFixture(set), change)), now).label;
+  const label = (set, env, change = () => {}) => envState(env, readStatus(edit(statusFixture(set), change)), now, readChannels(channelsFixture("demo"))).label;
   assert.equal(label("demo", "production"), "Trading");
   assert.equal(label("halted", "simulation"), "Halted");
   assert.equal(label("halted", "production"), "Halted, closing positions");
@@ -69,14 +69,14 @@ test("account state: the most restrictive fact wins, and unknown is never fine",
   assert.equal(label("demo", "simulation", (s) => (s.simulation.reconciled = false)), "Checking WEEX");
   assert.equal(label("demo", "simulation", (s) => (s.simulation.credentials = false)), "Not connected");
   assert.equal(label("demo", "simulation", (s) => s.simulation.strategies.forEach((x) => (x.expires_at_ms = now - 1))), "Not signed");
-  assert.notEqual(envState("production", status("stale"), now).tone, "pos");
+  assert.notEqual(envState("production", status("stale"), now, null).tone, "pos");
   assert.equal(ageNotice(now - COPIER_STALE_MS, now), null);
   assert.match(ageNotice(status("stale").as_of_ms, now), /^This is 47 min old/);
   assert.equal(isCurrent(now + COPIER_AHEAD_MS, now), true);
   assert.match(ageNotice(now + COPIER_AHEAD_MS + 1, now), /dated in the future/);
   assert.equal(label("demo", "production", (s) => (s.as_of_ms = now + 3_600_000)), "Trading at last report");
   assert.equal(label("halted", "simulation", (s) => (s.as_of_ms = now - 3_600_000)), "Halted at last report");
-  assert.equal(envState("production", status("worst"), now).tone, "dng", "live off with real trades open is a warning");
+  assert.equal(envState("production", status("worst"), now, null).tone, "dng", "live off with real trades open is a warning");
   // Live switched off with trades still open stays on screen, with its halt.
   assert.equal(liveOff("production", status("live-off")), true);
   assert.equal(liveOff("production", status("worst")), false);
@@ -92,7 +92,7 @@ test("a filled trade without a confirmed stop never reads as protected", () => {
   const unfilled = { protected: false, filled: "0", remaining: "0" };
   for (const entries_resting of [true, null]) assert.equal(label({ ...unfilled, entries_resting }), "Waiting for entry");
   assert.equal(label({ ...unfilled, entries_resting: false }), "No entry order left");
-  assert.equal(label({ ...unfilled, entries_resting: false, issue: "order_unresolved" }), "Entry order not found");
+  assert.equal(label({ ...unfilled, entries_resting: false, issue: "order_unresolved" }), "Order result unknown");
   assert.equal(label({ ...unfilled, entries_resting: true, issue: "order_unresolved" }), "Waiting for entry");
   assert.equal(label({ protected: false, phase: "closing" }), "Closing, no confirmed stop");
   assert.equal(label({ phase: "closing" }), "Closing");
@@ -120,7 +120,7 @@ test("the halt text says what stays behind", () => {
   assert.match(live((t) => Object.assign(t, { phase: "closing", issue: "close_failed" })), /^1 position could not be closed and may still be open\. Close it on WEEX yourself now\./);
   assert.equal(live((t, e) => (e.flatten_pending = true)), "1 position is already being closed.");
   assert.match(text("all", (s) => (s.production.flatten_pending = true)), /^1 position is already being closed\. Other open positions stay open and keep their stop/);
-  assert.match(envState("simulation", readStatus(edit(statusFixture("halted"), (s) => (s.simulation.trades[0].protected = false))), now).detail, /no confirmed stop/);
+  assert.match(envState("simulation", readStatus(edit(statusFixture("halted"), (s) => (s.simulation.trades[0].protected = false))), now, null).detail, /no confirmed stop/);
 });
 
 test("the level bar runs from stop to last target for both sides", () => {

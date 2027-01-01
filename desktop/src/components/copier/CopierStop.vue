@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { STOP_FACTS, STOP_LABEL, stopCopying, stopState } from "../../copierSetup";
+import { STOP_FACTS, STOP_LABEL, stopCopying, stopState, stopUnclear, stopUnconfirmed } from "../../copierSetup";
 import { copierApi, copierSigns } from "../../copierApi";
-import { channelEntriesText, type CopierChannel, type CopierStatus } from "../../copier";
+import { channelEntriesText, entriesAfterStop, type CopierChannel, type CopierStatus } from "../../copier";
 
 // Stop copying one channel. It only reduces risk, so it needs no signature.
 // The outcome is kept outside the page, like a signature's.
-const props = defineProps<{ channel: CopierChannel; status: CopierStatus | null; now: number }>();
+const props = defineProps<{ channel: CopierChannel; status: CopierStatus | null; now: number; /** When that status was asked for. */ askedAt: number }>();
 /** Kept apart from the outcome: it follows each new report. */
 const entries = computed(() => channelEntriesText(props.channel.id, props.status, props.now));
+const after = computed(() => entriesAfterStop(props.channel.id, props.status, props.now, props.askedAt, request.value?.at ?? null));
 const emit = defineEmits<{ settled: [] }>();
 
 const id = computed(() => `stop ${props.channel.id}`);
@@ -22,7 +23,8 @@ const openBtn = ref<HTMLButtonElement | null>(null);
 const noteEl = ref<HTMLElement | null>(null);
 
 async function ask(): Promise<void> {
-  copierSigns.clear(id.value);
+  // A stop without a clear answer stays said, also when this one is cancelled.
+  if (!stopUnconfirmed(request.value)) copierSigns.clear(id.value);
   asking.value = true;
   await nextTick();
   cancelBtn.value?.focus();
@@ -33,9 +35,11 @@ async function cancel(): Promise<void> {
   openBtn.value?.focus();
 }
 function confirm(): void {
-  const channel = props.channel.id;
+  const channel = props.channel.id, earlier = stopUnclear(request.value);
   asking.value = false;
-  void copierSigns.run(id.value, STOP_LABEL, state.value.done, () => stopCopying(channel, () => copierApi.stop(channel)), state.value.reported);
+  void copierSigns.run(id.value, STOP_LABEL, state.value.done, () => stopCopying(channel, () => copierApi.stop(channel), earlier),
+    // Already inactive: there is no other state to wait for.
+    props.channel.active_version === null ? null : state.value.reported);
 }
 watch(busy, (_, was) => {
   if (was) emit("settled");
@@ -56,6 +60,7 @@ watch([busy, note], async () => {
       <ul class="t-sm">
         <li v-for="fact in STOP_FACTS" :key="fact">{{ fact }}</li>
         <li>{{ entries }}</li>
+        <li>Do not count on waiting orders being cancelled. The result says what Core knows for each account.</li>
         <li>To copy again you approve a template version with a signature.</li>
       </ul>
       <div class="td-title cx-wrap">
@@ -63,8 +68,8 @@ watch([busy, note], async () => {
         <button type="button" class="btn btn-danger" @click="confirm">Stop copying</button>
       </div>
     </div>
-    <template v-else-if="!busy && channel.active_version !== null">
-      <p class="t-sm t-2">This channel is being copied. Stopping ends the copying of new signals in both accounts. It needs no signature and closes nothing.</p>
+    <template v-else-if="!busy && (channel.active_version !== null || stopUnclear(request))">
+      <p v-if="channel.active_version !== null" class="t-sm t-2">This channel is being copied. Stopping ends the copying of new signals in both accounts. It needs no signature and closes nothing.</p>
       <div><button ref="openBtn" type="button" class="btn btn-danger-quiet" @click="ask">{{ STOP_LABEL }}…</button></div>
     </template>
     <p v-if="busy" ref="noteEl" tabindex="-1" class="td-banner t-sm" role="status"><span class="spinner" aria-hidden="true"></span> Stopping… Not confirmed yet.</p>
@@ -72,7 +77,11 @@ watch([busy, note], async () => {
       <span>{{ note.text }}</span>
       <RouterLink v-if="!note.ok" class="btn btn-secondary btn-sm" to="/trading/copier">Go to Halt</RouterLink>
     </div>
-    <p v-if="note?.ok" class="t-sm">{{ entries }}</p>
+    <template v-if="note?.ok && note.facts">
+      <p class="t-sm"><strong>When you stopped:</strong></p>
+      <ul class="t-sm"><li v-for="fact in note.facts" :key="fact">{{ fact }}</li></ul>
+    </template>
+    <p v-if="note?.ok && after" class="t-sm"><strong>Now:</strong> {{ after }}</p>
   </section>
 </template>
 
