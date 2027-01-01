@@ -1059,7 +1059,7 @@ struct ContextPage: View {
     @State private var thisDevice: String?
     @State private var confirming: LinkedDevice?
     @State private var revoking: String?
-    @State private var revokeError: String?
+    @State private var revokeResult: (text: String, failed: Bool)?
 
     private static let later: [NodeItem] = [
         .planned("work", "Work", "Work mode", icon: "briefcase", detail: "Focus on projects and code. Core does not support modes yet."),
@@ -1078,6 +1078,12 @@ struct ContextPage: View {
     var body: some View {
         PageScaffold(title: "Devices and context", subtitle: "Where and how Jarvis helps") {
             NodePanel(item: devicesItem)
+            // Outside the list: it stays readable when the list cannot load.
+            if let revokeResult {
+                Text(verbatim: revokeResult.text).font(JV.font(15))
+                    .foregroundStyle(revokeResult.failed ? JV.dangerText : JV.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Loaded(source: devices, title: "Devices", symbol: "desktopcomputer", retry: load) { list in
                 let platforms = Set(list.map(\.platform)).sorted().joined(separator: ", ")
                 TileGrid(tiles: [
@@ -1089,10 +1095,6 @@ struct ContextPage: View {
                 ])
                 RouteList(routes: [.pairingApprovals])
                 ListSection(title: "Linked devices") { deviceList(list) }
-                if let revokeError {
-                    Text(verbatim: revokeError).font(JV.font(13)).foregroundStyle(JV.dangerText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
             LaterList(items: Self.later)
         }
@@ -1129,11 +1131,9 @@ struct ContextPage: View {
     private func revoke(_ device: LinkedDevice) async {
         guard revoking == nil, let id = UUID(uuidString: device.id) else { return }
         revoking = device.id
-        revokeError = nil
-        do { try await model.revokeDevice(id) }
-        catch {
-            revokeError = "Not revoked: " + PairingFingerprint.displayName((error as? LocalizedError)?.errorDescription ?? "Core did not confirm.", max: 160)
-        }
+        revokeResult = nil
+        do { revokeResult = JarvisAppModel.afterRevoke(warning: try await model.revokeDevice(id), failure: nil) }
+        catch { revokeResult = JarvisAppModel.afterRevoke(warning: nil, failure: error) }
         revoking = nil
         await load()
     }

@@ -216,6 +216,7 @@ internal fun OnboardingScreen(state: JarvisUiState, actions: JarvisViewModel) {
                         editingEndpoint = true
                     }
                 }
+                state.unlinkWarning?.let { Banner("This device is unlinked. Warning: $it", warn = true) }
                 state.error?.let { error -> ErrorText(error, Modifier.testTag("error")) }
             }
         }

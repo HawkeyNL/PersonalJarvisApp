@@ -454,3 +454,8 @@ test("the channel page says that the status is not from now", () => {
   assert.match(statusFailureText("unreachable", readStatus(STATUS), 5), /^Could not refresh the broker's status\. No answer.*switched on is from /);
   assert.match(statusFailureText("no-api", null, 5), /not available on this Home Node now\. .*is unknown\.$/);
 });
+
+test("the page does not say a channel is being copied while its last stop is unconfirmed", () => {
+  const source = readFileSync(new URL("../src/components/copier/CopierStop.vue", import.meta.url), "utf8");
+  assert.match(source, /v-if="channel\.active_version !== null && !stopUnclear\(request\)"[^\n]*This channel is being copied\./);
+});

@@ -1685,6 +1685,63 @@ final class AccountApprovalTests: XCTestCase {
         }
     }
 
+    func testAFinishedRevokeReturnsCoresWarningAsBoundedText() async throws {
+        let long = String(repeating: "x", count: 5000)
+        for (answer, expected) in [(#"{"status":"completed"}"#, nil), (#"{"status":"completed","warning":7}"#, nil),
+                                   (#"{"status":"completed","warning":null}"#, nil), (#"{"status":"completed","warning":" "}"#, nil),
+                                   (#"{"status":"completed","warning":"one trade\n may\u202E still open"}"#, "one trade may still open")] as [(String, String?)] {
+            let (auth, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()), approve: answer)
+            let warning = try await auth.unlinkDevice()
+            XCTAssertEqual(warning, expected)
+        }
+        let (bounded, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()),
+                                                   approve: #"{"status":"completed","warning":"\#(long)"}"#)
+        let warning = try await bounded.unlinkDevice()
+        XCTAssertEqual(warning?.count, 300)
+        // A warning never makes an unfinished revoke look done.
+        let (unfinished, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()),
+                                                      approve: #"{"status":"pending","warning":"x"}"#)
+        do { try await unfinished.unlinkDevice(); XCTFail("Must refuse") } catch { }
+    }
+
+    func testOnlyTheRevokeApprovalWaitsLongerAndALostAnswerIsUnknown() async throws {
+        let (auth, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()))
+        try await auth.unlinkDevice()
+        XCTAssertEqual(AccountDecisionProtocol.timeouts().map { $0 == 45 }, [false, false, true])
+        let change = approval(action: AccountApproval.passwordSet, target: AccountDecisionProtocol.user)
+        let (password, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(change))
+        try await password.changePassword(current: "fixture old password only", new: "fixture new password only")
+        XCTAssertFalse(AccountDecisionProtocol.timeouts().contains(45))
+        let (lost, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()), approve: nil)
+        do { try await lost.unlinkDevice(); XCTFail("Must not report done") }
+        catch { XCTAssertTrue(error is ApprovalOutcomeUnknown) }
+    }
+
+    func testAfterSigningOnlyA4xxRefusesARevoke() async throws {
+        let refusal = #"{"error":"no"}"#
+        let unknown: [(Int, String)] = [(500, refusal), (502, "<html>"), (503, refusal), (504, ""), (202, #"{"status":"completing"}"#),
+                                        (200, "not json"), (200, ""), (200, "[]"), (200, "{}"), (200, #"{"status":"pending"}"#)]
+        for (status, body) in unknown {
+            let (auth, credentials, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()), approve: body, approveStatus: status)
+            do { try await auth.unlinkDevice(); XCTFail("Must not report done: \(status) \(body)") }
+            catch { XCTAssertTrue(error is ApprovalOutcomeUnknown, "\(status) \(body): \(error)") }
+            let device = try await credentials.deviceId()
+            XCTAssertEqual(device, AccountDecisionProtocol.device, "Nothing local is erased")
+            let session = try await credentials.session()
+            XCTAssertNotNil(session)
+        }
+        for status in [400, 401, 404, 409] {
+            let (auth, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()), approve: refusal, approveStatus: status)
+            do { try await auth.unlinkDevice(); XCTFail("Must refuse \(status)") }
+            catch { XCTAssertFalse(error is ApprovalOutcomeUnknown, "\(status)") }
+        }
+        // The password change keeps its own wording.
+        let change = approval(action: AccountApproval.passwordSet, target: AccountDecisionProtocol.user)
+        let (password, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(change), approve: refusal, approveStatus: 502)
+        do { try await password.changePassword(current: "fixture old password only", new: "fixture new password only"); XCTFail("Must refuse") }
+        catch { XCTAssertEqual((error as? LocalizedError)?.errorDescription, "no") }
+    }
+
     func testRevokeStopsWhenJarvisLockedDuringFaceID() async throws {
         let other = UUID(uuidString: "05050505-0505-0505-0505-050505050505")!
         let devices = #"{"devices":[{"id":"\#(other)","name":"Old laptop","platform":"linux","status":"active","created_at":1}]}"#
@@ -1791,14 +1848,14 @@ final class AccountApprovalTests: XCTestCase {
         let session = try await credentials.session()
         XCTAssertNotNil(session)
         let (unlink, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()), approve: pending)
-        do { try await unlink.unlinkDevice(); XCTFail("Must refuse") }
-        catch { XCTAssertEqual((error as? LocalizedError)?.errorDescription, "Core did not confirm the change.") }
+        do { try await unlink.unlinkDevice(); XCTFail("Must not report done") }
+        catch { XCTAssertTrue(error is ApprovalOutcomeUnknown) }
     }
 
     func testASecondApprovalIsRefusedWhileOneIsPrompting() async throws {
         let gate = PromptGate()
         let (auth, _, _, _) = try await fixture(revoke: AccountDecisionProtocol.json(approval()), prompt: { await gate.wait() })
-        let first = Task { try await auth.unlinkDevice() }
+        let first = Task { _ = try await auth.unlinkDevice() }
         await gate.waitUntilPrompting()
         do { try await auth.unlinkDevice(); XCTFail("A second approval must be refused") }
         catch { XCTAssertEqual((error as? LocalizedError)?.errorDescription, "Another approval is in progress.") }
@@ -1806,8 +1863,8 @@ final class AccountApprovalTests: XCTestCase {
         try await first.value
     }
 
-    private func fixture(revoke: String?, devices: String = #"{"devices":[]}"#, approve: String = #"{"status":"completed"}"#,
-                         prompt: (@Sendable () async -> Void)? = nil) async throws
+    private func fixture(revoke: String?, devices: String = #"{"devices":[]}"#, approve: String? = #"{"status":"completed"}"#,
+                         approveStatus: Int = 200, prompt: (@Sendable () async -> Void)? = nil) async throws
         -> (AuthService, SecureCredentialStore, String, PairingPromptCounter) {
         let store = FixtureSecureStorage()
         let credentials = SecureCredentialStore(keychain: store)
@@ -1815,7 +1872,7 @@ final class AccountApprovalTests: XCTestCase {
         let publicKey = try await identity.publicKeyHex()
         try await credentials.save(deviceId: AccountDecisionProtocol.device)
         try await credentials.save(session: SecureSession(token: "fixture-session-not-a-secret", expiresAt: Int64(Date().timeIntervalSince1970) + 3600))
-        AccountDecisionProtocol.reset(revoke: revoke, devices: devices, approve: approve)
+        AccountDecisionProtocol.reset(revoke: revoke, devices: devices, approve: approve, approveStatus: approveStatus)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [AccountDecisionProtocol.self]
         let api = JarvisAPIClient(baseURL: URL(string: "https://jarvis.example.com")!, session: URLSession(configuration: configuration))
@@ -1851,11 +1908,16 @@ private final class AccountDecisionProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var revoke: String?
     private static var devices = #"{"devices":[]}"#
-    private static var approve = #"{"status":"completed"}"#
+    /// nil: the answer never comes (a timeout).
+    private static var approve: String? = #"{"status":"completed"}"#
+    private static var approveStatus = 200
+    private static var waits: [TimeInterval] = []
     private static var captured: [(path: String, body: [String: String])] = []
-    static func reset(revoke: String?, devices: String = #"{"devices":[]}"#, approve: String = #"{"status":"completed"}"#) {
-        lock.withLock { self.revoke = revoke; self.devices = devices; self.approve = approve; captured = [] }
+    static func reset(revoke: String?, devices: String = #"{"devices":[]}"#, approve: String? = #"{"status":"completed"}"#,
+                      approveStatus: Int = 200) {
+        lock.withLock { self.revoke = revoke; self.devices = devices; self.approve = approve; self.approveStatus = approveStatus; captured = []; waits = [] }
     }
+    static func timeouts() -> [TimeInterval] { lock.withLock { waits } }
     static func calls() -> [(path: String, body: [String: String])] { lock.withLock { captured } }
     static func json(_ approval: AccountApproval) -> String {
         #"{"request_id":"\#(approval.request_id)","user_id":"\#(approval.user_id)","device_id":"\#(approval.device_id)","action":"\#(approval.action)","target":"\#(approval.target)","nonce":"\#(approval.nonce)","expires_at":\#(approval.expires_at)}"#
@@ -1875,7 +1937,7 @@ private final class AccountDecisionProtocol: URLProtocol {
             }
         }
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] ?? [:]
-        Self.lock.withLock { Self.captured.append((path, body)) }
+        Self.lock.withLock { Self.captured.append((path, body)); Self.waits.append(request.timeoutInterval) }
         if path == "/v1/auth/me" {
             respond(200, #"{"user_id":"\#(Self.user)","device_id":"\#(Self.device)"}"#)
         } else if path == "/v1/devices" {
@@ -1884,7 +1946,8 @@ private final class AccountDecisionProtocol: URLProtocol {
             // No configured answer: Core refuses.
             if let revoke = Self.lock.withLock({ Self.revoke }) { respond(200, revoke) } else { respond(401, #"{"error":"unauthorized"}"#) }
         } else {
-            respond(200, Self.lock.withLock { Self.approve })
+            if let approve = Self.lock.withLock({ Self.approve }) { respond(Self.lock.withLock { Self.approveStatus }, approve) }
+            else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)) }
         }
     }
     private func respond(_ status: Int, _ answer: String) {
@@ -2117,6 +2180,20 @@ final class UnlinkOutcomeTests: XCTestCase {
         XCTAssertTrue(reason.hasPrefix("Core refused this change."))
         XCTAssertFalse(reason.unicodeScalars.contains { $0 == "\u{202E}" || $0 == "\n" })
         XCTAssertLessThanOrEqual(reason.count, 160)
+    }
+
+    func testARevokeThatIsDoneOrUnknownIsNeverCalledNotRevoked() {
+        XCTAssertNil(JarvisAppModel.afterRevoke(warning: nil, failure: nil))
+        let warned = JarvisAppModel.afterRevoke(warning: "one trade may still open", failure: nil)
+        XCTAssertEqual(warned?.text, "Device revoked. Warning: one trade may still open")
+        XCTAssertEqual(warned?.failed, false)
+        let unknown = JarvisAppModel.afterRevoke(warning: nil, failure: ApprovalOutcomeUnknown())
+        XCTAssertTrue(unknown?.text.hasPrefix("Home Node unreachable; the outcome is unknown.") ?? false)
+        XCTAssertEqual(unknown?.failed, false)
+        guard case .offerLocalErase = JarvisAppModel.afterUnlink(ApprovalOutcomeUnknown()) else { return XCTFail("Must not erase") }
+        let refused = JarvisAppModel.afterRevoke(warning: nil, failure: Refusal())
+        XCTAssertTrue(refused?.text.hasPrefix("Not revoked: Core refused this change.") ?? false)
+        XCTAssertEqual(refused?.failed, true)
     }
 
     func testACancelledOrBusyPromptOffersNothing() {

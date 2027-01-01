@@ -39,6 +39,7 @@ fun ContextScreen(data: CoreData, onNavigate: (Screen) -> Unit, onRefresh: () ->
             NavRow(JvIcon.KEY, "Pairing requests", "Approve new devices with your fingerprint or face", { onNavigate(Screen.PAIRING_APPROVALS) })
         }
         data.revokeError?.let { ErrorText(it) }
+        data.revokeNotice?.let { Banner(it, warn = true) }
         Loaded(data.devices, "Devices", JvIcon.MONITOR, "Loading devices…", onRetry = onRefresh) { response ->
             val devices = response.devices
             Facts(
