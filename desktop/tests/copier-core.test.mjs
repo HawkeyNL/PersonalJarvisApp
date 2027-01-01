@@ -26,7 +26,7 @@ const SHA = "ab".repeat(32);
 const trade = (id) => ({
   strategy_id: "dc-11", message_id: String(id), symbol: "XAUTUSDT", side: "LONG", phase: "open", reconciling: false, entries_resting: false, protected: true,
   filled: "1", remaining: "1", entry: "2450", stop_loss: "2400", moving_stop_to: null, take_profits: ["2500"], leverage: 5,
-  opened_at_ms: 1, closed_at_ms: null, realized_pnl: null, issue: null,
+  opened_at_ms: 1, closed_at_ms: null, realized_pnl: null, issue: null, stop_confirmed_at_ms: 4, read_at_ms: 4,
 });
 const environment = (production) => ({
   available: true, credentials: true, halted: production, flatten_pending: false, halt_persisted: true, halt_sha256: SHA, reconciled: true,
@@ -75,13 +75,13 @@ test("every code Core can send has its own text", () => {
   const own = (text, codes) => { for (const c of codes.split(" ")) assert.notEqual(text(c), humanizeCode(c), c); };
   // routes/copier/trading.rs, then W: Issue
   own(issueText, "broker_unavailable broker_timeout broker_busy ingest_off ingest_unavailable trades_not_all_listed stops_unknown");
-  own(issueText, "credentials_missing trusted_keys_missing state_reset halt_not_persisted production_mandates_while_live_disabled ledger_reset ledger_not_persisted strategy_auto_disabled trade_needs_attention");
+  own(issueText, "credentials_missing credentials_refused trusted_keys_missing signer_not_trusted ledger_too_new ledger_newer_fields state_reset halt_not_persisted production_mandates_while_live_disabled ledger_reset ledger_not_persisted strategy_auto_disabled trade_needs_attention");
   own(readerIssueText, "channel_list_not_applied channel_list_unknown no_credentials session_refused state_reset subscription_refused");
   own((state) => readerState({ state, issues: [] }).label, "no_credentials idle connecting connected backing_off stopped");
-  own(disabledText, "weekly_limit stop_failed order_unresolved close_failed");
-  own(tradeIssueText, "entry_rejected order_unresolved take_profit_missing foreign_quantity stop_missing stop_move_failed partial_close_failed close_failed pnl_estimated");
+  own(disabledText, "weekly_limit stop_failed order_unresolved close_failed signer_not_trusted");
+  own(tradeIssueText, "entry_rejected order_unresolved take_profit_missing foreign_quantity stop_missing stop_move_failed partial_close_failed close_failed pnl_estimated appeared_after_release");
   own(reasonText, "invalid_mandate halted expired environment_mismatch weekly_limit invalid_state instrument_not_allowed symbol_rules_missing invalid_market sl_missing sl_wrong_side sl_distance tp_distance signal_too_old signal_from_future too_many_take_profits invalid_levels entry_deviation entry_beyond_tp leverage size_below_min liquidation_before_sl open_positions_limit instrument_already_open daily_budget trades_per_day cooldown weekly_budget risk_increasing stop_beyond_market invalid_followup");
-  own(reasonText, "not_allowed_for_link no_position foreign_quantity too_many_followups closing_all");
+  own(reasonText, "not_allowed_for_link no_position foreign_quantity too_many_followups closing_all entry_cancelled credentials_missing credentials_refused ledger_too_new");
 });
 
 test("mandates, contracts, channels and history as Core sends them", () => {
@@ -457,7 +457,7 @@ test("the channel page says that the status is not from now", () => {
 
 test("the page does not say a channel is being copied while its last stop is unconfirmed", () => {
   const source = readFileSync(new URL("../src/components/copier/CopierStop.vue", import.meta.url), "utf8");
-  assert.match(source, /v-if="channel\.active_version !== null && !stopUnclear\(request\)"[^\n]*This channel is being copied\./);
+  assert.match(source, /v-if="channel\.stop_unconfirmed"[^\n]*\n\s+<p v-else-if="channel\.active_version !== null && !stopUnclear\(request\)"[^\n]*This channel is being copied\./);
 });
 
 // Core (copier/followups.rs, reader.rs and store::approve): follow-ups go out in
@@ -470,6 +470,6 @@ test("the pages say which follow-ups Core still carries out", () => {
   assert.match(read("copierSetup.ts"), /Follow-ups for these trades[^\n]+ and edits or deletions of their signals may still be carried out, in simulation only\./);
   assert.match(read("components/copier/CopierTemplate.vue"), /only replies can still change them, in simulation only\. A message without a reply[^\n]+no longer reaches them\. Editing or deleting their own signal still counts, also in simulation only\./);
   const settings = read("views/TradingCopierChannel.vue");
-  assert.match(settings, /In simulation, an edited signal can only move the stop of an open trade to a lower risk, which also cancels its entry orders that still wait\. Deleting a signal only cancels those orders\. Neither closes a position\./);
+  assert.match(settings, /In simulation, an edited signal can only move the stop of an open trade to a lower risk, which also cancels its entry orders that still wait\. Deleting a signal, editing it into a cancellation or changing its stop before anything has filled only cancels those orders\. None of these closes a position\./);
   assert.doesNotMatch(settings, /An edited message or a follow-up can/);
 });

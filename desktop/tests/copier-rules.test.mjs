@@ -40,7 +40,7 @@ test("every limit has an explanation, and the form shows it", () => {
   const texts = LIMIT_FIELDS.map((f) => limitRule(f.key, form));
   assert.equal(new Set(texts).size, LIMIT_FIELDS.length);
   for (const text of [...texts, targetsRule(form), ...Object.values(RULES)]) {
-    assert.ok(text.length > 60 && text.length < 420 && /[.]$/.test(text), text);
+    assert.ok(text.length > 60 && text.length < 540 && /[.]$/.test(text), text);
     assert.doesNotMatch(text, /NaN|undefined|null/);
   }
   const mandate = read("components/copier/CopierMandateForm.vue");
@@ -57,16 +57,18 @@ test("a revoked device stops new trades, not the following of open ones", () => 
 
 // What a field's name does not tell, from Core's code.
 test("the explanations follow the broker, not the name of the field", () => {
-  // exec.rs never passes WEEX's own maintenance margin.
-  assert.match(limitRule("maintenance_margin_pct"), /uses only this number .* do not set it below what WEEX asks/);
+  // exec.rs reads WEEX's own maintenance margin; without it 10, or no live trade.
+  assert.match(limitRule("maintenance_margin_pct"), /uses the higher of the two .* simulation counts with 10% and live skips the signal/);
   // entry.rs: IOC with a cap for a market leg, GTC at its own price for the others.
   assert.match(limitRule("slippage_bps"), /^An entry at the market price .* is cancelled\. A signal with its own price never gets a worse price than that, and what does not fill keeps waiting\./);
-  assert.match(RULES.changes, /only once the trade has a position; until then the waiting entry keeps its old stop\./);
+  assert.match(RULES.changes, /a cancellation, or given another stop before anything has filled\. No new entry is placed then\./);
   assert.match(limitRule("daily_loss_pct"), /Trades that are open stay open\. An open trade counts with its full starting risk until it closes, also when its stop is already at the entry\./);
   assert.match(limitRule("cooldown_after_losses"), /stopped at its entry without an earlier profit counts as a loss, because of the fees\./);
   assert.match(limitRule("max_leverage"), /little free balance, a lower leverage also makes the trade smaller/);
   assert.match(RULES.halt, /targets that were not placed yet wait until the halt ends/);
   assert.match(RULES.followups, /in simulation only/);
+  assert.match(RULES.followups, /After 10 minutes only a message that closes the whole trade still counts; it also waits for a working WEEX key\./);
+  assert.match(RULES.approval, /Limits that the device signed stay valid until you also run sudo jarvis devices revoke/);
   // Needed to decide, so it is also in the question itself.
   assert.match(read("components/copier/CopierHalt.vue"), /<li>A copied position that you added to yourself is left alone\. You cannot resume until you close it on WEEX\.<\/li>/);
 });

@@ -179,6 +179,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
           <textarea v-model="text" class="input mono ct-json" :readonly="busy === 'save'" rows="18" spellcheck="false" autocomplete="off" :aria-invalid="!!parsed.error" :aria-describedby="`${uid}-json`"></textarea>
         </label>
         <p :id="`${uid}-json`" :class="parsed.error ? 'err' : 'td-note'" role="status">{{ parsed.error ?? "Core checks the patterns when you test or save." }}</p>
+        <p class="td-note">A word such as "cancelled" cancels a waiting entry only when a follow-up pattern with the action "cancel" matches it. Test a message that has it.</p>
         <p v-for="w in warnings" :key="w" class="td-banner warn t-sm" role="alert">{{ w }}</p>
 
         <h3>Names and WEEX contracts</h3>

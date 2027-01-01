@@ -37,6 +37,7 @@
 
 /* Banner: accent by default, .warn for stale or stuck data */
 .td-banner {
+  overflow-wrap: anywhere;
   display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between;
   padding: 14px 18px; border-radius: var(--r-lg); background: var(--accent-subtle); color: var(--text-primary);
 }

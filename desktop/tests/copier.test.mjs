@@ -84,7 +84,8 @@ test("account state: the most restrictive fact wins, and unknown is never fine",
 
 test("a filled trade without a confirmed stop never reads as protected", () => {
   const trade = status().simulation.trades[0];
-  const label = (change, trust = {}) => tradeState({ ...trade, ...change }, { current: true, reconciled: true, ...trust }).label;
+  const as_of_ms = trade.read_at_ms;
+  const label = (change, trust = {}) => tradeState({ ...trade, ...change }, { current: true, reconciled: true, as_of_ms, ...trust }).label;
   assert.equal(label({}), "Stop on WEEX");
   assert.equal(label({ protected: false }), "No confirmed stop");
   assert.equal(label({ protected: false, reconciling: true }), "No confirmed stop");
@@ -174,12 +175,12 @@ test("a halt is only confirmed when the broker says so for every account asked",
   const run = (scope, flatten, answer) => sendHalt(scope, flatten, async () => { if (answer?.name) throw answer; return answer; }, at);
   const good = { halted: true, flatten_pending: false, persisted: true };
   assert.equal((await run("all", false, { simulation: good, production: good })).ok, true);
-  assert.match((await run("all", true, haltFixture("empty", true))).message, /closing the open positions in the simulation and live \(real money\)/);
+  assert.match((await run("all", true, haltFixture("empty", true))).message, /told to close the open positions in the simulation and live \(real money\)/);
   // The broker answers true for every account it was asked to close.
   const half = await run("all", true, { simulation: { ...good, flatten_pending: true }, production: good });
   assert.equal(half.ok, false);
   assert.match(half.message, /did not confirm that it closes positions in live \(real money\)/);
-  assert.match((await run("all", false, { simulation: good, production: { ...good, flatten_pending: true } })).message, /is closing the open positions in live/);
+  assert.match((await run("all", false, { simulation: good, production: { ...good, flatten_pending: true } })).message, /was told to close the open positions in live/);
   assert.match((await run("production", false, { simulation: null, production: good })).message, /^Halted live \(real money\)/);
   for (const answer of [null, {}, { simulation: good }, { simulation: good, production: { ...good, halted: false } }, { simulation: good, production: { halted: true } }]) {
     const out = await run("all", false, answer);

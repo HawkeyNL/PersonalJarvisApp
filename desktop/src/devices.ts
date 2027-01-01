@@ -23,6 +23,8 @@ export type DeviceRow = {
   canRevoke: boolean;
   /** Core refuses to revoke the last active approver; say so instead of offering it. */
   lastApprover: boolean;
+  /** Only the Mac app signs limits for copy trading. */
+  signsCopier: boolean;
 };
 
 const PLATFORM_LABELS: Record<string, string> = { macos: "macOS", ios: "iOS", android: "Android", windows: "Windows", linux: "Linux" };
@@ -48,6 +50,7 @@ export function deviceRows(devices: Device[], thisDevice: string | null, signer:
       isThis,
       canRevoke: signer && thisDevice !== null && active && !isThis && !lastApprover,
       lastApprover,
+      signsCopier: d.platform === "macos",
     };
   });
 }
@@ -60,6 +63,10 @@ export function revokeWarning(answer: unknown): string | null {
   const text = plain((answer as { warning?: unknown } | null)?.warning)?.trim();
   return text ? [...text].slice(0, 300).join("") : null;
 }
+
+/** The broker has its own list of trusted keys, which Core cannot change. */
+export const copierRevokeText = (id: string) =>
+  `If this Mac signed limits for copy trading, they stay valid until you also run this on the Home Node: sudo jarvis devices revoke ${id}`;
 
 const UNCONFIRMED = "The Home Node did not confirm it, so the outcome is unknown.";
 

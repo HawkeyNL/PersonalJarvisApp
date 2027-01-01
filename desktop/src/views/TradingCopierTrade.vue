@@ -7,8 +7,8 @@ import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import {
-  ENV_TEXT, ageNotice, copierFailureText, discordUrl, dispatchText, entryOrderText, isCurrent, isEnvironment, isSnowflake, isoTime, outcomeText, preciseTime, price, quantity, readTradeDetail,
-  sideText, tradeIssueText, tradePnl, tradeState, usdt, type Signal,
+  ENV_TEXT, ageNotice, copierFailureText, discordUrl, dispatchText, endedText, entryOrderText, isCurrent, isEnvironment, isSnowflake, isoTime, lastSeen, lastSeenText, outcomeText, preciseTime, price, quantity, readTradeDetail,
+  sideText, tradeIssue, tradePnl, tradeState, usdt, type Signal,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
 import { locked } from "../lock";
@@ -55,7 +55,12 @@ const env = computed(() => (target.value ? ENV_TEXT[target.value.environment] : 
 const d = computed(() => (state.value.kind === "ok" ? state.value.data : null));
 const t = computed(() => d.value?.trade ?? null);
 const old = computed(() => (d.value && t.value?.phase !== "closed" ? ageNotice(d.value.as_of_ms, now.value) : null));
-const st = computed(() => (d.value ? tradeState(d.value.trade, { current: isCurrent(d.value.as_of_ms, now.value), reconciled: d.value.reconciled }) : null));
+const st = computed(() => (d.value ? tradeState(d.value.trade, { current: isCurrent(d.value.as_of_ms, now.value), reconciled: d.value.reconciled, as_of_ms: d.value.as_of_ms }) : null));
+const issue = computed(() => (t.value && target.value ? tradeIssue(t.value, target.value.environment) : null));
+const seen = computed(() => (d.value ? lastSeen(d.value.trade, d.value.as_of_ms) : null));
+const seenText = computed(() => (d.value ? lastSeenText(d.value.trade, d.value.as_of_ms) : null));
+/** The broker has no levels of a trade it never had. */
+const level = (x: string) => (Number(x) === 0 ? "unknown" : price(x));
 const link = computed(() => (d.value?.channel ? discordUrl(d.value.channel.guild_id, d.value.channel.id, d.value.trade.message_id) : null));
 
 type Event = { at: number; title: string; detail: string };
@@ -71,7 +76,7 @@ const events = computed<Event[]>(() => {
     ...(x.signal ? [of(x.signal, "Signal posted")] : []),
     { at: x.trade.opened_at_ms, title: "Trade started", detail: `Orders sent to WEEX in ${env.value?.name.toLowerCase()}.` },
     ...x.followups.map((s) => of(s, "Follow-up posted")),
-    ...(x.trade.closed_at_ms !== null ? [{ at: x.trade.closed_at_ms, title: "Trade closed", detail: `Result ${usdt(x.trade.realized_pnl, true)}, fees included.` }] : []),
+    ...(x.trade.closed_at_ms !== null ? [{ at: x.trade.closed_at_ms, ...(x.trade.ended_by_owner !== null ? { title: "Ended by you", detail: endedText(x.trade) } : { title: "Trade closed", detail: `Result ${usdt(x.trade.realized_pnl, true)}, fees included.` }) }] : []),
   ];
   return list.sort((a, b) => a.at - b.at);
 });
@@ -102,12 +107,13 @@ const events = computed<Event[]>(() => {
     </div>
     <template v-else-if="t && d">
       <div v-if="old || quietFailure" class="td-banner warn" role="status"><span class="t-sm"><strong>{{ old ?? "Could not refresh." }}</strong> {{ quietFailure ? copierFailureText(quietFailure) : "The real state may differ." }} Showing the last answer.</span></div>
-      <p v-if="t.issue" class="td-banner warn t-sm" role="alert">{{ tradeIssueText(t.issue, t.entries_resting) }}</p>
+      <p v-if="issue" class="td-banner warn t-sm" role="alert">{{ issue }}</p>
+      <p v-if="seenText" class="t-sm" :class="{ 'td-banner warn': seen?.late }" :role="seen?.late ? 'alert' : undefined">{{ seenText }}</p>
 
       <p v-if="entryOrderText(t)" class="t-sm">{{ entryOrderText(t) }}</p>
 
       <dl class="card tt-figures">
-        <div><dt class="t-sm t-2">{{ t.phase === "closed" ? "Result" : "Open result" }}</dt><dd class="big" :class="`td-${signTone(tradePnl(t))}`">{{ usdt(tradePnl(t), true) }}</dd></div>
+        <div><dt class="t-sm t-2">{{ t.ended_by_owner !== null ? "Assumed result" : t.phase === "closed" ? "Result" : "Open result" }}</dt><dd class="big" :class="`td-${signTone(tradePnl(t))}`">{{ usdt(tradePnl(t), true) }}</dd></div>
         <div v-if="t.mark_price !== null"><dt class="t-sm t-2">Price now</dt><dd class="tt-mid">{{ price(t.mark_price) }}</dd></div>
         <div><dt class="t-sm t-2">Still open</dt><dd class="tt-mid">{{ quantity(t.remaining) }}</dd></div>
         <div><dt class="t-sm t-2">Filled in total</dt><dd class="tt-mid">{{ quantity(t.filled) }}</dd></div>
@@ -123,8 +129,8 @@ const events = computed<Event[]>(() => {
               <thead><tr><th scope="col">Level</th><th scope="col" class="r">Price</th></tr></thead>
               <tbody>
                 <tr v-for="(tp, i) in [...(t.take_profits ?? [])].reverse()" :key="i"><td>Target {{ (t.take_profits?.length ?? 0) - i }}</td><td class="r">{{ price(tp) }}</td></tr>
-                <tr><td>Entry</td><td class="r">{{ price(t.entry) }}</td></tr>
-                <tr><td>Stop<span v-if="t.moving_stop_to !== null" class="t-xs t-2"> · moving to {{ price(t.moving_stop_to) }}</span></td><td class="r">{{ price(t.stop_loss) }}</td></tr>
+                <tr><td>Entry</td><td class="r">{{ level(t.entry) }}</td></tr>
+                <tr><td>Stop<span v-if="t.moving_stop_to !== null" class="t-xs t-2"> · moving to {{ price(t.moving_stop_to) }}</span></td><td class="r">{{ level(t.stop_loss) }}</td></tr>
               </tbody>
             </table>
           </div>

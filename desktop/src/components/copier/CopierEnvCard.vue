@@ -20,6 +20,7 @@ const account = computed(() => e.value?.account ?? null);
 const figuresAt = computed(() => account.value?.as_of_ms ?? props.status.as_of_ms);
 const resumeBlocked = computed(() => {
   if (!isCurrent(props.status.as_of_ms, props.now)) return "Resuming needs a recent report. Refresh first.";
+  if (e.value?.ledger_too_new) return "The broker is too old for its record of trades. Install the newer version first.";
   return e.value?.halt_sha256 ? null : "This Home Node cannot accept a signed resume yet.";
 });
 // The loss limits are in each channel's mandate, not in the status.
@@ -63,7 +64,7 @@ const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.chann
         <div class="ce-wide"><dt class="t-sm t-2">Equity</dt><dd class="big">{{ usdt(account?.equity ?? null) }}</dd></div>
         <div><dt class="t-sm t-2">Last 24 hours</dt><dd class="ce-mid" :class="`td-${signTone(account?.pnl_24h)}`">{{ usdt(account?.pnl_24h ?? null, true) }}</dd></div>
         <div><dt class="t-sm t-2">Last 7 days</dt><dd class="ce-mid" :class="`td-${signTone(account?.pnl_7d)}`">{{ usdt(account?.pnl_7d ?? null, true) }}</dd></div>
-        <div><dt class="t-sm t-2">Open trades</dt><dd class="ce-mid">{{ open }}<template v-if="account?.max_open_trades != null"> of {{ account.max_open_trades }}</template></dd></div>
+        <div><dt class="t-sm t-2">Open trades</dt><dd class="ce-mid">{{ e.ledger_too_new ? "unknown" : open }}<template v-if="account?.max_open_trades != null"> of {{ account.max_open_trades }}</template></dd></div>
       </dl>
       <div v-if="limits.length" class="ce-limits">
         <div v-for="l in limits" :key="l.label" class="td-kpi">
