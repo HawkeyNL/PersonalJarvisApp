@@ -9,8 +9,8 @@
 //   POST /halt { environment?, flatten }      -> HaltReply
 // Times are Unix milliseconds (`_ms`), decimals are strings, Discord ids are
 // digit strings. Codes this app does not know stay visible as words; anything
-// else that is not this shape is an error state. Resuming and approving need a
-// device signature and have no call here.
+// else that is not this shape is an error state. Resuming and approving are
+// signed by native commands.
 import {
   isBool, isCount, isDec, isList, isObj, isText, memeFailure, nullable, type MemeFailure, type Obj,
 } from "./memecoin.ts";
@@ -65,6 +65,8 @@ export type Account = {
   weekly_used_pct: Decimal | null;
   weekly_limit_pct: Decimal | null;
   max_open_trades: number | null;
+  /** When these figures were read; null: with the report itself. */
+  as_of_ms: number | null;
 };
 
 export type EnvStatus = {
@@ -75,6 +77,8 @@ export type EnvStatus = {
   flatten_pending: boolean;
   /** False: the halt is in memory only and a restart may undo it. */
   halt_persisted: boolean;
+  /** What a resume is signed against; null when Core does not send it. */
+  halt_sha256: string | null;
   /** Open trades match the exchange since the last restart. */
   reconciled: boolean;
   strategies: CopierStrategy[];
@@ -163,6 +167,7 @@ export const isSnowflake = (x: unknown): x is string => typeof x === "string" &&
 export const isMs = (x: unknown) => isCount(x) && (x as number) > 0 && (x as number) <= 8.64e15;
 const isSymbol = (x: unknown) => typeof x === "string" && /^[A-Z0-9_]{2,32}$/.test(x);
 export const isVersionNumber = (x: unknown) => isCount(x) && (x as number) >= 1;
+export const isSha256 = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
 const isCodeText = (x: unknown) => isCode(x, 64);
 /** Prices and levels; a quantity may also be 0. */
 const isAbove0 = (x: unknown) => isDec(x) && decimalSign(x) === 1;
@@ -210,19 +215,19 @@ function readStrategy(s: unknown): CopierStrategy | null {
 
 const ACCOUNT_DECIMALS = ["equity", "pnl_24h", "pnl_7d", "daily_used_pct", "daily_limit_pct", "weekly_used_pct", "weekly_limit_pct"] as const;
 const isAccount = (a: unknown): a is Obj =>
-  isObj(a) && ACCOUNT_DECIMALS.every((k) => nullable(a[k], isDec)) && nullable(a.max_open_trades, isCount);
+  isObj(a) && ACCOUNT_DECIMALS.every((k) => nullable(a[k], isDec)) && nullable(a.max_open_trades, isCount) && nullable(a.as_of_ms, isMs);
 
 function readEnv(e: unknown): EnvStatus | null {
   if (!isObj(e)) return null;
   const { available, credentials, halted, flatten_pending, halt_persisted, reconciled } = e;
-  if (!isBool(available) || !isBool(credentials) || !isBool(halted) || !isBool(flatten_pending) || !isBool(halt_persisted) || !isBool(reconciled)) return null;
+  if (!isBool(available) || !isBool(credentials) || !isBool(halted) || !isBool(flatten_pending) || !isBool(halt_persisted) || !isBool(reconciled) || !nullable(e.halt_sha256, isSha256)) return null;
   const strategies = readList(e.strategies, COPIER_LIMITS.strategies, readStrategy);
   const trades = readList(e.trades, COPIER_LIMITS.trades, readTrade);
   if (!strategies || !trades || !nullable(e.account, isAccount)) return null;
   const a = e.account as Obj | null | undefined;
   return {
-    available, credentials, halted, flatten_pending, halt_persisted, reconciled, strategies, trades,
-    account: a ? ({ ...Object.fromEntries(ACCOUNT_DECIMALS.map((k) => [k, a[k] ?? null])), max_open_trades: a.max_open_trades ?? null } as Account) : null,
+    available, credentials, halted, flatten_pending, halt_persisted, halt_sha256: orNull(e.halt_sha256), reconciled, strategies, trades,
+    account: a ? ({ ...Object.fromEntries(ACCOUNT_DECIMALS.map((k) => [k, a[k] ?? null])), max_open_trades: a.max_open_trades ?? null, as_of_ms: a.as_of_ms ?? null } as Account) : null,
   };
 }
 
@@ -363,16 +368,18 @@ const isExposed = (t: Trade) => t.phase !== "closed" && decimalSign(t.remaining)
  *  worst comes first; what is not known is never called safe. */
 export function haltKeepText(scope: HaltScope, s: CopierStatus | null, now: number): string {
   const envs = (scope === "all" ? ENVIRONMENTS : [scope]).filter((env) => !s || !liveOff(env, s)).map((env) => s?.[env] ?? null);
-  let bare = 0, closing = 0, unsure = 0, kept = 0;
+  let stuck = 0, bare = 0, closing = 0, unsure = 0, kept = 0;
   for (const e of envs) for (const t of openTrades(e)) {
     if (!isFilled(t) && !t.reconciling) continue; // only waiting for its entry
-    if (e?.flatten_pending || t.phase === "closing") closing++;
+    if (t.issue === "close_failed") stuck++;
+    else if (e?.flatten_pending || t.phase === "closing") closing++;
     else if (isExposed(t) && !t.protected) bare++;
     else if (t.reconciling || !isExposed(t)) unsure++;
     else kept++;
   }
   const known = !!s && isCurrent(s.as_of_ms, now) && envs.every((e) => e?.reconciled);
   const lines: string[] = [];
+  if (stuck) lines.push(`${stuck} ${stuck === 1 ? "position" : "positions"} could not be closed and may still be open. Close ${stuck === 1 ? "it" : "them"} on WEEX yourself now.`);
   if (bare) lines.push(`${bare} open ${bare === 1 ? "position has" : "positions have"} no confirmed stop on WEEX. A halt does not close ${bare === 1 ? "it" : "them"}.`);
   if (known && closing) lines.push(`${closing} ${closing === 1 ? "position is" : "positions are"} already being closed.`);
   const others = lines.length ? "Other open positions" : "Open positions";
@@ -401,7 +408,7 @@ function reportedState(env: CopierEnv, s: CopierStatus, now: number): Label {
       : { label: "Off", tone: "", detail: "Live trading is switched off at the Home Node. No real money is used." };
   }
   if (e.flatten_pending) return { label: "Halted, closing positions", tone: "dng", detail: "No new trades. The broker is closing the open positions." };
-  if (e.halted) return { label: "Halted", tone: "dng", detail: `No new trades. ${haltKeepText(env, s, now)} Resuming needs your signature, which this app cannot give yet.` };
+  if (e.halted) return { label: "Halted", tone: "dng", detail: `No new trades. ${haltKeepText(env, s, now)} Resuming needs your signature.` };
   if (!e.credentials || !e.available) return { label: "Not connected", tone: "neg", detail: "The broker has no working WEEX key for this account." };
   if (!e.reconciled) return { label: "Checking WEEX", tone: "neg", detail: "New trades wait until the open trades match WEEX." };
   if (!activeStrategies(e, now).length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
@@ -539,6 +546,7 @@ const lower = (text: string) => text.replace(/^[A-Z](?![A-Z])/, (c) => c.toLower
 /** Why a message or an order was skipped or refused, as a full phrase. */
 const REASONS: Record<string, string> = {
   // the template
+  forwarded: "Forwarded, so it is not read as the author's own signal",
   author_not_allowed: "Not from an author you trust",
   too_long: "The message is too long to read safely",
   no_match: "Not a signal or an instruction in this template",

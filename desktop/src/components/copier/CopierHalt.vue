@@ -53,7 +53,7 @@ async function confirm(event: MouseEvent): Promise<void> {
         <template v-else>
           <li>No new trades are opened once the broker confirms the halt.</li>
           <li>{{ haltKeepText(ask.scope, props.status, props.now) }}</li>
-          <li>Resuming needs your signature. This version of the app cannot sign that yet.</li>
+          <li>Resuming needs your signature, from Jarvis on a Mac with Touch ID.</li>
         </template>
       </ul>
       <!-- The two confirms never share a spot: the second one is on the far side. -->

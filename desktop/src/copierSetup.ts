@@ -9,12 +9,12 @@
 //   POST /channels/{id}/preview { days, config }              -> Replay (below)
 //   POST /channels/{id}/proposals { guild_id, days, authors } -> { version }
 //   POST /channels/{id}/versions { guild_id, config }         -> { version }
-//   GET  /mandates/dc-{channel id}/{environment}              -> { mandate: Mandate | null }
+//   GET  /mandates/dc-{channel id}/{environment}              -> { mandate: Mandate | null, mandate_sha256 }
 //   GET  /symbols?environment=                                -> { symbols: string[] }
 // A 4xx with { error } carries a reason in plain text, such as the template
 // compiler's. Message text passes through Core and is shown as text only.
 import {
-  ENVIRONMENTS, copierFailure, copierFailureText, isEnvironment, isMs, isSnowflake, isVersionNumber, readChannel, readList, readOutcome,
+  ENVIRONMENTS, copierFailure, copierFailureText, isEnvironment, isMs, isSha256, isSnowflake, isVersionNumber, readChannel, readList, readOutcome,
   type CopierChannel, type CopierEnv, type Outcome,
 } from "./copier.ts";
 import { isBool, isCount, isDec, isList, isObj, isText, nullable, type Obj } from "./memecoin.ts";
@@ -31,7 +31,11 @@ export type HistoryMessage = {
   author_name: string | null;
   content: string;
   created_at_ms: number;
+  /** Set when the text is not the one first posted. */
+  edited_at_ms: number | null;
   has_attachments: boolean;
+  /** `content` is only what the author added to someone's message. */
+  forwarded: boolean;
 };
 export type History = { messages: HistoryMessage[]; complete: boolean };
 export type Config = { template: Obj; symbols: Record<CopierEnv, Record<string, string>> };
@@ -62,9 +66,11 @@ export const readGuildChannels = (x: unknown) => (isObj(x) ? readList(x.channels
 function readMessage(m: unknown): HistoryMessage | null {
   if (!isObj(m) || !isSnowflake(m.message_id) || !isSnowflake(m.author_id) || !nullable(m.author_name, (n) => isText(n, 100))) return null;
   if (!isText(m.content, SETUP_LIMITS.text) || !isMs(m.created_at_ms) || !isBool(m.has_attachments)) return null;
+  if (!nullable(m.edited_at_ms, isMs) || !isBool(m.forwarded)) return null;
   return {
     message_id: m.message_id, author_id: m.author_id, author_name: plain(m.author_name), content: cleanText(m.content),
     created_at_ms: m.created_at_ms as number, has_attachments: m.has_attachments,
+    edited_at_ms: (m.edited_at_ms as number | null | undefined) ?? null, forwarded: m.forwarded,
   };
 }
 
@@ -84,13 +90,18 @@ export function readConfig(x: unknown): Config | null {
   return simulation && production ? { template: x.template, symbols: { simulation, production } } : null;
 }
 
-const asJson = (x: unknown) => (x === undefined ? "—" : JSON.stringify(x));
+/** JSON with every invisible character as its \u escape: the same value, but
+ *  the owner sees what a pattern really holds before signing it. */
+export const showHidden = (json: string) =>
+  json.replace(/[\x7f-\x9f\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\p{Co}\p{Cn}\u2800]|(?! )\p{Zs}/gu, (c) => c.split("").map((u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
+export const prettyJson = (x: object) => showHidden(JSON.stringify(x, null, 2));
+const asJson = (x: unknown) => (x === undefined ? "—" : showHidden(JSON.stringify(x)));
 const readDiffRow = (d: unknown): DiffRow | null =>
   isObj(d) && isText(d.field, 200) && [d.from, d.to].every((v) => asJson(v).length <= SETUP_LIMITS.value) ? { field: d.field, from: asJson(d.from), to: asJson(d.to) } : null;
 
 function readVersion(v: unknown): Version | null {
   if (!isObj(v) || !isVersionNumber(v.version) || (v.author !== "owner" && v.author !== "jarvis") || !isMs(v.created_at_ms)) return null;
-  if (typeof v.config_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(v.config_sha256)) return null;
+  if (!isSha256(v.config_sha256)) return null;
   const config = readConfig(v.config);
   const diff = v.diff == null ? null : readList(v.diff, SETUP_LIMITS.diff, readDiffRow);
   if (!config || (v.diff != null && !diff)) return null;
@@ -226,10 +237,14 @@ export function contractIssue(value: string, listed: string[] | null): string | 
 /** Things Core accepts but the owner should look at before approving. */
 export function templateWarnings(template: Obj | null): string[] {
   const followups = Array.isArray(template?.followups) ? template.followups : [];
-  return followups.flatMap((f, i) =>
+  // Letters of other alphabets, and wide forms of Latin ones, can look the same.
+  const foreign = [...new Set(JSON.stringify(template ?? {}).match(/[\uff21-\uff5a]|(?!\p{Script=Latin})\p{L}/gu) ?? [])];
+  const letters = foreign.slice(0, 8).map((c) => `${c} (U+${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")})`).join(", ");
+  const lookalike = letters ? [`The template has letters that are not Latin: ${letters}${foreign.length > 8 ? " and more" : ""}. They can look like Latin letters and match other messages than you expect.`] : [];
+  return [...lookalike, ...followups.flatMap((f, i) =>
     isObj(f) && Array.isArray(f.actions) && f.actions.length > 1 && typeof f.pattern === "string" && /\.[*+]\??\)*\$?$/.test(f.pattern.trim())
       ? [`Follow-up ${i + 1} combines actions and its pattern ends in ".*" or ".+". It can then match a message that says more, such as "SL to entry, close all later", and act on only part of it. End the pattern after the last word you expect.`]
-      : []);
+      : [])];;
 }
 
 export const REPLAY_FILTERS = ["All", "Signals", "Follow-ups", "Skipped"] as const;
@@ -306,15 +321,21 @@ export const defaultForm = (env: CopierEnv): MandateForm => ({
   days: "30", entry_mode: "split", targets: ["50", "50", "", "", ""], tp1_moves_sl_to_entry: true, trim_moves_sl_to_entry: true,
 });
 
-export type Signed = { form: MandateForm; expires_at_ms: number; /** The contracts it covers. */ instruments: string[] };
+/** The broker's own fields; percentages as plain decimal strings. */
+export type Mandate = Record<string, unknown> & {
+  environment: CopierEnv; expires_at_ms: number; instruments: string[];
+  strategy: { entry_mode: EntryMode; tp1_moves_sl_to_entry: boolean; tp_allocation_pct: string[]; trim_some: "move_sl_to_entry" | "ignore" };
+};
+export type Signed = { form: MandateForm; /** Exactly as signed. */ mandate: Mandate; expires_at_ms: number; /** The contracts it covers. */ instruments: string[] };
 /** "2.500" as "2.5"; the value stays the same. */
 const trimZeros = (d: string) => (d.includes(".") ? d.replace(/\.?0+$/, "") : d);
 
 /** The signed mandate as form values (`signed` null: there is none); null
  *  when it is not Core's shape or is for the other account. */
-export function readMandate(x: unknown, env: CopierEnv): { signed: Signed | null } | null {
-  if (!isObj(x)) return null;
-  if (x.mandate === null) return { signed: null };
+export function readMandate(x: unknown, env: CopierEnv): { signed: Signed | null; /** What new limits are signed against; null when Core does not send it. */ sha256: string | null } | null {
+  if (!isObj(x) || !nullable(x.mandate_sha256, isSha256)) return null;
+  const sha256 = (x.mandate_sha256 as string | null | undefined) ?? null;
+  if (x.mandate === null) return { signed: null, sha256 };
   const m = x.mandate;
   if (!isObj(m) || !isEnvironment(m.environment) || m.environment !== env || !isMs(m.expires_at_ms) || !isObj(m.strategy)) return null;
   if (!isList(m.instruments, SETUP_LIMITS.map, isContract)) return null;
@@ -330,8 +351,8 @@ export function readMandate(x: unknown, env: CopierEnv): { signed: Signed | null
   const mode = ENTRY_MODES.find((e) => e.id === s.entry_mode)?.id;
   if (!mode || !isBool(s.tp1_moves_sl_to_entry) || !isList(s.tp_allocation_pct, 5, isDec) || (s.trim_some !== "move_sl_to_entry" && s.trim_some !== "ignore")) return null;
   const targets = (s.tp_allocation_pct as string[]).map(trimZeros);
-  return { signed: {
-    expires_at_ms: m.expires_at_ms as number, instruments: m.instruments as string[],
+  return { sha256, signed: {
+    mandate: m as Mandate, expires_at_ms: m.expires_at_ms as number, instruments: m.instruments as string[],
     form: {
       limits, days: "30", entry_mode: mode, targets: [...targets, "", "", "", "", ""].slice(0, 5),
       tp1_moves_sl_to_entry: s.tp1_moves_sl_to_entry, trim_moves_sl_to_entry: s.trim_some === "move_sl_to_entry",
@@ -339,10 +360,11 @@ export function readMandate(x: unknown, env: CopierEnv): { signed: Signed | null
   } };
 }
 
+const same = (a: string, b: string, max = 0) => a.trim() === b.trim() || (parseNumber(a, max) !== null && parseNumber(a, max) === parseNumber(b, max));
+
 /** The signed value of every field that now differs from it, as text. The
  *  number of days is no part of it: it only starts at the next signature. */
 export function changedFrom(signed: MandateForm, form: MandateForm): Record<string, string> {
-  const same = (a: string, b: string, max = 0) => a.trim() === b.trim() || (parseNumber(a, max) !== null && parseNumber(a, max) === parseNumber(b, max));
   const onOff = (on: boolean) => (on ? "on" : "off");
   const out: Record<string, string> = {};
   for (const f of LIMIT_FIELDS) if (!same(signed.limits[f.key], form.limits[f.key] ?? "", f.max)) out[f.key] = `${signed.limits[f.key]} ${f.unit}`.trim();
@@ -351,6 +373,51 @@ export function changedFrom(signed: MandateForm, form: MandateForm): Record<stri
   if (signed.tp1_moves_sl_to_entry !== form.tp1_moves_sl_to_entry) out.tp1 = onOff(signed.tp1_moves_sl_to_entry);
   if (signed.trim_moves_sl_to_entry !== form.trim_moves_sl_to_entry) out.trim = onOff(signed.trim_moves_sl_to_entry);
   return out;
+}
+
+const KEY_LIMITS = ["risk_per_trade_pct", "daily_loss_pct", "weekly_loss_pct", "max_open_positions", "max_trades_per_day", "max_leverage"];
+/** What the confirm step lists: the main limits and all that changes, or every
+ *  limit and choice when nothing was signed before. */
+export function signSummary(form: MandateForm, signed: MandateForm | null): string[] {
+  const changed = signed ? changedFrom(signed, form) : {};
+  const was = (key: string) => (changed[key] ? `, was ${changed[key]}` : "");
+  const unit = (u: string) => (u === "%" || u === "×" ? u : u && ` ${u}`);
+  const choices = {
+    entry_mode: `Two entry prices: ${ENTRY_MODES.find((m) => m.id === form.entry_mode)?.label ?? form.entry_mode}`,
+    targets: `Percent closed at each target: ${form.targets.map((t) => t.trim() || "0").join(" / ")}; ${runnerPct(form.targets) ?? "?"}% keeps running`,
+    tp1: `Target 1 moves the stop to entry: ${form.tp1_moves_sl_to_entry ? "on" : "off"}`,
+    trim: `"Trim some" moves the stop to entry: ${form.trim_moves_sl_to_entry ? "on" : "off"}`,
+  };
+  return [
+    ...LIMIT_FIELDS.filter((f) => !signed || KEY_LIMITS.includes(f.key) || changed[f.key]).map((f) => `${f.label}: ${form.limits[f.key].trim()}${unit(f.unit)}${was(f.key)}`),
+    ...Object.entries(choices).filter(([key]) => !signed || changed[key]).map(([key, text]) => text + was(key)),
+  ];
+}
+
+/** "0,250" as "0.250" and "05" as "5": the only spelling that is signed. */
+const plainDecimal = (text: string) => text.trim().replace(",", ".").replace(/^0+(?=\d)/, "");
+
+/** The limits to sign, from a form without issues. A field that still reads as
+ *  the signed one keeps its exact signed value: the form may have rounded it. */
+export function buildMandate(form: MandateForm, env: CopierEnv, contracts: string[], signed: Signed | null, now: number): Mandate {
+  const changed = signed ? changedFrom(signed.form, form) : null;
+  const limits = LIMIT_FIELDS.map((f) => {
+    const text = form.limits[f.key];
+    const value = f.unit === "%" ? plainDecimal(text) : Math.round((parseNumber(text, f.max) ?? NaN) * (f.scale ?? 1));
+    return [f.key, signed && !changed?.[f.key] ? signed.mandate[f.key] : value];
+  });
+  const targets = form.targets.map((t) => plainDecimal(t) || "0");
+  while (targets.length && Number(targets[targets.length - 1]) === 0) targets.pop();
+  return {
+    ...Object.fromEntries(limits), environment: env, instruments: contracts,
+    // A minute less, so a clock that is a little ahead stays within 30 days.
+    expires_at_ms: now + Number(form.days) * 86_400_000 - 60_000,
+    strategy: {
+      entry_mode: form.entry_mode, tp1_moves_sl_to_entry: form.tp1_moves_sl_to_entry,
+      tp_allocation_pct: signed && !changed?.targets ? signed.mandate.strategy.tp_allocation_pct : targets,
+      trim_some: form.trim_moves_sl_to_entry ? "move_sl_to_entry" : "ignore",
+    },
+  };
 }
 
 /** The active version's contracts for an account: [] when no version is
@@ -369,10 +436,11 @@ const ambiguousText = (text: string) =>
   `Unclear: this can mean ${text.replace(/[.,]/, "")} or ${Number(text.replace(",", "."))}. Leave out the separator, or use at most 2 decimals.`;
 
 /** A typed number with "." or "," before the decimals; null for anything
- *  else, also when it can mean two numbers in a field up to `max`. */
+ *  else, also when it can mean two numbers in a field up to `max`. More than
+ *  13 decimals would not fit what can be signed. */
 export function parseNumber(text: string, max = 0): number | null {
   const t = text.trim();
-  return /^\d{1,6}(?:[.,]\d{1,28})?$/.test(t) && !isAmbiguous(t, max) ? Number(t.replace(",", ".")) : null;
+  return /^\d{1,6}(?:[.,]\d{1,13})?$/.test(t) && !isAmbiguous(t, max) ? Number(t.replace(",", ".")) : null;
 }
 
 /** What still runs after the targets, in percent; null when a value is wrong. */
@@ -403,8 +471,8 @@ export function formIssues(form: MandateForm): Record<string, string> {
   less("risk_per_trade_pct", "daily_loss_pct", "Cannot be below the risk per trade.");
   less("daily_loss_pct", "weekly_loss_pct", "Cannot be below the 24-hour limit.");
   less("sl_min_distance_pct", "sl_max_distance_pct", "Must be farther than the closest stop.", false);
-  const days = parseNumber(form.days);
-  if (days === null || !Number.isInteger(days) || days < 1 || days > 30) issues.days = "Must be 1 to 30 whole days.";
+  const days = form.days.trim();
+  if (!/^\d{1,2}$/.test(days) || Number(days) < 1 || Number(days) > 30) issues.days = "Must be 1 to 30 whole days.";
   const unclear = form.targets.map((t) => t.trim()).find((t) => isAmbiguous(t));
   if (unclear) issues.targets = ambiguousText(unclear);
   else if (runnerPct(form.targets) === null) issues.targets = "Use numbers that add up to at most 100.";

@@ -4,8 +4,9 @@ import test from "node:test";
 
 import {
   LIMIT_FIELDS, activeContracts, authorsOf, buildConfig, cleanText, changedFrom, contractIssue, defaultForm, draftError, editorState, exampleConfig, formIssues, instrumentsOf, parseNumber, parseTemplate, printConfig, readChannelDetail, readConfig,
-  readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, templateWarnings, unmappedIn,
+  buildMandate, prettyJson, readGuildChannels, readGuilds, readHistory, readMandate, readNewVersion, readReplay, readSymbols, runnerPct, setupError, signSummary, templateWarnings, unmappedIn,
 } from "../src/copierSetup.ts";
+import { createSigns } from "../src/copierSign.ts";
 import {
   CHANNELS, channelFixture, guildChannelsFixture, guildsFixture, historyFixture, mandateFixture, newVersionFixture, previewFixture, symbolsFixture,
 } from "../src/copierFixtures.ts";
@@ -127,7 +128,8 @@ test("a mandate only fills the form of its own account", () => {
   assert.deepEqual(read.form.targets, ["50", "30", "", "", ""]);
   assert.deepEqual(formIssues(read.form), {});
   assert.equal(readMandate(live, "simulation"), null);
-  assert.deepEqual(readMandate({ mandate: null }, "production"), { signed: null });
+  assert.deepEqual(readMandate({ mandate: null }, "production"), { signed: null, sha256: null });
+  assert.equal(readMandate({ mandate: null, mandate_sha256: "AB" }, "production"), null);
   for (const bad of [undefined, "BTCUSDT", ["btc usdt"], [1]]) assert.equal(readMandate(edit(live, (m) => (m.mandate.instruments = bad)), "production"), null, String(bad));
   assert.equal(readMandate({}, "production"), null);
   assert.equal(readMandate(edit(live, (m) => (m.mandate.risk_per_trade_pct = 0.25)), "production"), null);
@@ -177,9 +179,109 @@ test("only a refusal says a draft was not saved", () => {
   for (const e of [{ name: "NetworkError", kind: "timeout" }, { name: "ApiError", status: 500 }, { name: "ApiError", status: 504 }, new Error("x")]) assert.match(draftError(e), /^It is unknown whether/);
 });
 
-test("signing stays disabled and says why; the Discord risk is on the add page", () => {
+test("only changed limits are rebuilt; the rest keeps its exact signed value", () => {
+  const now = 1_000_000;
+  const raw = edit(mandateFixture("demo", "production"), (m) => Object.assign(m.mandate, { cooldown_ms: 100_000, daily_loss_pct: "1.00", max_signal_age_ms: 1 }));
+  const { signed } = readMandate(raw, "production");
+  assert.equal(signed.form.limits.cooldown_ms, "1.6667", "rounded in the form");
+  const build = (change = () => {}, from = signed) => buildMandate(edit(signed.form, change), "production", ["ETHUSDT"], from, now);
+  assert.deepEqual(build(), { ...raw.mandate, instruments: ["ETHUSDT"], expires_at_ms: now + 30 * 86_400_000 - 60_000 });
+  const next = build((f) => { Object.assign(f.limits, { risk_per_trade_pct: "0,50", max_leverage: "3", cooldown_ms: "2" }); f.targets = ["40", "", "05,5", "0", ""]; f.days = "7"; f.trim_moves_sl_to_entry = false; });
+  assert.deepEqual([next.risk_per_trade_pct, next.max_leverage, next.cooldown_ms, next.daily_loss_pct, next.max_signal_age_ms], ["0.50", 3, 120_000, "1.00", 1]);
+  assert.deepEqual([next.strategy.tp_allocation_pct, next.strategy.trim_some, next.expires_at_ms], [["40", "0", "5.5"], "ignore", now + 7 * 86_400_000 - 60_000]);
+  // Without a signature every value comes from the form, and all of them are there.
+  const first = buildMandate(defaultForm("simulation"), "simulation", ["BTCUSDT"], null, now);
+  assert.deepEqual(Object.keys(first).sort(), Object.keys(raw.mandate).sort());
+  assert.deepEqual([first.risk_per_trade_pct, first.max_signal_age_ms, first.cooldown_ms, first.strategy.tp_allocation_pct], ["1", 60_000, 14_400_000, ["50", "50"]]);
+  assert.equal(parseNumber("0.12345678901234"), null, "too long to sign");
+});
+
+test("a template shows every hidden character, with the same value", () => {
+  const template = { pattern: "\u2800close\u202E all\u200B\uFE0F\u00A0\u{E0041} é \n" };
+  const text = prettyJson(template);
+  assert.match(text, /\\u2800close\\u202e all\\u200b\\ufe0f\\u00a0\\udb40\\udc41 é \\n/);
+  assert.deepEqual(JSON.parse(text), template);
+  const d = channelFixture("demo", CHANNELS[1]);
+  d.versions[0].diff[0].to = "a\u202Eb";
+  assert.equal(readChannelDetail(d, CHANNELS[1]).versions[0].diff[0].to, '"a\\u202eb"');
+});
+
+test("a first signature lists every limit and choice, a later one what changes", () => {
+  const form = defaultForm("production");
+  const first = signSummary(form, null);
+  assert.equal(first.length, LIMIT_FIELDS.length + 4);
+  for (const f of LIMIT_FIELDS) assert.ok(first.some((l) => l.startsWith(`${f.label}: `)), f.label);
+  assert.match(first.join("\n"), /Stop slippage: 100 bps[^]*Length of the break: 240 min[^]*Two entry prices: Split\nPercent closed at each target: 50 \/ 50 \/ 0 \/ 0 \/ 0; 0% keeps running\nTarget 1 moves the stop to entry: on\n"Trim some"/);
+  assert.equal(signSummary(form, form).length, 6);
+  const next = edit(form, (f) => { f.limits.stop_slippage_bps = "900"; f.tp1_moves_sl_to_entry = false; });
+  assert.deepEqual(signSummary(next, form).slice(6), ["Stop slippage: 900 bps, was 100 bps", "Target 1 moves the stop to entry: off, was on"]);
+});
+
+test("the number of days is written in whole digits", () => {
+  const issue = (days) => formIssues({ ...defaultForm("simulation"), days }).days;
+  for (const ok of ["1", "30", " 7 "]) assert.equal(issue(ok), undefined, ok);
+  for (const bad of ["1,0", "1.0", "0", "31", "", "1e1", "-1", "007"]) assert.ok(issue(bad), bad);
+});
+
+test("letters that are not Latin get a warning", () => {
+  const warn = (pattern) => templateWarnings({ entry_patterns: [pattern] });
+  assert.deepEqual(warn("Größe é long"), []);
+  assert.match(warn("\u0412TC long")[0], /not Latin: \u0412 \(U\+0412\)/);
+  assert.equal(warn("\uff22TC").length, 1);
+});
+
+test("a signature on its way outlives the page and belongs to one Home Node", async () => {
+  let node = "a", finish;
+  const signs = createSigns(() => node);
+  const job = signs.run("x", "Approve version 3", "Done.", () => new Promise((_, no) => (finish = no)));
+  assert.equal(signs.isBusy("x"), true);
+  signs.clear("x");
+  await signs.run("x", "Approve version 2", "Done.", async () => assert.fail("one at a time"));
+  node = "b";
+  assert.equal(signs.get("x"), null);
+  finish("Core refused it");
+  await job;
+  assert.equal(signs.get("x"), null, "not shown for another Home Node");
+  node = "a";
+  assert.deepEqual(signs.get("x").note, { ok: false, text: "Approve version 3: Core refused it." });
+  await signs.run("x", "Approve version 3", "Done.", async () => {});
+  assert.deepEqual(signs.get("x").note, { ok: true, text: "Done." });
+});
+
+test("a success shows only while Core reports the state it led to", async () => {
+  const signs = createSigns(() => "a");
+  const run = (ok = true) => signs.run("x", "Resume live", "Live is resumed.", async () => { if (!ok) throw "Refused"; }, "h1");
+  const see = (reported, agrees, done = "Live is resumed.") => { signs.report("x", reported); return signs.shown("x", { reported, agrees, done })?.text ?? null; };
+  await run();
+  assert.match(see("h1", false), /^Core confirmed it\. Refresh/, "the page is not read again yet");
+  assert.equal(see(null, false), see("h1", false), "nor while it loads");
+  assert.equal(see("h2", true), "Live is resumed.");
+  assert.equal(see("h3", false), null, "halted again");
+  assert.equal(see("h2", true), null, "and it does not come back");
+  // The state changed again before the page was opened.
+  await run();
+  assert.equal(see("h3", false), null);
+  await run();
+  assert.equal(see("h4", true, "Version 4 is approved and active."), null, "about another version");
+  // A failure stays, whatever Core reports.
+  await run(false);
+  for (const h of ["h1", "h2", "h3"]) assert.equal(see(h, h === "h2"), "Resume live: Refused.");
+});
+
+test("history says what was edited or forwarded", () => {
+  const { messages } = readHistory(historyFixture("demo"));
+  assert.ok(messages.some((m) => m.edited_at_ms !== null) && messages.some((m) => m.forwarded));
+  assert.equal(readHistory(edit(historyFixture("demo"), (h) => delete h.messages[0].forwarded)), null);
+});
+
+test("signing is guarded; the Discord risk is on the add page", () => {
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-  assert.match(src("components/copier/CopierTemplate.vue"), /<button type="button" class="btn btn-primary" disabled>Approve and sign<\/button>/);
-  assert.match(src("components/copier/CopierMandateForm.vue"), /disabled>Sign \{\{/);
+  const sign = src("components/copier/CopierSign.vue");
+  assert.match(sign, /signer\.value \? props\.blocked : "This computer cannot sign\. Use Jarvis on a Mac with Touch ID\."/);
+  assert.match(src("components/copier/CopierTemplate.vue"), /<section class="card td-col" :inert="signing"/);
+  assert.match(sign, /reason\.value \|\| \(props\.live && !accepted\.value\)\) return;/);
+  assert.match(src("components/copier/CopierTemplate.vue"), /if \(differs\.value \|\| !config\.value\) return/);
+  assert.match(src("components/copier/CopierMandateForm.vue"), /if \(props\.unsaved\) return/);
+  for (const f of ["CopierMandateForm", "CopierEnvCard"]) assert.match(src(`components/copier/${f}.vue`), /:live="env === 'production'"/);
   assert.match(src("views/TradingCopierAdd.vue"), /does not allow automated use of personal accounts and may suspend or delete yours/);
 });

@@ -154,7 +154,7 @@ const oldest = computed(() => {
             </button>
           </div>
           <p v-if="error?.at === 'history'" class="err" role="alert">{{ error.text }}</p>
-          <p v-if="history" class="t-sm" role="status">{{ history.messages.length }} messages<template v-if="oldest !== null"> since {{ timeText(oldest, now) }}</template>.<template v-if="!history.complete"> There are more; only the newest were read.</template></p>
+          <p v-if="history" class="t-sm" role="status">{{ history.messages.length }} messages<template v-if="oldest !== null"> since {{ timeText(oldest, now) }}</template>.<template v-if="!history.complete"> Not every message in this period could be read.</template></p>
         </section>
       </div>
 

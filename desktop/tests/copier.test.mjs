@@ -113,6 +113,7 @@ test("the halt text says what stays behind", () => {
   for (const change of [(t) => (t.reconciling = true), (t) => (t.remaining = "0"), (t) => Object.assign(t, { filled: "0", remaining: "0", reconciling: true })]) assert.match(live(change), /not known right now/, String(change));
   assert.match(live((t) => Object.assign(t, { filled: "0", remaining: "0", protected: false })), /No copied position/);
   assert.equal(live((t) => (t.phase = "closing")), "1 position is already being closed.");
+  assert.match(live((t) => Object.assign(t, { phase: "closing", issue: "close_failed" })), /^1 position could not be closed and may still be open\. Close it on WEEX yourself now\./);
   assert.equal(live((t, e) => (e.flatten_pending = true)), "1 position is already being closed.");
   assert.match(text("all", (s) => (s.production.flatten_pending = true)), /^1 position is already being closed\. Other open positions stay open and keep their stop/);
   assert.match(envState("simulation", readStatus(edit(statusFixture("halted"), (s) => (s.simulation.trades[0].protected = false))), now).detail, /no confirmed stop/);
@@ -293,6 +294,10 @@ test("the webview has no call that raises risk, and channel text is never HTML",
   const posts = [...api.matchAll(/postJsonAuth[^(]*\(`\$\{BASE\}([^`]*)`/g)].map(([, path]) => path.replace(/\$\{\w+\}/g, "ID"));
   assert.deepEqual(posts.sort(), ["/channels/ID/preview", "/channels/ID/proposals", "/channels/ID/versions", "/halt"]);
   assert.equal(posts.length, api.match(/postJsonAuth[<(]/g).length);
+  // Whatever is signed goes to a native command, with no bytes or signature.
+  assert.deepEqual([...api.matchAll(/sign\("(\w+)", \{([^}]*)\}/g)].map(([, name, args]) => `${name}:${args.trim()}`), [
+    "copier_approve_config:channel, reviewed", "copier_set_mandate:channel, mandate, seenSha256", "copier_resume:environment, seenSha256",
+  ]);
   const files = readdirSync(dir, { recursive: true }).filter((f) => /copier.*\.vue$/i.test(f));
   assert.ok(files.length >= 6, files.join());
   for (const f of files) assert.doesNotMatch(readFileSync(new URL(f, dir), "utf8"), /v-html|innerHTML|renderMarkdown/, f);

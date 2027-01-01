@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 /// Pending lists are small; agent previews are their largest field.
 const LIST_BYTES: usize = 1024 * 1024;
-const NAME_CHARS: usize = 40;
+pub(super) const NAME_CHARS: usize = 40;
 const PLATFORM_CHARS: usize = 16;
 const PREVIEW_CHARS: usize = 80;
 /// Mirrors client-core `UNLOCK_CODE_DOMAIN` (newer than the pinned revision).
@@ -36,9 +36,9 @@ struct StatusReply {
 }
 
 #[derive(Deserialize)]
-struct Me {
-    user_id: uuid::Uuid,
-    device_id: uuid::Uuid,
+pub(super) struct Me {
+    pub(super) user_id: uuid::Uuid,
+    pub(super) device_id: uuid::Uuid,
 }
 
 #[derive(Deserialize)]
@@ -90,10 +90,10 @@ struct AgentItem {
 
 /// OS prompt text and signed bytes, both built from one server item.
 #[derive(Debug)]
-struct Approval {
-    prompt: String,
-    message: Vec<u8>,
-    expires_at: Option<i64>,
+pub(super) struct Approval {
+    pub(super) prompt: String,
+    pub(super) message: Vec<u8>,
+    pub(super) expires_at: Option<i64>,
 }
 
 /// Unicode general category Cf (bidi controls, zero-width, tags) plus other
@@ -156,7 +156,7 @@ fn is_combining(c: char) -> bool {
 /// dropped (prompts quote it), at most two combining marks per character,
 /// whitespace collapsed, at most `max` characters. Longer text keeps its
 /// start and end, so a long path cannot push its outcome out of view.
-fn display_name(value: &str, max: usize) -> String {
+pub(super) fn display_name(value: &str, max: usize) -> String {
     let mut marks = 0;
     let clean: String = value
         .chars()
@@ -390,7 +390,7 @@ fn agent_approval(
     })
 }
 
-fn session_device(session: &Session) -> Result<uuid::Uuid, String> {
+pub(super) fn session_device(session: &Session) -> Result<uuid::Uuid, String> {
     uuid::Uuid::parse_str(&session.device).map_err(|_| "Device not paired".into())
 }
 
@@ -402,15 +402,16 @@ fn refused(status: u16) -> String {
     format!("Home Node refused the request (HTTP {status})")
 }
 
-async fn fetch<T: DeserializeOwned>(session: &Session, path: &str) -> Result<T, String> {
-    request(session, reqwest::Method::GET, path).await
+pub(super) async fn fetch<T: DeserializeOwned>(session: &Session, path: &str) -> Result<T, String> {
+    request(session, reqwest::Method::GET, path, LIST_BYTES).await
 }
 
-/// A bodyless GET, or a POST of `{}`, read as `T`.
-async fn request<T: DeserializeOwned>(
+/// A bodyless GET, or a POST of `{}`, read as `T` from at most `limit` bytes.
+pub(super) async fn request<T: DeserializeOwned>(
     session: &Session,
     method: reqwest::Method,
     path: &str,
+    limit: usize,
 ) -> Result<T, String> {
     let mut builder = session
         .client
@@ -427,7 +428,7 @@ async fn request<T: DeserializeOwned>(
     if !response.status().is_success() {
         return Err(refused(response.status().as_u16()));
     }
-    let bytes = native_response::bounded(response, LIST_BYTES)
+    let bytes = native_response::bounded(response, limit)
         .await
         .map_err(|_| "Home Node response is invalid")?;
     serde_json::from_slice(&bytes).map_err(|_| "Home Node response is invalid".into())
@@ -489,7 +490,20 @@ async fn sign_and_send(
     approval: Approval,
     path: String,
 ) -> Result<reqwest::Response, String> {
-    let signature = sign_after_touch_id(&session, approval).await?;
+    sign_and_send_as(session, approval, path, |signature| {
+        Ok(serde_json::json!({ "signature": signature }))
+    })
+    .await
+}
+
+/// [`sign_and_send`] with the body `signed` makes from the signature (hex).
+pub(super) async fn sign_and_send_as(
+    session: Session,
+    approval: Approval,
+    path: String,
+    signed: impl FnOnce(&str) -> Result<serde_json::Value, &'static str>,
+) -> Result<reqwest::Response, String> {
+    let body = signed(&sign_after_touch_id(&session, approval).await?)?;
     let Session {
         app,
         origin,
@@ -506,7 +520,7 @@ async fn sign_and_send(
     client
         .post(api_url(Some(&origin), &path)?)
         .bearer_auth(token)
-        .json(&serde_json::json!({ "signature": signature }))
+        .json(&body)
         .send()
         .await
         .map_err(|_| "Approval outcome unknown; refresh".into())
@@ -732,6 +746,7 @@ pub(super) async fn meme_enable_strategy(
         &session,
         reqwest::Method::POST,
         &format!("{base}/challenge"),
+        LIST_BYTES,
     )
     .await
     .map_err(meme_challenge_error)?;
@@ -848,6 +863,7 @@ pub(super) async fn meme_enable_copy_wallet(app: AppHandle, address: String) -> 
         &session,
         reqwest::Method::POST,
         &format!("{base}/challenge"),
+        LIST_BYTES,
     )
     .await
     .map_err(meme_copy_challenge_error)?;
