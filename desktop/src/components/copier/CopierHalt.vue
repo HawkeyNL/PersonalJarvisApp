@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import InfoTip from "../InfoTip.vue";
+import { RULES } from "../../copierRules";
 import { haltKeepFacts, scopeName, type CopierStatus } from "../../copier";
 import { copierHalts } from "../../copierApi";
 
@@ -42,12 +44,14 @@ async function confirm(event: MouseEvent): Promise<void> {
     <section v-if="ask" class="card td-col ch-confirm" role="group" aria-labelledby="ch-title" @keydown.esc="cancel">
       <div class="td-title">
         <h2 id="ch-title">{{ ask.flatten ? `Close every position in ${scopeName(ask.scope)}?` : `Halt ${scopeName(ask.scope)}?` }}</h2>
+        <InfoTip :key="`${ask.flatten}`" :about="ask.flatten ? 'halting and closing' : 'halting'" :text="ask.flatten ? RULES.flatten : RULES.halt" />
         <span v-if="ask.scope !== 'simulation'" class="badge dng">Real money</span>
       </div>
       <ul class="ch-list t-sm t-2">
         <template v-if="ask.flatten">
           <li>The broker closes every copied position at the market price, with any loss it has now.</li>
           <li>It also halts: no new trades until you resume.</li>
+          <li>A copied position that you added to yourself is left alone. You cannot resume until you close it on WEEX.</li>
           <li>This cannot be undone.</li>
         </template>
         <template v-else>

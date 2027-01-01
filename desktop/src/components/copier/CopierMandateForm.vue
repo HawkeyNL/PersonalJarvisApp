@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
+import InfoTip from "../InfoTip.vue";
 import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type KnownUse, type CopierEnv, type CopierStatus } from "../../copier";
 import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, weeklyNote, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
+import { RULES, limitRule, targetsRule } from "../../copierRules";
 
 // The limits of one channel in one account. Each account has its own form and
 // its own signature, so a value can never land in the other one by accident.
@@ -94,11 +96,12 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
         <component :is="i ? 'details' : 'div'" class="cm-group">
           <component :is="i ? 'summary' : 'h3'">{{ g.title }}<span v-if="i && moreWrong" class="err"> Check the values in here.</span><span v-else-if="i && moreChanged" class="td-neg"> Changed.</span></component>
           <div v-for="f in g.fields" :key="f.key" class="cm-row">
-            <label :for="`${uid}-${f.key}`">{{ f.label }}<span class="t-xs t-2">{{ f.help }}</span><span v-if="changed[f.key]" class="t-xs td-neg">Signed: {{ changed[f.key] }}</span></label>
+            <div><label :for="`${uid}-${f.key}`">{{ f.label }}</label> <InfoTip :about="f.label" :text="limitRule(f.key, form)" />
+              <div :id="`${uid}-${f.key}-h`" class="t-xs"><span class="t-2">{{ f.help }}</span><span v-if="changed[f.key]" class="td-neg">Signed: {{ changed[f.key] }}</span></div></div>
             <span class="cm-value">
               <input
                 :id="`${uid}-${f.key}`" v-model="form.limits[f.key]" class="input" type="text" inputmode="decimal" autocomplete="off"
-                :aria-invalid="!!issues[f.key]" :aria-describedby="`${uid}-${f.key}-e`"
+                :aria-invalid="!!issues[f.key]" :aria-describedby="`${uid}-${f.key}-h ${uid}-${f.key}-e`"
               /><span class="cm-unit t-sm t-2">{{ f.unit }}</span>
             </span>
             <span :id="`${uid}-${f.key}-e`" :class="notes[f.key] ? 'td-note' : 'err'">{{ issues[f.key] ?? notes[f.key] }}</span>
@@ -106,13 +109,13 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
         </component>
       </template>
 
-      <fieldset class="cm-set">
-        <legend>When a signal has two entry prices<span v-if="changed.entry_mode" class="t-xs td-neg">Signed: {{ changed.entry_mode }}</span></legend>
+      <fieldset class="cm-set" :aria-labelledby="`${uid}-mode`">
+        <div class="cm-legend"><span :id="`${uid}-mode`">When a signal has two entry prices<span v-if="changed.entry_mode" class="t-xs td-neg">Signed: {{ changed.entry_mode }}</span></span><InfoTip about="signals with two entry prices" :text="RULES.entry_mode" /></div>
         <label v-for="m in ENTRY_MODES" :key="m.id" class="cm-option"><input v-model="form.entry_mode" type="radio" :name="`${uid}-mode`" :value="m.id" /><span>{{ m.label }}<span class="t-xs t-2">{{ m.help }}</span></span></label>
       </fieldset>
 
-      <fieldset class="cm-set">
-        <legend>Percent to close at each target<span v-if="changed.targets" class="t-xs td-neg">Signed: {{ changed.targets }}</span></legend>
+      <fieldset class="cm-set" :aria-labelledby="`${uid}-tps`">
+        <div class="cm-legend"><span :id="`${uid}-tps`">Percent to close at each target<span v-if="changed.targets" class="t-xs td-neg">Signed: {{ changed.targets }}</span></span><InfoTip about="closing at each target" :text="targetsRule(form)" /></div>
         <div class="cm-targets">
           <label v-for="(_, i) in form.targets" :key="i" class="t-xs t-2">Target {{ i + 1 }}<input v-model="form.targets[i]" class="input" type="text" inputmode="decimal" autocomplete="off" placeholder="0" :aria-invalid="!!issues.targets" :aria-describedby="`${uid}-targets`" /></label>
         </div>
@@ -125,13 +128,22 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
 
       <fieldset class="cm-set">
         <legend>After the entry</legend>
-        <label class="cm-switch"><span>Target 1 moves the stop to entry<span v-if="changed.tp1" class="t-xs td-neg">Signed: {{ changed.tp1 }}</span></span><input v-model="form.tp1_moves_sl_to_entry" class="switch" type="checkbox" role="switch" /></label>
-        <label class="cm-switch"><span>"Trim some" moves the stop to entry<span class="t-xs t-2">When the poster gives no percentage. Off means the message is ignored.</span><span v-if="changed.trim" class="t-xs td-neg">Signed: {{ changed.trim }}</span></span><input v-model="form.trim_moves_sl_to_entry" class="switch" type="checkbox" role="switch" /></label>
+        <div class="cm-switch">
+          <div><label :for="`${uid}-tp1`">Target 1 moves the stop to entry</label> <InfoTip about="target 1 moving the stop to entry" :text="RULES.tp1" />
+            <div :id="`${uid}-tp1-h`" class="t-xs"><span v-if="changed.tp1" class="td-neg">Signed: {{ changed.tp1 }}</span></div></div>
+          <input :id="`${uid}-tp1`" v-model="form.tp1_moves_sl_to_entry" class="switch" type="checkbox" role="switch" :aria-describedby="`${uid}-tp1-h`" />
+        </div>
+        <div class="cm-switch">
+          <div><label :for="`${uid}-trim`">"Trim some" moves the stop to entry</label> <InfoTip about="&quot;trim some&quot; moving the stop to entry" :text="RULES.trim" />
+            <div :id="`${uid}-trim-h`" class="t-xs"><span class="t-2">When the poster gives no percentage. Off means the message is ignored.</span><span v-if="changed.trim" class="td-neg">Signed: {{ changed.trim }}</span></div></div>
+          <input :id="`${uid}-trim`" v-model="form.trim_moves_sl_to_entry" class="switch" type="checkbox" role="switch" :aria-describedby="`${uid}-trim-h`" />
+        </div>
       </fieldset>
 
       <div class="cm-row">
-        <label :for="`${uid}-days`">Valid for<span class="t-xs t-2">then no new trades until you sign again; open trades stay open</span></label>
-        <span class="cm-value"><input :id="`${uid}-days`" v-model="form.days" class="input" type="text" inputmode="numeric" autocomplete="off" :aria-invalid="!!issues.days" :aria-describedby="`${uid}-days-e`" /><span class="cm-unit t-sm t-2">days</span></span>
+        <div><label :for="`${uid}-days`">Valid for</label> <InfoTip about="how long the limits are valid" :text="RULES.days" />
+          <div :id="`${uid}-days-h`" class="t-xs"><span class="t-2">then no new trades until you sign again; open trades stay open</span></div></div>
+        <span class="cm-value"><input :id="`${uid}-days`" v-model="form.days" class="input" type="text" inputmode="numeric" autocomplete="off" :aria-invalid="!!issues.days" :aria-describedby="`${uid}-days-h ${uid}-days-e`" /><span class="cm-unit t-sm t-2">days</span></span>
         <span :id="`${uid}-days-e`" class="err">{{ issues.days }}</span>
       </div>
 
@@ -163,7 +175,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
 .cm-group summary span { display: inline; font-weight: 400; }
 .cm-group summary { cursor: pointer; font-weight: 600; color: var(--accent-text); padding: 4px 0; }
 .cm-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--separator); font-size: 14px; }
-.cm-set legend > span, .cm-row label > span, .cm-option > span > span, .cm-switch > span > span { display: block; }
+.cm-legend > span > span, .cm-row .t-xs > span, .cm-option > span > span, .cm-switch .t-xs > span { display: block; }
 .cm-row > :is(.err, .td-note) { grid-column: 1 / -1; }
 .cm-row .err:empty { display: none; }
 .cm-value { display: flex; align-items: center; gap: 6px; }
@@ -171,9 +183,11 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
 .cm-unit { width: 30px; }
 .cm-set { margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--separator); display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 14px; }
 .cm-set legend { float: left; width: 100%; padding: 0; font-weight: 600; } /* float: inside the border and the flex gap */
+.cm-legend { display: flex; gap: 4px; align-items: flex-start; font-weight: 600; }
 .cm-option { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
 .cm-option input { flex: none; min-width: 0; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent-solid); }
 .cm-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 8px; }
 .cm-targets .input { padding: 0 8px; margin-top: 4px; }
-.cm-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; cursor: pointer; }
+.cm-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.cm-switch label { cursor: pointer; }
 </style>

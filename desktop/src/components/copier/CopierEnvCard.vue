@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
+import InfoTip from "../InfoTip.vue";
+import { RULES, limitRule } from "../../copierRules";
 import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepFacts, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, unknownStrategyText, unsavedHaltText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
 import { copierApi, signedLimits } from "../../copierApi";
 import { signTone } from "../../trading";
@@ -27,8 +29,8 @@ const limits = computed(() => {
   const a = account.value;
   if (!a) return [];
   return [
-    { label: "24-hour loss and open risk", ...limitUse(a.daily_used_pct, a.daily_limit_pct === null ? signedLimits.of(props.env, active.value, "daily_loss_pct") : [a.daily_limit_pct]) },
-    { label: "7-day loss and open risk", ...limitUse(a.weekly_used_pct, a.weekly_limit_pct === null ? signedLimits.of(props.env, active.value, "weekly_loss_pct") : [a.weekly_limit_pct]) },
+    { key: "daily_loss_pct", label: "24-hour loss and open risk", ...limitUse(a.daily_used_pct, a.daily_limit_pct === null ? signedLimits.of(props.env, active.value, "daily_loss_pct") : [a.daily_limit_pct]) },
+    { key: "weekly_loss_pct", label: "7-day loss and open risk", ...limitUse(a.weekly_used_pct, a.weekly_limit_pct === null ? signedLimits.of(props.env, active.value, "weekly_loss_pct") : [a.weekly_limit_pct]) },
   ];
 });
 const disabled = computed(() => (e.value?.strategies ?? []).filter((s) => s.channel_id !== null && s.disabled_reason !== null).map((s) => {
@@ -47,8 +49,10 @@ const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.chann
         <span class="badge" :class="st.tone"><span class="dot" aria-hidden="true"></span>{{ st.label }}</span>
       </div>
       <div class="ce-wrap td-title">
+        <InfoTip :about="`halting ${text.name.toLowerCase()}`" :text="RULES.halt" />
         <button type="button" class="btn btn-danger-quiet btn-sm" @click="$emit('halt', false)">Halt {{ text.name.toLowerCase() }}</button>
         <button v-if="e?.halted && open && !e.flatten_pending" type="button" class="btn btn-danger-quiet btn-sm" @click="$emit('halt', true)">Close {{ text.name.toLowerCase() }} positions…</button>
+        <InfoTip v-if="e?.halted && open && !e.flatten_pending" :about="`closing ${text.name.toLowerCase()} positions`" :text="RULES.flatten" />
       </div>
     </div>
     <p v-if="st.detail" class="t-sm t-2">{{ st.detail }}</p>
@@ -63,7 +67,7 @@ const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.chann
       </dl>
       <div v-if="limits.length" class="ce-limits">
         <div v-for="l in limits" :key="l.label" class="td-kpi">
-          <div class="td-card-head t-sm"><span class="t-2">{{ l.label }}</span><span class="num">{{ l.text }}</span></div>
+          <div class="td-card-head t-sm"><span class="t-2">{{ l.label }} <InfoTip :about="l.label" :text="limitRule(l.key)" /></span><span class="num">{{ l.text }}</span></div>
           <div v-if="l.pct !== null" class="td-meter" aria-hidden="true"><i :class="{ over: l.over }" :style="{ width: `${l.pct}%` }"></i></div>
         </div>
       </div>

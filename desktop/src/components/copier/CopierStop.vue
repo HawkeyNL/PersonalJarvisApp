@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import InfoTip from "../InfoTip.vue";
+import { RULES } from "../../copierRules";
 import { STOP_FACTS, STOP_LABEL, stopCopying, stopState, stopUnclear, stopUnconfirmed } from "../../copierSetup";
 import { copierApi, copierSigns } from "../../copierApi";
 import { channelEntriesText, entriesAfterStop, type CopierChannel, type CopierStatus } from "../../copier";
@@ -54,7 +56,7 @@ watch([busy, note], async () => {
 
 <template>
   <section v-if="channel.active_version !== null || busy || note" class="card td-col cx" aria-labelledby="cx-title">
-    <h2 id="cx-title">Stop copying</h2>
+    <div class="td-title"><h2 id="cx-title">Stop copying</h2><InfoTip about="stopping a channel" :text="RULES.stop" /></div>
     <div v-if="asking" class="td-col" role="group" aria-label="Stop copying this channel?" @keydown.esc="cancel">
       <p class="t-sm"><strong>Stop copying {{ channel.name }}</strong> (ID <span class="mono">{{ channel.id }}</span>) in simulation and live?</p>
       <ul class="t-sm">
