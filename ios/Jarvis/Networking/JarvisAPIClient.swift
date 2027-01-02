@@ -39,9 +39,10 @@ enum BoundedAPIResponse {
     static let maximumBytes = 16 * 1024 * 1024
 
     static func read(session: URLSession, request: URLRequest,
-                     limit: Int = maximumBytes, resourceTimeout: TimeInterval? = nil) async throws -> (Data, URLResponse) {
+                     limit: Int = maximumBytes, requestTimeout: TimeInterval? = nil,
+                     resourceTimeout: TimeInterval? = nil) async throws -> (Data, URLResponse) {
         guard limit >= 0 else { throw JarvisAPIError.responseTooLarge }
-        let receiver = BoundedAPIReceiver(limit: limit, resourceTimeout: resourceTimeout)
+        let receiver = BoundedAPIReceiver(limit: limit, requestTimeout: requestTimeout, resourceTimeout: resourceTimeout)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 receiver.start(session: session, request: request, continuation: continuation)
@@ -60,6 +61,7 @@ enum BoundedAPIResponse {
 private final class BoundedAPIReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let limit: Int
+    private let requestTimeout: TimeInterval?
     private let resourceTimeout: TimeInterval?
     private var finished = false
     private var task: URLSessionDataTask?
@@ -68,7 +70,9 @@ private final class BoundedAPIReceiver: NSObject, URLSessionDataDelegate, @unche
     private var response: URLResponse?
     private var data = Data()
 
-    init(limit: Int, resourceTimeout: TimeInterval?) { self.limit = limit; self.resourceTimeout = resourceTimeout }
+    init(limit: Int, requestTimeout: TimeInterval?, resourceTimeout: TimeInterval?) {
+        self.limit = limit; self.requestTimeout = requestTimeout; self.resourceTimeout = resourceTimeout
+    }
 
     func start(session: URLSession, request: URLRequest,
                continuation: CheckedContinuation<(Data, URLResponse), Error>) {
@@ -83,6 +87,7 @@ private final class BoundedAPIReceiver: NSObject, URLSessionDataDelegate, @unche
         // the task-specific progress delegate. Preserve all transport settings.
         // `configuration` is a copy: changing it leaves the shared session alone.
         let configuration = session.configuration
+        if let requestTimeout { configuration.timeoutIntervalForRequest = requestTimeout }
         if let resourceTimeout { configuration.timeoutIntervalForResource = resourceTimeout }
         let transport = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         self.transport = transport
@@ -199,9 +204,11 @@ actor JarvisAPIClient {
         body: Body,
         token: String? = nil,
         expectedBinding: UUID? = nil,
+        timeout: TimeInterval? = nil,
         response: Response.Type = Response.self
     ) async throws -> Response {
-        try await request(path: path, method: "POST", body: body, token: token, expectedBinding: expectedBinding, response: response)
+        try await request(path: path, method: "POST", body: body, token: token, expectedBinding: expectedBinding,
+                          requestTimeout: timeout, resourceTimeout: timeout, response: response)
     }
 
     func activateFirstDevice(_ body: EnrollmentRequest, code: String) async throws -> FirstDeviceResponse {
@@ -497,6 +504,7 @@ actor JarvisAPIClient {
         headers: [String: String] = [:],
         expectedBinding: UUID? = nil,
         limit: Int = BoundedAPIResponse.maximumBytes,
+        requestTimeout: TimeInterval? = nil,
         resourceTimeout: TimeInterval? = nil,
         cooldown: Bool = false,
         response: Response.Type
@@ -509,6 +517,7 @@ actor JarvisAPIClient {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let requestTimeout { request.timeoutInterval = requestTimeout }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
@@ -522,7 +531,7 @@ actor JarvisAPIClient {
 
         do {
             let (data, rawResponse) = try await BoundedAPIResponse.read(session: session, request: request, limit: limit,
-                                                                           resourceTimeout: resourceTimeout)
+                                                                           requestTimeout: requestTimeout, resourceTimeout: resourceTimeout)
             try Task.checkCancellation()
             if let expectedBinding, expectedBinding != bindingID { throw JarvisAPIError.invalidConfiguration }
             guard let http = rawResponse as? HTTPURLResponse else { throw JarvisAPIError.invalidResponse }

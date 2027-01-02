@@ -157,3 +157,7 @@ export function patchJsonAuth<T>(path: string, body: unknown): Promise<T> {
 export async function deleteAuth(path: string): Promise<void> {
   await authenticatedRequest<void>("DELETE", path);
 }
+
+export function deleteJsonAuth<T>(path: string): Promise<T> {
+  return authenticatedRequest<T>("DELETE", path);
+}

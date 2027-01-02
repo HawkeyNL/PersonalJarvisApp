@@ -62,6 +62,10 @@ data class AccountApproval(
     }
 }
 
+/** The signed approval was sent, but no clear answer came: Core may or may not have done it. */
+class ApprovalOutcomeUnknownException :
+    IllegalStateException("The Home Node did not confirm it, so the outcome is unknown. Refresh, or sign in again if asked.")
+
 /** Device-signed account actions. Core lets only the requesting device approve its own
  *  request: ask Core, check every bound field, one strong-biometric prompt, sign, approve.
  *  Unlike the pairing and model services there is no app-unlocked check: unlinking is also
@@ -78,16 +82,18 @@ class AccountApprovalService(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Revokes this device on Core. Throws unless Core confirmed; erases nothing itself. */
-    suspend fun unlinkThisDevice() = approvals.exclusive {
+    /** Revokes this device on Core. Throws unless Core confirmed; erases nothing itself.
+     *  Returns Core's warning about a revoke that is done, or null. */
+    suspend fun unlinkThisDevice(): String? = approvals.exclusive {
         val signedIn = signedIn()
         revoke(signedIn, signedIn.device, "Unlink this device from Jarvis")
     }
 
     /** Revokes another device of this account. The prompt names it from a fresh device
      *  list, with its short id; an id Core does not list as active is refused before
-     *  anything is signed. [unlocked] is checked before and again after the prompt. */
-    suspend fun revokeDevice(id: String, unlocked: () -> Boolean) = approvals.exclusive {
+     *  anything is signed. [unlocked] is checked before and again after the prompt.
+     *  Returns Core's warning about a revoke that is done, or null. */
+    suspend fun revokeDevice(id: String, unlocked: () -> Boolean): String? = approvals.exclusive {
         check(unlocked()) { "Unlock Jarvis first." }
         val signedIn = signedIn()
         check(!id.equals(signedIn.device, ignoreCase = true)) { "Use \"Erase this device\" to remove this phone." }
@@ -168,23 +174,23 @@ class AccountApprovalService(
         return SignedIn(origin, session, token, device, me.user_id)
     }
 
-    private suspend fun revoke(signedIn: SignedIn, target: String, reason: String, unlocked: () -> Boolean = { true }) {
+    private suspend fun revoke(signedIn: SignedIn, target: String, reason: String, unlocked: () -> Boolean = { true }): String? {
         require(PairingApproval.canonicalUuid.matches(target)) { "Invalid device id" }
         val approval = request(signedIn.origin, signedIn.token, "/v1/devices/$target/revoke-request", JsonObject(emptyMap()))
         approval.requireFor(AccountApproval.DEVICE_REVOKE, signedIn.user, signedIn.device, target, now())
-        signAndApprove(signedIn, approval, reason, unlocked = unlocked)
+        return signAndApprove(signedIn, approval, reason, unlocked = unlocked)
     }
 
     /** One strong-biometric prompt, then the approval, only while nothing changed. */
     private suspend fun signAndApprove(
         signedIn: SignedIn, approval: AccountApproval, reason: String, expected: String = COMPLETED, unlocked: () -> Boolean = { true },
-    ) {
+    ): String? {
         val signature = identity.sign(approval, reason)
         currentCoroutineContext().ensureActive()
         check(unlocked() && endpoint() == signedIn.origin && sessions.session() == signedIn.session && approval.expires_at > now()) {
             "Approval expired or session changed"
         }
-        approve(signedIn.origin, signedIn.token, approval, signature, expected)
+        return approve(signedIn.origin, signedIn.token, approval, signature, expected)
     }
 
     private suspend fun request(
@@ -197,21 +203,32 @@ class AccountApprovalService(
             else -> error(refusal(result))
         }
 
-    private suspend fun approve(origin: HomeNodeEndpoint, token: String, approval: AccountApproval, signature: String, expected: String) {
+    /** Returns the warning Core may add to a completed device revoke: text only, bounded. */
+    private suspend fun approve(origin: HomeNodeEndpoint, token: String, approval: AccountApproval, signature: String, expected: String): String? {
         val body = JsonObject(mapOf("signature" to JsonPrimitive(signature)))
-        when (val result = api.postAuthorizedJson(origin, token, "/v1/auth/account/requests/${approval.request_id}/approve", body)) {
+        val revoke = approval.action == AccountApproval.DEVICE_REVOKE
+        val path = "/v1/auth/account/requests/${approval.request_id}/approve"
+        when (val result = api.postAuthorizedJson(origin, token, path, body, if (revoke) REVOKE_TIMEOUT_MILLIS else null)) {
             is ApiResult.Success -> {
                 val answer = runCatching { result.value.jsonObject }.getOrNull()
                 val status = runCatching { answer?.get("status")?.jsonPrimitive?.content }.getOrNull()
                 val request = runCatching { answer?.get("request_id")?.jsonPrimitive?.content }.getOrNull()
+                if (revoke && status != COMPLETED) throw ApprovalOutcomeUnknownException()
                 // A pending reset must name the request this device signed.
                 check(status == expected && (expected == COMPLETED || request.equals(approval.request_id, ignoreCase = true))) {
                     "Core did not confirm the change."
                 }
+                return (answer?.get("warning") as? JsonPrimitive)?.takeIf { revoke && it.isString && it.content.isNotBlank() }
+                    ?.let { PairingApproval.displayName(it.content, 300) }
             }
             // The signed approval may have reached Core before the connection failed.
-            is ApiResult.Unreachable -> error("Home Node unreachable; the outcome is unknown. Refresh, or sign in again if asked.")
-            else -> error(refusal(result))
+            is ApiResult.Unreachable -> throw ApprovalOutcomeUnknownException()
+            else -> {
+                // Once a signed revoke is sent, only a 4xx says that it did not happen.
+                val refused = result is ApiResult.Unauthorized || (result is ApiResult.HttpError && result.status in 400..499)
+                if (revoke && !refused) throw ApprovalOutcomeUnknownException()
+                error(refusal(result))
+            }
         }
     }
 
@@ -228,5 +245,7 @@ class AccountApprovalService(
         const val REFUSED = "Core refused this change."
         const val COMPLETED = "completed"
         const val PENDING_CONFIRMATION = "pending_confirmation"
+        /** Core first settles a copied trade that is being sent, which can take over 20 s. */
+        const val REVOKE_TIMEOUT_MILLIS = 45_000L
     }
 }

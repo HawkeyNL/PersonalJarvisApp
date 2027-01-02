@@ -13,8 +13,9 @@ interface JarvisApi {
     /** Authenticated POST of a JSON body to an owner route under /v1/. */
     suspend fun postAuthorized(endpoint: HomeNodeEndpoint, token: String, path: String, body: kotlinx.serialization.json.JsonObject): ApiResult<Unit> =
         ApiResult.InvalidResponse("Not supported")
-    /** Authenticated POST of a JSON body to an owner route under /v1/, returning Core's JSON answer. */
-    suspend fun postAuthorizedJson(endpoint: HomeNodeEndpoint, token: String, path: String, body: kotlinx.serialization.json.JsonObject): ApiResult<kotlinx.serialization.json.JsonElement> =
+    /** Authenticated POST of a JSON body to an owner route under /v1/, returning Core's JSON answer.
+     *  [timeoutMillis] replaces the usual limit for a call Core may answer late. */
+    suspend fun postAuthorizedJson(endpoint: HomeNodeEndpoint, token: String, path: String, body: kotlinx.serialization.json.JsonObject, timeoutMillis: Long? = null): ApiResult<kotlinx.serialization.json.JsonElement> =
         ApiResult.InvalidResponse("Not supported")
     /** Unlock requests for this device to decide, held up to [waitSeconds] until one appears. */
     suspend fun unlockPending(endpoint: HomeNodeEndpoint, token: String, waitSeconds: Int): ApiResult<UnlockRequestList> =

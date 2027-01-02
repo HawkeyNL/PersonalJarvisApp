@@ -26,6 +26,7 @@ import com.hawkeynl.jarvis.network.Registry
 import com.hawkeynl.jarvis.network.ServicesResponse
 import com.hawkeynl.jarvis.network.SystemAuditResponse
 import com.hawkeynl.jarvis.network.SystemUsage
+import com.hawkeynl.jarvis.security.ApprovalOutcomeUnknownException
 import com.hawkeynl.jarvis.security.PairingApproval
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +73,16 @@ data class CoreData(
     val ownDevice: String? = null,
     val revoking: String? = null,
     val revokeError: String? = null,
+    /** A revoke that is done with a warning, or whose outcome is unknown. */
+    val revokeNotice: String? = null,
 )
+
+/** What a finished revoke leaves on the device list. Only a real refusal says "Not revoked". */
+internal fun afterRevoke(data: CoreData, warning: String?, failure: Exception?): CoreData = when (failure) {
+    null -> data.copy(revoking = null, revokeNotice = warning?.let { "Device revoked. Warning: $it" })
+    is ApprovalOutcomeUnknownException -> data.copy(revoking = null, revokeNotice = failure.message)
+    else -> data.copy(revoking = null, revokeError = "Not revoked: " + PairingApproval.displayName(failure.message ?: "Core did not confirm.", 160))
+}
 
 /**
  * Read-only Core data for the tab roots and node pages. Pages ask for a refresh when
@@ -202,17 +212,18 @@ class CoreViewModel(private val container: AppContainer) : ViewModel() {
      *  while [unlocked] holds before and after the prompt. */
     fun revokeDevice(id: String, unlocked: () -> Boolean) {
         if (_state.value.revoking != null) return
-        _state.update { it.copy(revoking = id, revokeError = null) }
+        _state.update { it.copy(revoking = id, revokeError = null, revokeNotice = null) }
         scope.launch {
+            var warning: String? = null
             val failure = try {
-                container.accountApprovals.revokeDevice(id, unlocked)
+                warning = container.accountApprovals.revokeDevice(id, unlocked)
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 error
             }
-            _state.update { it.copy(revoking = null, revokeError = failure?.let { "Not revoked: " + PairingApproval.displayName(it.message ?: "Core did not confirm.", 160) }) }
+            _state.update { afterRevoke(it, warning, failure) }
             refreshContext()
         }
     }

@@ -29,14 +29,16 @@ export const tradingApi = {
 export const DATA_SETS = ["live", "core", "demo", "worst", "empty", "stale", "offline", "loading"] as const;
 /** The memecoin page also previews the trader's off and paused states. */
 export const MEME_DATA_SETS = [...DATA_SETS, "disabled", "paused"] as const;
-export type DataSet = (typeof MEME_DATA_SETS)[number];
+/** The copy trading pages preview a halted copier and live trading switched off. */
+export const COPIER_DATA_SETS = ["live", "demo", "worst", "empty", "stale", "halted", "live-off", "disabled", "offline", "loading"] as const;
+export type DataSet = (typeof MEME_DATA_SETS | typeof COPIER_DATA_SETS)[number];
 export type FixtureSet = Exclude<DataSet, "live">;
 
 const DEV_KEY = "jarvis.dev.tradingData";
 function savedSet(): DataSet {
   try {
     const saved = sessionStorage.getItem(DEV_KEY);
-    return MEME_DATA_SETS.find((set) => set === saved) ?? "live";
+    return [...MEME_DATA_SETS, ...COPIER_DATA_SETS].find((set) => set === saved) ?? "live";
   } catch {
     return "live";
   }
@@ -51,6 +53,11 @@ export function setDevDataSet(set: DataSet): void {
   } catch {
     /* private mode: the choice lasts until reload */
   }
+}
+
+/** Dev only: a set another page has and this one does not means nothing here. */
+export function keepDevDataSet(sets: readonly DataSet[]): void {
+  if (!sets.includes(devDataSet.value)) setDevDataSet("live");
 }
 
 type Fixtures = typeof import("./tradingFixtures");
@@ -69,8 +76,7 @@ export function useTradingRead<T extends Freshness>(opts: {
 }): { state: Ref<TradingState<T>>; reload: () => Promise<void> } {
   const state = ref({ kind: "loading" }) as Ref<TradingState<T>>;
   let seq = 0;
-  // Dev only: a memecoin-only set (off, paused) means nothing here.
-  if (!(DATA_SETS as readonly string[]).includes(devDataSet.value)) setDevDataSet("live");
+  keepDevDataSet(DATA_SETS);
 
   async function fetchRaw(): Promise<unknown> {
     const set = devDataSet.value;

@@ -6,6 +6,8 @@ import HostResources from "../components/settings/HostResources.vue";
 import ThemeCards from "../components/settings/ThemeCards.vue";
 import { currentTheme, setTheme, type ThemeChoice } from "../theme";
 import { currentAuthStatus, currentShellMode, deregisterDevice, type AuthStatus } from "../auth";
+import { mayHaveCopier } from "../copierApi";
+import { copierRevokeText, unlinkFailureText } from "../devices";
 import { configureHomeNode, homeNodeConfig, loadHomeNodeConfig } from "../homeNode";
 import { lockEnabled, lockAvailable, lockMode, setLockEnabled } from "../lock";
 import { initPlatformCapabilities, platformCapabilities } from "../platform";
@@ -77,6 +79,8 @@ function pickTheme(t: ThemeChoice) {
 }
 
 const confirmUnlink = ref(false);
+/** Asked when the question opens, while the session still counts. */
+const copier = ref(true);
 // A Mac revokes itself with a Touch ID approval; other desktops only sign out.
 const signer = computed(() => platformCapabilities.value.supportsBiometricSigning);
 const unlinking = ref(false);
@@ -86,6 +90,7 @@ const app = useAppStore();
 // Unlink confirmation: a native modal dialog (focus trap, Esc, inert page).
 const unlinkDialog = ref<HTMLDialogElement | null>(null);
 watch(confirmUnlink, (open) => {
+  if (open && signer.value) void mayHaveCopier().then((x) => (copier.value = x));
   if (open && !unlinkDialog.value?.open) unlinkDialog.value?.showModal();
   else if (!open && unlinkDialog.value?.open) unlinkDialog.value.close();
 }, { flush: "post" }); // after render, so showModal() finds the autofocus button
@@ -100,13 +105,15 @@ async function doUnlink() {
   unlinkMessage.value = null;
   const deviceId = session.value?.device_id;
   try {
-    await deregisterDevice();
+    const warning = await deregisterDevice();
     session.value = await currentAuthStatus().catch(() => null);
     // Off macOS the device stays active until revoked on the Home Node. The
     // sign-in screen replaces this page, so the hint travels with the app store.
     if (!signer.value && deviceId) app.notice = `Unlinked. Revoke it on the Home Node: sudo jarvis devices revoke ${deviceId}`;
-  } catch {
-    unlinkMessage.value = "Unlinking did not finish. Try again.";
+    const note = signer.value && copier.value && deviceId ? copierRevokeText(deviceId) : "";
+    if (warning || note) app.notice = ["Unlinked.", warning ? `Warning: ${warning}` : "", note].filter(Boolean).join(" ");
+  } catch (error) {
+    unlinkMessage.value = unlinkFailureText(error);
     // Signing out may already have replaced this page with the sign-in screen.
     if (currentShellMode.value !== "app") app.notice = unlinkMessage.value;
   } finally {
@@ -414,7 +421,8 @@ onMounted(async () => {
           device key here. You then have to pair (enroll) this device again to
           sign in. Your data on the server stays.
         </p>
-        <template v-else>
+        <p v-if="signer && copier && session?.device_id" class="t-sm copier">{{ copierRevokeText(session.device_id) }}</p>
+        <template v-if="!signer">
           <p id="unlink-body" class="t-sm t-2">
             This signs the device out and erases its device key here. You then
             have to pair (enroll) this device again to sign in. Your data on the
@@ -484,6 +492,7 @@ select.input { padding-right: 8px; }
 .errc { color: var(--danger-text); }
 
 .dialog h2 { margin: 0; }
+.copier { overflow-wrap: anywhere; user-select: text; }
 /* styles.css .dot (9px) loads after components.css; badge dots stay 6px as on the canvas. */
 .badge .dot { width: 6px; height: 6px; }
 .dialog pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: 12px; }

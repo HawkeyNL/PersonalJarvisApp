@@ -98,11 +98,12 @@ class KtorJarvisApi(
         }
     }
 
-    override suspend fun postAuthorizedJson(endpoint: HomeNodeEndpoint, token: String, path: String, body: kotlinx.serialization.json.JsonObject): ApiResult<kotlinx.serialization.json.JsonElement> {
+    override suspend fun postAuthorizedJson(endpoint: HomeNodeEndpoint, token: String, path: String, body: kotlinx.serialization.json.JsonObject, timeoutMillis: Long?): ApiResult<kotlinx.serialization.json.JsonElement> {
         if (!OWNER_PATH.matches(path)) return ApiResult.InvalidResponse("Invalid Core path")
         return request<kotlinx.serialization.json.JsonElement> {
             client.post(endpoint.url(path)) {
                 bearerAuth(token); contentType(ContentType.Application.Json); setBody(body)
+                timeoutMillis?.let { limit -> timeout { requestTimeoutMillis = limit; socketTimeoutMillis = limit } }
             }
         }
     }
