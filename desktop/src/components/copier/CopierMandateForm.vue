@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
 import InfoTip from "../InfoTip.vue";
-import { ENV_TEXT, copierFailureText, LIVE_LATER, limitsState, partFailureText, sendsOrders, type KnownUse, type CopierEnv, type CopierStatus } from "../../copier";
+import { ENV_TEXT, copierFailureText, LIVE_LATER, limitsState, partFailureText, sendsNothing, type KnownUse, type CopierEnv, type CopierStatus } from "../../copier";
 import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, weeklyNote, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
 import { RULES, limitRule, targetsRule } from "../../copierRules";
@@ -17,7 +17,7 @@ const { state, quietFailure, reload } = useCopierRead({
   live: () => copierApi.mandate(props.channel, props.env), fixture: (f, set) => f.mandateFixture(set, props.env), read: (x) => readMandate(x, props.env), keepShown: true,
 });
 /** This Core sends nothing to the account of this form. */
-const notLive = computed(() => !!props.status && !sendsOrders(props.env, props.status));
+const notLive = computed(() => sendsNothing(props.env, props.status, props.now));
 const signed = computed(() => (state.value.kind === "ok" ? state.value.data.signed : null));
 const limits = computed(() => limitsState(props.env, props.channel, signed.value, props.status, props.now, props.use, props.afterStop));
 const start = () => JSON.stringify(signed.value?.form ?? defaultForm(props.env));
@@ -155,7 +155,7 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
       </div>
       <CopierSign
         :id="`limits ${channel} ${env}`"
-        :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" agrees :reported="sha256" :subject="JSON.stringify([form, contracts, sha256])" :sign="sign"
+        :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" agrees :reported="sha256" :subject="JSON.stringify([form, contracts, sha256, notLive])" :sign="sign"
         :done="`The ${text.name.toLowerCase()} limits are signed.`" @busy="busy = $event" @settled="settled"
       >
         <li>Only for {{ text.name.toLowerCase() }}, {{ text.money.toLowerCase() }}. The other account keeps its own limits.</li>

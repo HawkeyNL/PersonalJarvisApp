@@ -201,7 +201,8 @@ export async function setAccountPassword(password: string, currentPassword?: str
   });
   if (approval.action !== "password-set" || approval.target !== approval.user_id) throw new Error("Invalid password request");
   await approveAccount(approval);
-  await clearSession();
+  // Core already ended every session; a local failure must not read as "not changed".
+  await clearSession().catch(() => {});
 }
 
 /** On a Mac, revoke this device with a Touch ID approval before erasing the

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, useId, watch } from "vue";
+import { computed, onUnmounted, ref, shallowRef, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
 import InfoTip from "../InfoTip.vue";
 import { RULES } from "../../copierRules";
-import { ENVIRONMENTS, ENV_TEXT, LIVE_LATER, approvalWaitsText, copierFailureText, isoTime, outcomeText, sendsOrders, timeText, type CopierStatus } from "../../copier";
+import { ENVIRONMENTS, ENV_TEXT, LIVE_LATER, approvalWaitsText, copierFailureText, isoTime, outcomeText, sendsNothing, timeText, type CopierStatus } from "../../copier";
 import {
-  DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, prettyJson, readNewVersion, readReplay, readSymbols, replayKind, setupError, showHidden, templateWarnings,
-  unmappedIn, type ChannelDetail, type Config, type HistoryDays, type Replay, type ReplayFilter,
+  DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, openVersion, parseTemplate, prettyJson, readNewVersion, readReplay, readSymbols, replayKind, setupError, showHidden, templateWarnings,
+  unmappedIn, type ChannelDetail, type Config, type HistoryDays, type Replay, type ReplayFilter, type Version,
 } from "../../copierSetup";
 import { copierApi, copierSigns, useCopierRead } from "../../copierApi";
 import { devDataSet } from "../../tradingApi";
@@ -27,7 +27,10 @@ const listed = computed(() => ({
 
 // ---- which version, and the edits on top of it ---------------------------------
 const selected = ref<number | null>(null);
-const version = computed(() => props.detail.versions.find((v) => v.version === selected.value) ?? null);
+const opened = shallowRef<Version | null>(null);
+const version = computed(() => openVersion(props.detail.versions, selected.value, opened.value));
+watch(version, (v) => { if (v) opened.value = v; }, { flush: "sync" });
+const choices = computed(() => (version.value && !props.detail.versions.some((v) => v.version === version.value?.version) ? [...props.detail.versions, version.value] : props.detail.versions));
 const text = ref("");
 const symbols = ref<Config["symbols"]>({ simulation: {}, production: {} });
 
@@ -145,6 +148,8 @@ const approveBlocked = computed(() => {
 });
 /** Per account the instruments that have no contract there. */
 const unmapped = computed(() => ENVIRONMENTS.map((env) => ({ env, names: instruments.value.filter((i) => unmappedIn(i.name, symbols.value).includes(env)).map((i) => i.name) })).filter((u) => u.names.length));
+/** Part of what is reviewed, so a change closes the question. */
+const notLive = computed(() => sendsNothing("production", props.status, props.now));
 const realMoney = computed(() => Object.keys(version.value?.config.symbols.production ?? {}).length > 0);
 /** Sends what is on the page; native code signs only when Core's bytes hold the same. */
 const approve = async () => {
@@ -170,7 +175,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
         </div>
         <label class="field ct-version"><span class="label">Version</span>
           <select v-model="selected" class="input" :disabled="dirty || isSaved || busy === 'save'">
-            <option v-for="v in detail.versions" :key="v.version" :value="v.version">{{ versionLabel(v.version, v.author) }}</option>
+            <option v-for="v in choices" :key="v.version" :value="v.version">{{ versionLabel(v.version, v.author) }}</option>
           </select>
         </label>
         <p class="td-note">Made <time :datetime="isoTime(version.created_at_ms)">{{ timeText(version.created_at_ms, now) }}</time>.<template v-if="dirty"> Save or discard your changes to open another version.</template></p>
@@ -276,11 +281,11 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
         </template>
         <CopierSign
           :id="`template ${detail.channel.id}`" :label="`Approve version ${version.version}`" :title="`Approve version ${version.version}?`" :live="realMoney" :finished="approved" :agrees="approved" :reported="`${detail.channel.active_version} ${detail.channel.approval_valid}`" :blocked="approveBlocked"
-          :subject="`${version.version} ${detail.channel.active_version} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @busy="signing = $event" @settled="settled"
+          :subject="`${version.version} ${detail.channel.active_version} ${notLive} ${shown}`" :sign="approve" :done="`Version ${version.version} is approved and active.`" @busy="signing = $event" @settled="settled"
         >
           <li>Channel: {{ detail.channel.name }} (ID <span class="mono">{{ detail.channel.id }}</span>)</li>
           <li>{{ detail.channel.active_version === null ? "It becomes the active version." : `It replaces version ${detail.channel.active_version}.` }} Only messages posted after this can open a trade.</li>
-          <li>{{ !realMoney ? "It has no contracts for live, so it cannot trade real money." : status && !sendsOrders("production", status) ? `It has contracts for live. ${LIVE_LATER}` : "It has contracts for live: with signed live limits it trades real money." }}</li>
+          <li>{{ !realMoney ? "It has no contracts for live, so it cannot trade real money." : notLive ? `It has contracts for live. ${LIVE_LATER}` : "It has contracts for live: with signed live limits it trades real money." }}</li>
           <li>Trades that are open now stay open. Of the messages posted after this, only replies can still change them, in simulation only. A message without a reply, such as "SL to entry", no longer reaches them. Editing or deleting their own signal still counts, also in simulation only.</li>
         </CopierSign>
       </section>

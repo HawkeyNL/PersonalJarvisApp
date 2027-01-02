@@ -1446,8 +1446,20 @@ mod tests {
             request_timeout(&Method::POST, &proposal),
             Some(Duration::from_secs(180))
         );
+        for path in [
+            format!("{proposal}?x=1"),
+            format!("{channel}//proposals/"),
+            "/v1/trading//copier/Channels/1/Proposals".into(),
+        ] {
+            let limit = request_timeout(&Method::POST, &path);
+            assert_eq!(limit, Some(Duration::from_secs(180)), "{path}");
+        }
         assert_eq!(request_timeout(&Method::GET, &proposal), None);
         for path in [
+            // An encoded spelling only loses the longer wait.
+            format!("{channel}/%70roposals"),
+            format!("{channel}%2Fproposals"),
+            "/v1/trading/copier/channels//proposals".into(),
             channel.to_string(),
             format!("{channel}/preview"),
             format!("{channel}/versions"),

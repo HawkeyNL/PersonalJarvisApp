@@ -560,6 +560,8 @@ export const NO_LIVE_ORDERS = "This version of Core sends no live orders: it cop
 export const LIVE_LATER = `${NO_LIVE_ORDERS} A later version that does send them may use what you sign now.`;
 /** Whether Core sends orders to this account at all. */
 export const sendsOrders = (env: CopierEnv, s: CopierStatus) => env === "simulation" || s.live_orders_supported;
+/** The same as a fact about now: only a recent report can say so. */
+export const sendsNothing = (env: CopierEnv, s: CopierStatus | null, now: number) => !!s && isCurrent(s.as_of_ms, now) && !sendsOrders(env, s);
 
 /** WEEX refused a key at the last check, which only informs: the broker still
  *  tries. Core does not say of which account, so with two in use it may be the
@@ -607,6 +609,9 @@ function reportedState(env: CopierEnv, s: CopierStatus, now: number, channels: C
   if (noTrustedDevice(s)) return { label: "No trusted device", tone: "neg", detail: "The broker does not know which devices it may trust, so it opens nothing. Open trades are still followed." };
   if (refused) return { label: refused === "yes" ? "WEEX key refused" : "WEEX key may be refused", tone: "neg", detail: `${refused === "yes" ? "WEEX refused the key of this account at the last check." : "WEEX refused the key of one of the two accounts at the last check, and Core does not say which."}${sends ? " A signal that your limits allow is still tried, and opens a trade if the key works again." : ""} Open trades may not be watched. Check WEEX.` };
   if (!e.reconciled) return { label: "Checking WEEX", tone: "neg", detail: sends ? "New trades wait until the open trades match WEEX." : "The open trades do not match WEEX yet." };
+  // Nothing new opens, but what is there can still lose real money.
+  if (!sends && openTrades(e).length) return { label: "Not trading, trades still open", tone: "dng", detail: "Real-money trades are still open. Check them on WEEX." };
+  if (!sends && doubtFacts([entryOrders(e)]).length) return { label: "Not trading, check WEEX", tone: "dng" };
   const signed = activeStrategies(e, now);
   if (!signed.length) return { label: "Not signed", tone: "", detail: "No channel has a valid mandate here, so nothing is traded." };
   // A strategy that is no channel has no template here, but it can trade.
@@ -615,7 +620,7 @@ function reportedState(env: CopierEnv, s: CopierStatus, now: number, channels: C
       ? { label: "No active channel", tone: "", detail: "No channel with signed limits here has an approved template, so no new signals are copied." }
       : { label: "Signed", tone: "neg", detail: "It is unknown now whether a channel with signed limits is active." };
   }
-  return sends ? { label: "Trading", tone: "pos" } : { label: "Ready, not trading", tone: "", detail: "The limits are signed and a template is approved." };
+  return sends ? { label: "Trading", tone: "pos" } : { label: "Ready, not trading", tone: "", detail: "Limits are signed for this account." };
 }
 
 /** The first mandate to run out, while one is active. */
@@ -950,7 +955,7 @@ const REASONS: Record<string, string> = {
   state_unavailable: "The broker could not read its own records",
   unreadable_record: "This version of Core cannot read what it stored here",
   // Core, before sending
-  production_off: "This version of Core sends no live orders",
+  production_off: "Core did not send live orders at that time",
   config_changed: "Another template version became active before it was sent",
   config_refused: "Core could not confirm your approval of this template version",
   too_old: "It was too old to send",
@@ -1029,9 +1034,10 @@ export function signalState(s: Signal): Label {
   if (!s.dispatches.length) return s.outcome.kind === "skipped" && s.outcome.reason === "no_match" ? { label: "No action", tone: "" } : { label: "Skipped", tone: "neg" };
   const done = s.dispatches.filter(isDone);
   const failed = s.dispatches.some((d) => dispatchLabel(d).tone === "dng");
+  // First: what may be open matters more than what failed elsewhere.
+  if (s.dispatches.some(isUnknown)) return { label: "Result unknown", tone: failed ? "dng" : "neg" };
   if (done.length && failed) return { label: "Failed in one account", tone: "dng" };
   if (failed) return { label: "Failed", tone: "dng" };
-  if (s.dispatches.some(isUnknown)) return { label: "Result unknown", tone: "neg" };
   if (done.some((d) => d.reason !== null)) return { label: followup ? "Applied, check it" : "Opened, check it", tone: "neg" };
   if (done.length) return done.length < s.dispatches.length ? { label: "Partly", tone: "acc" } : { label: followup ? "Applied" : "Opened", tone: "pos" };
   return s.dispatches.some((d) => d.result === "pending") ? { label: "Not sent yet", tone: "neg" } : { label: followup ? "Not applied" : "Not traded", tone: "neg" };

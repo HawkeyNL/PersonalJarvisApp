@@ -82,7 +82,7 @@ const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.chann
       <CopierSign
         :id="`resume ${env}`"
         :finished="!e.halted || e.flatten_pending" :agrees="!e.halted" :reported="`${e.halted} ${e.halt_sha256}`" :label="`Resume ${text.name.toLowerCase()}`" :title="`Resume ${text.name.toLowerCase()}?`" :live="env === 'production'" :blocked="resumeBlocked"
-        :subject="`${e.halt_sha256}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. ${sends ? 'New trades can open again.' : LIVE_LATER}`" @settled="$emit('resumed')"
+        :subject="`${e.halt_sha256} ${sends}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. ${sends ? 'New trades can open again.' : LIVE_LATER}`" @settled="$emit('resumed')"
       >
         <li>{{ sends ? "New trades can open again in this account only." : `Only for this account. ${LIVE_LATER}` }}</li>
         <li v-for="fact in haltKeepFacts(env, status, now)" :key="fact">{{ fact }}</li>

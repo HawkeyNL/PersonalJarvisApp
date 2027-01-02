@@ -118,7 +118,10 @@ onUnmounted(() => {
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>
           <p v-if="signals.state.value.kind === 'failed'" class="td-inline t-sm" role="status">{{ partFailureText("Messages", signals.state.value.failure) }}</p>
           <p v-else-if="signals.state.value.kind === 'loading'" class="td-inline t-sm t-2" role="status">Loading messages…</p>
-          <CopierSignals v-else :signals="own" :channels="[d.channel]" :now="now" hide-channel />
+          <template v-else>
+            <p v-if="signals.quietFailure.value" class="td-inline t-sm td-neg" role="status">Could not refresh the messages. {{ copierFailureText(signals.quietFailure.value) }} Showing the last answer.</p>
+            <CopierSignals :signals="own" :channels="[d.channel]" :now="now" hide-channel />
+          </template>
         </section>
       </div>
     </template>

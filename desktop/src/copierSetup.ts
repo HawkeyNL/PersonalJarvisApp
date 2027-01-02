@@ -259,6 +259,11 @@ export function buildConfig(template: Obj, symbols: Config["symbols"]): Config {
 /** One text per content, whatever the order of the contract map. */
 export const printConfig = (c: Config) => JSON.stringify([c.template, ENVIRONMENTS.map((env) => Object.entries(c.symbols[env]).sort())]);
 
+/** The chosen version. Core lists only the newest ones, so the one that was
+ *  `opened` stays open, with the edits on it, when it drops off that list. */
+export const openVersion = (list: Version[], chosen: number | null, opened: Version | null): Version | null =>
+  list.find((v) => v.version === chosen) ?? (list.length && opened?.version === chosen ? opened : null);
+
 /** What the editor holds. `shown` is its content (null: not valid JSON),
  *  `open` the version it started from, `saved` the last draft Core saved with
  *  exactly the content that was sent. */

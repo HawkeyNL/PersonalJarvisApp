@@ -154,7 +154,8 @@ test("a message reads as traded only when an account confirmed it", () => {
   const half = { ...partly, dispatches: [partly.dispatches[0], { ...partly.dispatches[1], result: "failed" }] };
   assert.deepEqual(signalState(half), { label: "Failed in one account", tone: "dng" });
   const [failed, , , unknown] = readSignals(signalsFixture("worst"));
-  assert.equal(signalState(failed).label, "Failed");
+  assert.equal(signalState(failed).label, "Result unknown", "live got no answer");
+  assert.equal(signalState({ ...failed, dispatches: failed.dispatches.slice(0, 1) }).label, "Failed");
   assert.equal(wasTraded(unknown), false);
   assert.equal(signalState(unknown).label, "Not traded");
   assert.equal(reasonText("constructor"), "Constructor");

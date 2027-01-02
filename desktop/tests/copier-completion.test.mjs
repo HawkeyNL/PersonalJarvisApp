@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { LIVE_LATER, NO_LIVE_ORDERS, copierFailure, dispatchText, envState, followupTitle, haltKeepText, limitsState, openTrades, partFailureText, readChannels, readSignals, readStatus, readTradeDetail, reasonText, signalState, wasTraded } from "../src/copier.ts";
+import { LIVE_LATER, NO_LIVE_ORDERS, copierFailure, dispatchText, envState, followupTitle, haltKeepText, limitsState, openTrades, partFailureText, readChannels, readSignals, readStatus, readTradeDetail, reasonText, sendsNothing, signalState, wasTraded } from "../src/copier.ts";
 import { humanizeCode } from "../src/memeStrategies.ts";
 import { createDrafts } from "../src/copierDraft.ts";
+import { openVersion } from "../src/copierSetup.ts";
 import { OutcomeUnknownError, passwordFailureText } from "../src/devices.ts";
 import { channelsFixture, signalsFixture, statusFixture, tradeFixture } from "../src/copierFixtures.ts";
 
@@ -19,16 +20,19 @@ const raw = (change = () => {}) => {
   change(s);
   return s;
 };
+/** Without trades, to see the account's own state. */
+const quiet = (change = () => {}) => live((s) => { s.production.trades = []; change(s); });
 const live = (change) => envState("production", readStatus(raw(change)), now, channels);
 
 test("the live card only says Trading when Core says that it sends live orders", () => {
   for (const value of [undefined, false]) {
-    const st = live((s) => value === undefined || (s.live_orders_supported = value));
+    const st = quiet((s) => value === undefined || (s.live_orders_supported = value));
     assert.deepEqual([st.label, st.tone], ["Ready, not trading", ""]);
     assert.ok(st.detail.endsWith(NO_LIVE_ORDERS));
     assert.doesNotMatch(st.detail, /No real money/);
   }
   assert.equal(live((s) => (s.live_orders_supported = true)).label, "Trading");
+  assert.equal(quiet((s) => (s.production.strategies = [{ ...s.production.strategies[0], id: "alpha" }])).detail, `Limits are signed for this account. ${NO_LIVE_ORDERS}`, "no channel, so no template");
   for (const wrong of ["true", 1, null, {}]) assert.equal(readStatus(raw((s) => (s.live_orders_supported = wrong))), null, String(wrong));
   // The simulation does not depend on it.
   assert.equal(envState("simulation", readStatus(raw()), now, channels).label, "Trading");
@@ -62,12 +66,47 @@ test("open and lost live trades stay in view, whatever Core can send", () => {
     assert.match(haltKeepText("production", s, now), /no confirmed stop/);
     const lost = live((x) => { x.live_orders_supported = supported; Object.assign(x.production.trades[0], { issue: "order_unresolved", entries_resting: false, filled: "0", remaining: "0" }); });
     assert.match(lost.detail, /an order whose result stayed unknown\. Check WEEX\./);
-    assert.equal(lost.tone === "pos" && !supported, false);
+    if (!supported) assert.deepEqual([lost.label, lost.tone], ["Not trading, trades still open", "dng"]);
+  }
+  for (const change of [{}, { protected: false }, { issue: "close_failed", phase: "closing" }]) {
+    for (const strategies of [raw().production.strategies, []]) {
+      const st = live((x) => { Object.assign(x.production.trades[0], change); x.production.strategies = strategies; });
+      assert.deepEqual([st.label, st.tone], ["Not trading, trades still open", "dng"], JSON.stringify(change));
+      assert.match(st.detail, /still open\. Check them on WEEX\..*sends no live orders/);
+    }
+  }
+  const closed = { phase: "closed", closed_at_ms: now, realized_pnl: "0", remaining: "0", entries_resting: false };
+  const lost = live((x) => Object.assign(x.production.trades[0], closed, { issue: "order_unresolved" }));
+  const stopped = quiet((x) => Object.assign(x.production.strategies[0], { enabled: false, disabled_reason: "order_unresolved" }));
+  const back = live((x) => Object.assign(x.production.trades[0], closed, { issue: "appeared_after_release" }));
+  for (const st of [lost, stopped, back]) {
+    assert.deepEqual([st.label, st.tone], ["Not trading, check WEEX", "dng"]);
+    assert.match(st.detail, /WEEX\.$/);
   }
   // It only changes text: nothing is switched on or off by it.
   for (const file of ["components/copier/CopierMandateForm.vue", "components/copier/CopierEnvCard.vue", "components/copier/CopierTemplate.vue"]) {
     assert.doesNotMatch(read(file), /:(blocked|disabled|finished|live)="[^"]*(sendsOrders|notLive|sends\b)/, file);
   }
+});
+
+test("what an open signing question says about live is part of what it signs for", () => {
+  const s = readStatus(raw());
+  assert.equal(sendsNothing("production", s, now), true);
+  assert.equal(sendsNothing("simulation", s, now), false);
+  assert.equal(sendsNothing("production", { ...s, live_orders_supported: true }, now), false);
+  for (const unknown of [null, { ...s, as_of_ms: now - 3_600_000 }]) assert.equal(sendsNothing("production", unknown, now), false, "only a recent report says so");
+  assert.match(read("components/copier/CopierTemplate.vue"), /:subject="[^"]*notLive/);
+  assert.match(read("components/copier/CopierMandateForm.vue"), /:subject="[^"]*notLive/);
+  assert.match(read("components/copier/CopierEnvCard.vue"), /:subject="[^"]*sends/);
+});
+
+test("a version that drops off Core's list stays open, with its edits", () => {
+  const [v1, v2, v3] = [1, 2, 3].map((version) => ({ version }));
+  assert.equal(openVersion([v3, v2], 2, v1), v2);
+  assert.equal(openVersion([v3, v2], 1, v1), v1);
+  assert.equal(openVersion([v3, v2], 1, v2), null);
+  assert.equal(openVersion([], 1, v1), null);
+  assert.equal(openVersion([v3], null, null), null);
 });
 
 const CHANNEL = { id: "11", name: "signals", proposal: true };
@@ -88,6 +127,25 @@ test("one draft at a time, and its outcome outlives the page", async () => {
   assert.match(drafts.shown().outcome.text, /draft\. It trades nothing until you test and approve it\.$/);
   origin = "b";
   assert.equal(drafts.shown(), null, "another Home Node");
+});
+
+test("a draft of another Home Node never ends or hides the one that runs here", async () => {
+  let origin = "a";
+  const drafts = createDrafts(() => origin);
+  const answers = {};
+  const ask = () => { const at = origin; return new Promise((resolve) => (answers[at] = resolve)); };
+  const a = drafts.run(CHANNEL, ask);
+  origin = "b";
+  const b = drafts.run({ ...CHANNEL, id: "12" }, ask);
+  answers.a({ version: 3 });
+  await a;
+  assert.deepEqual([drafts.isBusy(), drafts.shown().id], [true, "12"]);
+  await drafts.run(CHANNEL, () => assert.fail("a second request"));
+  origin = "a";
+  assert.deepEqual([drafts.shown().id, drafts.shown().outcome.version], ["11", 3]);
+  answers.b({ version: 4 });
+  await b;
+  assert.equal(drafts.shown().outcome.version, 3);
 });
 
 test("a proposal without an answer is unknown, never failed", async () => {
@@ -124,6 +182,13 @@ test("every code that Core stores with a message has its own sentence", () => {
     assert.deepEqual([signalState(s).label, wasTraded(s)], [label, traded], result);
     assert.equal(signalState(s).tone === "pos", label === "Applied", result);
   }
+});
+
+test("a failed simulation never hides a live result that is unknown", () => {
+  const d = (environment, result) => ({ environment, result, reason: null, sent_at_ms: 1, replied_at_ms: null });
+  const s = { ...readSignals(signalsFixture("demo"))[0], dispatches: [d("simulation", "failed"), d("production", "outcome_unknown")] };
+  assert.deepEqual([signalState(s), wasTraded(s)], [{ label: "Result unknown", tone: "dng" }, true]);
+  assert.match(reasonText("production_off"), /at that time$/);
 });
 
 test("signals and a trade in the contract's shape, also with parts missing", () => {
