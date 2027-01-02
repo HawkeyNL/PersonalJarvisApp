@@ -897,6 +897,13 @@ func resourceMeters(live: HomeNodeRegistry.LiveHost?, disks: [DiskStatus]) -> [M
 
 // MARK: - Devices
 
+/// Only the Mac app signs limits for copy trading. The copier's broker has its own list of
+/// trusted keys, which Core cannot change, so revoking a Mac here is not enough.
+func copierRevokeText(_ device: LinkedDevice) -> String? {
+    guard device.platform.lowercased() == "macos" else { return nil }
+    return "If this Mac signed limits for copy trading, they stay valid until you also run this on the Home Node: sudo jarvis devices revoke \(PairingFingerprint.displayName(device.id, max: 64))"
+}
+
 /// Devices that may be offered for revoking: active ones other than this
 /// device. Nothing is offered until this device's own id (lowercased) is known.
 func revocableDevices(_ list: [LinkedDevice], thisDevice: String?) -> [LinkedDevice] {

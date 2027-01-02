@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
 import InfoTip from "../InfoTip.vue";
 import { RULES } from "../../copierRules";
-import { ENVIRONMENTS, ENV_TEXT, approvalWaitsText, copierFailureText, isoTime, outcomeText, timeText, type CopierStatus } from "../../copier";
+import { ENVIRONMENTS, ENV_TEXT, LIVE_LATER, approvalWaitsText, copierFailureText, isoTime, outcomeText, sendsOrders, timeText, type CopierStatus } from "../../copier";
 import {
   DRAFT_UNKNOWN, HISTORY_DAYS, REPLAY_FILTERS, buildConfig, contractIssue, draftError, editorState, printConfig, instrumentsOf, parseTemplate, prettyJson, readNewVersion, readReplay, readSymbols, replayKind, setupError, showHidden, templateWarnings,
   unmappedIn, type ChannelDetail, type Config, type HistoryDays, type Replay, type ReplayFilter,
@@ -57,8 +57,8 @@ watch(() => props.detail.versions, (list) => {
     if (list.some((v) => v.version === saved.value?.version)) selected.value = saved.value?.version ?? null;
     return;
   }
-  if (version.value && dirty.value) return;
-  if (!version.value) selected.value = list[0]?.version ?? null;
+  if (version.value) return; // what Core holds of a version never changes
+  selected.value = list[0]?.version ?? null;
   reset();
 }, { immediate: true });
 watch(selected, reset);
@@ -280,7 +280,7 @@ const versionLabel = (n: number, author: string) => `Version ${n}, by ${author =
         >
           <li>Channel: {{ detail.channel.name }} (ID <span class="mono">{{ detail.channel.id }}</span>)</li>
           <li>{{ detail.channel.active_version === null ? "It becomes the active version." : `It replaces version ${detail.channel.active_version}.` }} Only messages posted after this can open a trade.</li>
-          <li>{{ realMoney ? "It has contracts for live: with signed live limits it trades real money." : "It has no contracts for live, so it cannot trade real money." }}</li>
+          <li>{{ !realMoney ? "It has no contracts for live, so it cannot trade real money." : status && !sendsOrders("production", status) ? `It has contracts for live. ${LIVE_LATER}` : "It has contracts for live: with signed live limits it trades real money." }}</li>
           <li>Trades that are open now stay open. Of the messages posted after this, only replies can still change them, in simulation only. A message without a reply, such as "SL to entry", no longer reaches them. Editing or deleting their own signal still counts, also in simulation only.</li>
         </CopierSign>
       </section>

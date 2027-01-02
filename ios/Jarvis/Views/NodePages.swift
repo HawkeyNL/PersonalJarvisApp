@@ -1107,7 +1107,7 @@ struct ContextPage: View {
         } message: { device in
             let short = UUID(uuidString: device.id).map(AuthService.shortId) ?? "unknown"
             let linked = device.created_at.map { ", linked \(Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .omitted))" } ?? ""
-            Text(verbatim: "\"\(PairingFingerprint.displayName(device.name, max: 40))\" (\(PairingFingerprint.displayName(device.platform, max: 16))), device \(short)\(linked), is signed out at once and must be paired again to use Jarvis.")
+            Text(verbatim: "\"\(PairingFingerprint.displayName(device.name, max: 40))\" (\(PairingFingerprint.displayName(device.platform, max: 16))), device \(short)\(linked), is signed out at once and must be paired again to use Jarvis." + (copierRevokeText(device).map { "\n\n" + $0 } ?? ""))
         }
     }
 

@@ -92,7 +92,8 @@ fun ContextScreen(data: CoreData, onNavigate: (Screen) -> Unit, onRefresh: () ->
                     "\"${PairingApproval.displayName(device.name, 40)}\" (${PairingApproval.displayName(device.platform, 16)}), " +
                         "device ${PairingApproval.displayName(device.id.take(8).lowercase(), 8)}" +
                         (device.created_at?.let { ", linked ${Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate()}" } ?: "") +
-                        ", is signed out at once and must be paired again to use Jarvis.",
+                        ", is signed out at once and must be paired again to use Jarvis." +
+                        (copierRevokeText(device)?.let { "\n\n$it" } ?: ""),
                 )
             },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },

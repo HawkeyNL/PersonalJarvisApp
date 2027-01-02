@@ -415,6 +415,16 @@ fn copier_route(path: &str) -> Option<String> {
     }
 }
 
+/// Core may take about 150 s for a proposal: it reads the messages and asks the
+/// AI model. Only that route waits longer than the client's own 60 s.
+fn request_timeout(method: &reqwest::Method, path: &str) -> Option<Duration> {
+    let route = copier_route(path)?;
+    let segments: Vec<&str> = route.split('/').collect();
+    matches!(segments.as_slice(), ["channels", id, "proposals"] if id.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(Duration::from_secs(180))
+        .filter(|_| method == reqwest::Method::POST)
+}
+
 /// Routes the webview proxy may only read: devices, and the signal copier's
 /// signed limits.
 fn read_only_route(path: &str) -> bool {
@@ -760,6 +770,9 @@ async fn auth_request(
         )
         .bearer_auth(token)
         .header(reqwest::header::ACCEPT, "application/json");
+    if let Some(limit) = request_timeout(&method, &path) {
+        request = request.timeout(limit);
+    }
     if sends_body {
         request = request.json(&body.unwrap_or_else(|| serde_json::json!({})));
     }
@@ -1421,6 +1434,29 @@ mod tests {
             "/v1/trading/meme/copy/signals?limit=50",
         ] {
             assert!(!native_only_route(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn only_a_proposal_waits_longer() {
+        use reqwest::Method;
+        let channel = "/v1/trading/copier/channels/1234567890123456789";
+        let proposal = format!("{channel}/proposals");
+        assert_eq!(
+            request_timeout(&Method::POST, &proposal),
+            Some(Duration::from_secs(180))
+        );
+        assert_eq!(request_timeout(&Method::GET, &proposal), None);
+        for path in [
+            channel.to_string(),
+            format!("{channel}/preview"),
+            format!("{channel}/versions"),
+            format!("{channel}/proposals/1"),
+            "/v1/trading/copier/channels/x/proposals".into(),
+            "/v1/trading/copier/halt".into(),
+            "/v1/other/channels/1/proposals".into(),
+        ] {
+            assert_eq!(request_timeout(&Method::POST, &path), None, "{path}");
         }
     }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { accountStatus, setAccountPassword } from "../auth";
+import { passwordFailureText } from "../devices";
 import { platformCapabilities } from "../platform";
 // Only a Mac signs account changes, behind Touch ID. Devices are revoked on the
 // Devices page, which also refuses this device and the last approver.
@@ -25,7 +26,7 @@ async function changePassword() {
   try {
     await setAccountPassword(next, previous || undefined);
     message.value = "Password changed. Sign in again on your devices.";
-  } catch { message.value = "Change not completed. Check your password and confirm with Touch ID."; }
+  } catch (error) { message.value = passwordFailureText(error); }
   finally { busy.value = false; }
 }
 onMounted(refresh);

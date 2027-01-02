@@ -154,7 +154,7 @@ export function draftError(error: unknown, /** Said when Core does not have this
   if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) return `Not saved. ${setupError(error)}`;
   return `${DRAFT_UNKNOWN} ${setupError(error)}`;
 }
-export const DRAFT_UNKNOWN = "It is unknown whether the draft was saved. Check the channel's versions before you try again.";
+export const DRAFT_UNKNOWN = "It is unknown whether the draft was saved. It may still appear in the channel's version list, so look there before you try again.";
 
 export const STOP_LABEL = "Stop copying this channel";
 /** What a stop does: in the confirm step and again in its outcome. */
