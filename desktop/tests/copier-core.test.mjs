@@ -149,7 +149,7 @@ test("a mandate only counts as on when a recent status says so about these limit
   assert.equal(kind({}, {}, { ...signed, expires_at_ms: now }).kind, "expired");
   assert.equal(kind({}, {}, null).kind, "none");
   assert.match(kind({}, { simulation: { ...environment(true), strategies: [{ id: "dc-11", enabled: true, expires_at_ms: MANDATE.expires_at_ms, disabled_reason: null }] } }).trades, /^nothing while this account is halted/);
-  assert.match(kind({}, { live_enabled: false }, signed, "production").trades, /^nothing while live trading is off/);
+  assert.match(kind({}, { live_enabled: false, live_orders_supported: true }, signed, "production").trades, /^nothing while live trading is off/);
 
   // The channel comes before the broker, and the signature before both.
   const off2 = { enabled: false, disabled_reason: "weekly_limit" };
@@ -219,7 +219,7 @@ test("a strategy that is no channel stays visible, with its trades", () => {
   assert.deepEqual([t.channel_id, t.strategy, t.message_id], [null, "alpha", "m-1"]);
   assert.match(haltKeepText("simulation", s, 5), /^1 open position has no confirmed stop/);
   assert.equal(envState("simulation", s, 5, []).label, "Trading");
-  assert.match(unknownStrategyText(s.simulation.strategies[0], 5), /^Unknown channel \(alpha\): may trade until .*Halt stops/);
+  assert.match(unknownStrategyText(s.simulation.strategies[0], 5), /^Unknown channel \(alpha\): its limits are valid until .*Halt stops/);
   assert.match(unknownStrategyText(s.simulation.strategies[0], 9), /expired/);
   const off = (disabled_reason) => unknownStrategyText({ ...s.simulation.strategies[0], enabled: false, disabled_reason }, 5);
   assert.match(off("stop_failed"), /: switched off by the broker, a stop could not be confirmed\./);

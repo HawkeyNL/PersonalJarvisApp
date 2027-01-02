@@ -28,7 +28,7 @@ const channelName = (id: string) => props.channels.find((c) => c.id === id)?.nam
           <span class="t-xs t-2">
             <time :datetime="isoTime(s.posted_at_ms)">{{ timeText(s.posted_at_ms, now) }}</time><template v-if="!hideChannel"> · {{ channelName(s.channel_id) }}</template><template v-if="s.edited_at_ms !== null"> · edited</template>
           </span>
-          <span v-if="s.reason !== null" class="t-xs">{{ reasonText(s.reason) }}.</span>
+          <span v-if="s.reason !== null && !s.dispatches.some((d) => d.reason === s.reason)" class="t-xs">{{ reasonText(s.reason) }}.</span>
           <span v-for="d in s.dispatches" :key="d.environment" class="t-xs">
             <strong>{{ ENV_TEXT[d.environment].name }}</strong> {{ dispatchText(d, s.posted_at_ms) }}.
           </span>

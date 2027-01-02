@@ -24,7 +24,7 @@ const route = useRoute();
 const id = computed(() => (isSnowflake(route.params.channel) ? route.params.channel : ""));
 /** When the newest request went out. Only that one may set what is shown. */
 const asked = { channel: 0, status: 0 };
-const { state, quietFailure, reload } = useCopierRead({
+const { state, quietFailure, reload, refresh: follow } = useCopierRead({
   live: () => ((asked.channel = Date.now()), id.value ? copierApi.channel(id.value) : Promise.reject({ name: "ApiError", status: 404 })),
   fixture: (f, set) => ((asked.channel = Date.now()), f.channelFixture(set, id.value)), read: (x) => readChannelDetail(x, id.value), keepShown: true,
 });
@@ -63,7 +63,8 @@ const refresh = () => Promise.all([reload(), signals.reload(), status.reload(), 
 const now = ref(Date.now());
 const timer = window.setInterval(() => (now.value = Date.now()), 30_000);
 watch(status.state, () => (now.value = Date.now()));
-const auto = autoRefresher(status.refresh, COPIER_REFRESH_MS);
+// Everything follows, so an approval from another device shows here too.
+const auto = autoRefresher(() => Promise.all([status.refresh(), follow(), signals.refresh()]), COPIER_REFRESH_MS);
 const syncAuto = () => auto.setActive(document.visibilityState === "visible" && !locked.value);
 watch(locked, syncAuto);
 onMounted(() => {
@@ -117,7 +118,10 @@ onUnmounted(() => {
           <div class="td-card-head"><h2 id="tc-messages">Messages</h2><span class="t-sm t-2">from the newest 50 of all channels</span></div>
           <p v-if="signals.state.value.kind === 'failed'" class="td-inline t-sm" role="status">{{ partFailureText("Messages", signals.state.value.failure) }}</p>
           <p v-else-if="signals.state.value.kind === 'loading'" class="td-inline t-sm t-2" role="status">Loading messages…</p>
-          <CopierSignals v-else :signals="own" :channels="[d.channel]" :now="now" hide-channel />
+          <template v-else>
+            <p v-if="signals.quietFailure.value" class="td-inline t-sm td-neg" role="status">Could not refresh the messages. {{ copierFailureText(signals.quietFailure.value) }} Showing the last answer.</p>
+            <CopierSignals :signals="own" :channels="[d.channel]" :now="now" hide-channel />
+          </template>
         </section>
       </div>
     </template>

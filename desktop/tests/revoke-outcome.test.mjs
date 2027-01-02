@@ -8,7 +8,7 @@ import { build } from "vite";
 let auth;
 let core; // the answer to the approval: { status, body }, or a string the native side throws
 let calls;
-const signed = { refuse: null };
+const signed = { refuse: null, keep: false };
 
 globalThis.window ??= globalThis;
 globalThis.__revokeInvoke = async (command, args) => {
@@ -19,6 +19,7 @@ globalThis.__revokeInvoke = async (command, args) => {
     if (signed.refuse) throw signed.refuse;
     return "ab";
   }
+  if (command === "auth_logout" && signed.keep) throw "the keychain is locked";
   if (command !== "auth_request") return null;
   const request = { request_id: "r", user_id: "u", device_id: "m1", nonce: "n", expires_at: 9 };
   if (args.path.endsWith("/revoke-request")) return { status: 200, body: { ...request, action: "device-revoke", target: args.path.split("/")[3] } };
@@ -88,6 +89,9 @@ test("the password change still takes any 2xx as done and keeps Core's status", 
   for (const body of [{ status: "completed" }, { status: "pending" }, null]) {
     assert.deepEqual(await outcome(change, { status: 200, body }), { value: undefined });
   }
+  signed.keep = true;
+  assert.deepEqual(await outcome(change, { status: 200, body: null }), { value: undefined }, "a local failure after Core's answer");
+  signed.keep = false;
   for (const status of [401, 409, 502, 503]) {
     const { error } = await outcome(change, { status, body: null });
     assert.equal(error?.status, status);

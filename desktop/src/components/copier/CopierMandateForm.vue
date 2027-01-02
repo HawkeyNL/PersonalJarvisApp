@@ -2,7 +2,7 @@
 import { computed, ref, useId, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
 import InfoTip from "../InfoTip.vue";
-import { ENV_TEXT, copierFailureText, limitsState, partFailureText, type KnownUse, type CopierEnv, type CopierStatus } from "../../copier";
+import { ENV_TEXT, copierFailureText, LIVE_LATER, limitsState, partFailureText, sendsNothing, type KnownUse, type CopierEnv, type CopierStatus } from "../../copier";
 import { ENTRY_MODES, LIMIT_FIELDS, buildMandate, changedFrom, defaultForm, formIssues, readMandate, runnerPct, signSummary, weeklyNote, type MandateForm } from "../../copierSetup";
 import { copierApi, useCopierRead } from "../../copierApi";
 import { RULES, limitRule, targetsRule } from "../../copierRules";
@@ -16,6 +16,8 @@ const text = computed(() => ENV_TEXT[props.env]);
 const { state, quietFailure, reload } = useCopierRead({
   live: () => copierApi.mandate(props.channel, props.env), fixture: (f, set) => f.mandateFixture(set, props.env), read: (x) => readMandate(x, props.env), keepShown: true,
 });
+/** This Core sends nothing to the account of this form. */
+const notLive = computed(() => sendsNothing(props.env, props.status, props.now));
 const signed = computed(() => (state.value.kind === "ok" ? state.value.data.signed : null));
 const limits = computed(() => limitsState(props.env, props.channel, signed.value, props.status, props.now, props.use, props.afterStop));
 const start = () => JSON.stringify(signed.value?.form ?? defaultForm(props.env));
@@ -149,14 +151,15 @@ const setTargets = (...t: string[]) => (form.value.targets = [...t, "", "", "", 
 
       <p class="t-sm cm-any"><strong>May trade now:</strong> {{ limits.trades }}</p>
       <p class="t-sm cm-any"><strong>Would be signed:</strong> {{ contracts === null ? "unknown. Core did not list the active template version." : contracts.length ? `${contracts.join(", ")}, from the active template.` : `nothing. There is no active template with contracts for ${text.name.toLowerCase()}.` }}</p>
-      <p class="t-sm t-2">Nothing you change here is saved or used until you sign it.<template v-if="env === 'production'"> Live trading must also be switched on at the Home Node.</template></p>
+      <p class="t-sm t-2">Nothing you change here is saved or used until you sign it.<template v-if="env === 'production'"> Live trading must also be switched on at the Home Node.{{ notLive ? ` ${LIVE_LATER}` : "" }}</template></p>
       </div>
       <CopierSign
         :id="`limits ${channel} ${env}`"
-        :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" agrees :reported="sha256" :subject="JSON.stringify([form, contracts, sha256])" :sign="sign"
+        :label="`Sign ${text.name.toLowerCase()} limits`" :title="`Sign ${text.name.toLowerCase()} limits?`" :live="env === 'production'" :blocked="blocked" agrees :reported="sha256" :subject="JSON.stringify([form, contracts, sha256, notLive])" :sign="sign"
         :done="`The ${text.name.toLowerCase()} limits are signed.`" @busy="busy = $event" @settled="settled"
       >
         <li>Only for {{ text.name.toLowerCase() }}, {{ text.money.toLowerCase() }}. The other account keeps its own limits.</li>
+        <li v-if="notLive">{{ LIVE_LATER }}</li>
         <li>Channel: {{ name }} (ID <span class="mono">{{ channel }}</span>)</li>
         <li>May trade: {{ (contracts ?? []).join(", ") }}</li>
         <li v-if="!signed"><strong>First signature for this account: check every limit below.</strong></li>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import { UNAVAILABLE_TEXT, copierFailureText, timeText } from "../copier";
-import { DRAFT_UNKNOWN, HISTORY_DAYS, authorsOf, draftError, exampleConfig, readGuildChannels, readGuilds, readHistory, readNewVersion, setupError, type History, type HistoryDays, type Named } from "../copierSetup";
-import { copierApi, useCopierRead } from "../copierApi";
+import { PROPOSAL_WAIT } from "../copierDraft";
+import { HISTORY_DAYS, authorsOf, exampleConfig, readGuildChannels, readGuilds, readHistory, setupError, type History, type HistoryDays, type Named } from "../copierSetup";
+import { copierApi, copierDrafts, useCopierRead } from "../copierApi";
 import { COPIER_DATA_SETS, devDataSet } from "../tradingApi";
 
 // Server, channel, days, authors, then a first draft. Nothing here trades: the
@@ -26,8 +27,8 @@ const days = ref<HistoryDays>(30);
 const authors = ref<string[]>([]);
 const channels = ref<Named[] | null>(null);
 const history = ref<History | null>(null);
-const busy = ref<"" | "channels" | "history" | "draft">("");
-const error = ref<{ at: "channels" | "history" | "draft"; text: string } | null>(null);
+const busy = ref<"" | "channels" | "history">("");
+const error = ref<{ at: "channels" | "history"; text: string } | null>(null);
 const found = computed(() => (history.value ? authorsOf(history.value.messages) : []));
 
 /** Busiest first, so the rest of a busy channel is a press away. */
@@ -38,7 +39,7 @@ const authorLimit = ref(AUTHOR_PAGE);
 let turn = 0;
 onUnmounted(() => turn++);
 
-async function run<T>(at: "channels" | "history" | "draft", ask: () => Promise<unknown>, read: (x: unknown) => T | null, done: (value: T) => void, missing?: string): Promise<void> {
+async function run<T>(at: "channels" | "history", ask: () => Promise<unknown>, read: (x: unknown) => T | null, done: (value: T) => void): Promise<void> {
   const mine = ++turn;
   busy.value = at;
   error.value = null;
@@ -46,9 +47,9 @@ async function run<T>(at: "channels" | "history" | "draft", ask: () => Promise<u
   let value: T | null = null;
   try {
     value = read(await ask());
-    if (value === null) failed = at === "draft" ? DRAFT_UNKNOWN : copierFailureText("failed");
+    if (value === null) failed = copierFailureText("failed");
   } catch (e) {
-    failed = at === "draft" ? draftError(e, missing) : setupError(e);
+    failed = setupError(e);
   }
   if (mine !== turn) return;
   busy.value = "";
@@ -65,7 +66,7 @@ watch(guild, () => {
   loadChannels();
 });
 watch([channel, days], () => {
-  if (busy.value === "history" || busy.value === "draft") {
+  if (busy.value === "history") {
     turn++;
     busy.value = "";
   }
@@ -84,13 +85,28 @@ watch(devDataSet, () => {
 function readMessages(): void {
   if (!busy.value && channel.value) void run("history", () => copierApi.history(channel.value, days.value), readHistory, (h) => (history.value = h));
 }
-function draft(ask: () => Promise<unknown>, missing?: string): void {
-  if (busy.value || !authors.value.length) return;
-  const target = channel.value;
-  void run("draft", ask, readNewVersion, () => void router.push(`/trading/copier/${target}`), missing);
+/** The draft on its way, or the last one that did not open its channel yet. */
+const draft = computed(() => copierDrafts.shown());
+const drafting = computed(() => copierDrafts.isBusy());
+const noteEl = ref<HTMLElement | null>(null);
+let here = true;
+onUnmounted(() => (here = false));
+async function makeDraft(proposal: boolean, ask: () => Promise<unknown>, missing?: string): Promise<void> {
+  if (drafting.value || !authors.value.length) return;
+  const id = channel.value;
+  await copierDrafts.run({ id, name: channels.value?.find((c) => c.id === id)?.name ?? id, proposal }, ask, missing);
+  // Only when this channel is still the one in view; otherwise the note links to it.
+  if (!here || channel.value !== id || draft.value?.id !== id) return;
+  if (draft.value.outcome?.version == null) {
+    // The buttons are far below the note, and work again now.
+    await nextTick();
+    return noteEl.value?.focus();
+  }
+  copierDrafts.clear();
+  void router.push(`/trading/copier/${id}`);
 }
-const propose = () => draft(() => copierApi.propose(channel.value, guild.value, days.value, [...authors.value]), "Proposals are not available yet on this Home Node. Start from an example instead.");
-const startFromExample = () => draft(() => copierApi.saveVersion(channel.value, guild.value, exampleConfig([...authors.value])));
+const propose = () => makeDraft(true, () => copierApi.propose(channel.value, guild.value, days.value, [...authors.value]), "Proposals are not available yet on this Home Node. Start from an example instead.");
+const startFromExample = () => makeDraft(false, () => copierApi.saveVersion(channel.value, guild.value, exampleConfig([...authors.value])));
 const now = Date.now();
 const oldest = computed(() => {
   const times = history.value?.messages.map((m) => m.created_at_ms) ?? [];
@@ -104,6 +120,11 @@ const oldest = computed(() => {
 
     <div class="td-banner warn" role="note">
       <p class="t-sm"><strong>Reading uses your own Discord account.</strong> Discord does not allow automated use of personal accounts and may suspend or delete yours. Jarvis only reads; it never posts, reacts or joins.</p>
+    </div>
+
+    <div v-if="draft" ref="noteEl" tabindex="-1" class="td-banner t-sm" :class="{ warn: draft.outcome && draft.outcome.version === null }" :role="draft.outcome && draft.outcome.version === null ? 'alert' : 'status'">
+      <p v-if="!draft.outcome"><span class="spinner" aria-hidden="true"></span> <strong>{{ draft.proposal ? "Jarvis is writing a draft" : "Saving a draft" }} for #{{ draft.name }}.</strong> <template v-if="draft.proposal">{{ PROPOSAL_WAIT }} You can leave this page; a second draft has to wait.</template></p>
+      <p v-else><strong>Draft for #{{ draft.name }}.</strong> {{ draft.outcome.text }} <RouterLink :to="`/trading/copier/${draft.id}`">Open the channel</RouterLink></p>
     </div>
 
     <div v-if="guilds.state.value.kind === 'failed'" class="card td-col" role="alert">
@@ -175,13 +196,12 @@ const oldest = computed(() => {
           </div>
           <div v-if="found.length > authorLimit"><button type="button" class="btn btn-ghost btn-sm" @click="authorLimit += AUTHOR_PAGE">Show {{ Math.min(AUTHOR_PAGE, found.length - authorLimit) }} more of {{ found.length }}</button></div>
           <div class="ta-actions">
-            <button type="button" class="btn btn-primary" :disabled="!authors.length || busy === 'draft'" @click="propose">Let Jarvis propose a template</button>
-            <button type="button" class="btn btn-secondary" :disabled="!authors.length || busy === 'draft'" @click="startFromExample">Start from an example</button>
-            <span v-if="busy === 'draft'" class="t-sm t-2" role="status">Making a draft. This can take a minute…</span>
+            <button type="button" class="btn btn-primary" :disabled="!authors.length || drafting" @click="propose">Let Jarvis propose a template</button>
+            <button type="button" class="btn btn-secondary" :disabled="!authors.length || drafting" @click="startFromExample">Start from an example</button>
+            <span v-if="drafting" class="t-sm t-2">A draft is being made. Wait until it is done.</span>
             <span v-else-if="!authors.length" class="t-sm t-2">Choose at least one person.</span>
           </div>
-          <p v-if="error?.at === 'draft'" class="err" role="alert">{{ error.text }}</p>
-          <p class="td-note">A proposal sends the chosen people's messages to the AI model once and uses your monthly AI budget. After you approve a template, live messages are read by its fixed rules, without AI.</p>
+          <p class="td-note">For a proposal, Jarvis sends the chosen people's messages of these {{ days }} days once to the AI model you chose, which uses your monthly AI budget. Jarvis only writes a draft: nothing trades until you test it and approve it. After that, new messages are read by its fixed rules, without AI.</p>
         </template>
       </section>
     </template>

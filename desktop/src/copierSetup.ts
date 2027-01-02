@@ -154,7 +154,7 @@ export function draftError(error: unknown, /** Said when Core does not have this
   if (e?.name === "ApiError" && typeof e.status === "number" && e.status >= 400 && e.status < 500) return `Not saved. ${setupError(error)}`;
   return `${DRAFT_UNKNOWN} ${setupError(error)}`;
 }
-export const DRAFT_UNKNOWN = "It is unknown whether the draft was saved. Check the channel's versions before you try again.";
+export const DRAFT_UNKNOWN = "It is unknown whether the draft was saved. It may still appear in the channel's version list, so look there before you try again.";
 
 export const STOP_LABEL = "Stop copying this channel";
 /** What a stop does: in the confirm step and again in its outcome. */
@@ -258,6 +258,11 @@ export function buildConfig(template: Obj, symbols: Config["symbols"]): Config {
 
 /** One text per content, whatever the order of the contract map. */
 export const printConfig = (c: Config) => JSON.stringify([c.template, ENVIRONMENTS.map((env) => Object.entries(c.symbols[env]).sort())]);
+
+/** The chosen version. Core lists only the newest ones, so the one that was
+ *  `opened` stays open, with the edits on it, when it drops off that list. */
+export const openVersion = (list: Version[], chosen: number | null, opened: Version | null): Version | null =>
+  list.find((v) => v.version === chosen) ?? (list.length && opened?.version === chosen ? opened : null);
 
 /** What the editor holds. `shown` is its content (null: not valid JSON),
  *  `open` the version it started from, `saved` the last draft Core saved with

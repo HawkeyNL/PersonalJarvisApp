@@ -9,6 +9,7 @@ import { watch } from "vue";
 import { copierFailure, readStatus, type CopierEnv, type HaltScope } from "./copier";
 import { createHalts } from "./copierHalt";
 import { createSignedLimits } from "./copierLimits";
+import { createDrafts } from "./copierDraft";
 import { createSigns } from "./copierSign";
 import { type Config, type HistoryDays, type Mandate } from "./copierSetup";
 import { homeNodeConfig } from "./homeNode";
@@ -89,6 +90,10 @@ export const signedLimits = createSignedLimits((channel, env) => call((f, set) =
 watch(devDataSet, signedLimits.reset, { flush: "sync" });
 /** Likewise for signatures. */
 export const copierSigns = createSigns(() => homeNodeConfig.value.origin);
+/** And for the one draft that can be on its way: asking again while Core may
+ *  still be working on it would cost a second AI request. */
+export const copierDrafts = createDrafts(() => homeNodeConfig.value.origin);
+watch(devDataSet, copierDrafts.clear);
 
 type Fixtures = typeof import("./copierFixtures");
 

@@ -7,7 +7,7 @@ import PageShell from "../components/PageShell.vue";
 import DevDataToggle from "../components/trading/DevDataToggle.vue";
 import "../components/trading/trading.css";
 import {
-  ENV_TEXT, ageNotice, copierFailureText, discordUrl, dispatchText, endedText, entryOrderText, isCurrent, isEnvironment, isSnowflake, isoTime, lastSeen, lastSeenText, outcomeText, preciseTime, price, quantity, readTradeDetail,
+  ENV_TEXT, ageNotice, copierFailureText, discordUrl, dispatchText, endedText, entryOrderText, followupTitle, isCurrent, isEnvironment, isSnowflake, isoTime, lastSeen, lastSeenText, outcomeText, preciseTime, price, quantity, readTradeDetail,
   sideText, tradeIssue, tradePnl, tradeState, usdt, type Signal,
 } from "../copier";
 import { COPIER_REFRESH_MS, copierApi, useCopierRead } from "../copierApi";
@@ -75,7 +75,7 @@ const events = computed<Event[]>(() => {
   const list = [
     ...(x.signal ? [of(x.signal, "Signal posted")] : []),
     { at: x.trade.opened_at_ms, title: "Trade started", detail: `Orders sent to WEEX in ${env.value?.name.toLowerCase()}.` },
-    ...x.followups.map((s) => of(s, "Follow-up posted")),
+    ...x.followups.map((s) => of(s, followupTitle(s, x.trade.message_id))),
     ...(x.trade.closed_at_ms !== null ? [{ at: x.trade.closed_at_ms, ...(x.trade.ended_by_owner !== null ? { title: "Ended by you", detail: endedText(x.trade) } : { title: "Trade closed", detail: `Result ${usdt(x.trade.realized_pnl, true)}, fees included.` }) }] : []),
   ];
   return list.sort((a, b) => a.at - b.at);

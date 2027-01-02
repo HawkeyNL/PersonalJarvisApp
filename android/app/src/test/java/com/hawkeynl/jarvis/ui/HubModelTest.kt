@@ -295,6 +295,13 @@ class HubModelTest {
     }
 
     @Test
+    fun `revoking a Mac names what is left to do on the Home Node`() {
+        for (platform in listOf("macos", "macOS"))
+            assertTrue(copierRevokeText(LinkedDevice("ab12", platform = platform))!!.endsWith("sudo jarvis devices revoke ab12"))
+        for (platform in listOf("ios", "android", "windows", "")) assertNull(copierRevokeText(LinkedDevice("ab12", platform = platform)))
+    }
+
+    @Test
     fun `revoke is never offered for this phone or before its id is known`() {
         val other = LinkedDevice("AB12", status = "active")
         val mine = LinkedDevice("cd34", status = "active")

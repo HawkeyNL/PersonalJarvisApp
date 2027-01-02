@@ -76,6 +76,11 @@ export function unlinkFailureText(error: unknown): string {
   return (error as { status?: unknown } | null)?.status === 409 ? revokeFailureText(error) : "Unlinking did not finish. Try again.";
 }
 
+/** Why a password change did not finish. After an error of the server it may be done. */
+export const passwordFailureText = (error: unknown): string =>
+  error instanceof OutcomeUnknownError || Number((error as { status?: unknown } | null)?.status) >= 500 ? `${UNCONFIRMED} To sign in, try the new password first, then the old one.`
+    : "Change not completed. Check your password and confirm with Touch ID.";
+
 /** Why a revoke did not finish; Core answers 409 for the last approver. */
 export function revokeFailureText(error: unknown): string {
   if (error instanceof OutcomeUnknownError) return `${UNCONFIRMED} The device may already be revoked; check the list.`;

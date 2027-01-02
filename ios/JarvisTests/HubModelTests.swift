@@ -431,6 +431,14 @@ final class HubModelTests: XCTestCase {
         XCTAssertEqual([Tone.ok, .warn, .error, .idle].map(diskBadge), ["OK", "Filling up", "Nearly full", "Unknown"])
     }
 
+    func testRevokingAMacNamesWhatIsLeftToDoOnTheHomeNode() {
+        func text(_ platform: String) -> String? {
+            copierRevokeText(LinkedDevice(id: "ab12", name: "x", platform: platform, status: "active", created_at: nil))
+        }
+        for platform in ["macos", "macOS"] { XCTAssertEqual(text(platform)?.hasSuffix("sudo jarvis devices revoke ab12"), true) }
+        for platform in ["ios", "android", "windows", ""] { XCTAssertNil(text(platform)) }
+    }
+
     func testOnlyOtherActiveDevicesCanBeRevoked() {
         func device(_ id: String, _ status: String = "active") -> LinkedDevice {
             LinkedDevice(id: id, name: id, platform: "ios", status: status, created_at: nil)

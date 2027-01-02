@@ -39,6 +39,7 @@ import com.hawkeynl.jarvis.network.stuckCount
 import com.hawkeynl.jarvis.network.SystemUsage
 import com.hawkeynl.jarvis.network.usd
 import com.hawkeynl.jarvis.network.valueOrNull
+import com.hawkeynl.jarvis.security.PairingApproval
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -516,6 +517,11 @@ fun isOwnDevice(device: LinkedDevice, own: String?): Boolean = own != null && de
 
 /** Revoke is offered only for another active device, and only once this phone's own id is known. */
 fun revocable(device: LinkedDevice, own: String?): Boolean = own != null && device.status == "active" && !isOwnDevice(device, own)
+
+/** Only the Mac app signs limits for copy trading. The copier's broker has its own list of
+ *  trusted keys, which Core cannot change, so revoking a Mac here is not enough. */
+fun copierRevokeText(device: LinkedDevice): String? = if (!device.platform.equals("macos", ignoreCase = true)) null else
+    "If this Mac signed limits for copy trading, they stay valid until you also run this on the Home Node: sudo jarvis devices revoke ${PairingApproval.displayName(device.id, 64)}"
 
 // --- Overview tiles ---------------------------------------------------------------------------
 // The Jarvis tab's tiles. Pure, so the desktop Overview can mirror them (hubModel.ts) and tests

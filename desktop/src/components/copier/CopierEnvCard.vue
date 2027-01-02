@@ -3,7 +3,7 @@ import { computed, watch } from "vue";
 import CopierSign from "./CopierSign.vue";
 import InfoTip from "../InfoTip.vue";
 import { RULES, limitRule } from "../../copierRules";
-import { ENV_TEXT, ageNotice, disabledText, envState, haltKeepFacts, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, timeText, unknownStrategyText, unsavedHaltText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
+import { ENV_TEXT, LIVE_LATER, ageNotice, disabledText, envState, haltKeepFacts, activeStrategies, isCurrent, isoTime, limitUse, liveOff, mandateText, openTrades, sendsOrders, timeText, unknownStrategyText, unsavedHaltText, usdt, type CopierChannel, type CopierEnv, type CopierStatus } from "../../copier";
 import { copierApi, signedLimits } from "../../copierApi";
 import { signTone } from "../../trading";
 
@@ -14,6 +14,8 @@ defineEmits<{ halt: [close: boolean]; resumed: [] }>();
 const text = computed(() => ENV_TEXT[props.env]);
 const e = computed(() => props.status[props.env]);
 const st = computed(() => envState(props.env, props.status, props.now, props.channelsKnown ? props.channels : null));
+/** Core sends orders to this account at all. */
+const sends = computed(() => sendsOrders(props.env, props.status));
 const off = computed(() => liveOff(props.env, props.status));
 const open = computed(() => openTrades(e.value).length);
 const account = computed(() => e.value?.account ?? null);
@@ -80,9 +82,9 @@ const unknown = computed(() => (e.value?.strategies ?? []).filter((s) => s.chann
       <CopierSign
         :id="`resume ${env}`"
         :finished="!e.halted || e.flatten_pending" :agrees="!e.halted" :reported="`${e.halted} ${e.halt_sha256}`" :label="`Resume ${text.name.toLowerCase()}`" :title="`Resume ${text.name.toLowerCase()}?`" :live="env === 'production'" :blocked="resumeBlocked"
-        :subject="`${e.halt_sha256}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. New trades can open again.`" @settled="$emit('resumed')"
+        :subject="`${e.halt_sha256} ${sends}`" :sign="() => copierApi.resume(env, e?.halt_sha256 ?? '')" :done="`${text.name} is resumed. ${sends ? 'New trades can open again.' : LIVE_LATER}`" @settled="$emit('resumed')"
       >
-        <li>New trades can open again in this account only.</li>
+        <li>{{ sends ? "New trades can open again in this account only." : `Only for this account. ${LIVE_LATER}` }}</li>
         <li v-for="fact in haltKeepFacts(env, status, now)" :key="fact">{{ fact }}</li>
         <li>A channel the broker switched off stays off until you sign its limits again.</li>
       </CopierSign>

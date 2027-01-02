@@ -72,7 +72,8 @@ export function statusFixture(set: FixtureSet) {
       }),
       production: env({ trades: [trade(3, { ...liveBtc, protected: false, issue: "close_failed", unrealized_pnl: "-88.4" })], strategies: [strategy(1)] }),
     };
-    default: return { ...base, simulation: demoSim(), production: demoLive() };
+    // One set where Core sends live orders; without the field it sends none.
+    default: return { ...base, live_orders_supported: true, simulation: demoSim(), production: demoLive() };
   }
 }
 
