@@ -7,7 +7,7 @@ withDefaults(defineProps<{ sets?: readonly DataSet[] }>(), { sets: () => DATA_SE
 const dev = import.meta.env.DEV;
 const LABEL: Record<DataSet, string> = {
   live: "Live", core: "Core shape", demo: "Demo data", worst: "Worst case", empty: "Empty", stale: "Stale", offline: "Not connected", loading: "Loading",
-  disabled: "Off", paused: "Paused",
+  disabled: "Off", paused: "Paused", halted: "Halted", "live-off": "Live trading off",
 };
 </script>
 

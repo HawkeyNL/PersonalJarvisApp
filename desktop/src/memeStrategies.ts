@@ -101,7 +101,7 @@ export const STRATEGY_LIMITS = { strategies: 20, versions: 20, diff: 64, config:
 
 /** Core's strategy id rule; also used for the route and the native call. */
 export const isStrategyId = (x: unknown): x is string => typeof x === "string" && /^[a-z0-9-]{1,32}$/.test(x);
-const isCode = (x: unknown, max = 32) => typeof x === "string" && x.length <= max && /^[a-z][a-z0-9_]*$/.test(x);
+export const isCode = (x: unknown, max = 32) => typeof x === "string" && x.length <= max && /^[a-z][a-z0-9_]*$/.test(x);
 const isVersion = (x: unknown) => isCount(x) && (x as number) >= 1 && (x as number) <= 0xffffffff;
 /** Display text from Claude: bounded. Shown through `plain`, which drops
  *  control and format characters (bidi overrides, zero-width, tag
@@ -109,7 +109,7 @@ const isVersion = (x: unknown) => isCount(x) && (x as number) >= 1 && (x as numb
  *  HTML. A character Core lets through never fails the whole record, which
  *  would also hide the Disable button. */
 const isPlain = (x: unknown, max: number) => typeof x === "string" && [...x].length <= max;
-const plain = (x: unknown) =>
+export const plain = (x: unknown) =>
   (typeof x === "string" ? x.replace(/[\p{Cc}\u2028\u2029]/gu, " ").replace(/\p{Cf}/gu, "") : "") || null;
 const isJson = (x: unknown, max: number) => {
   try {

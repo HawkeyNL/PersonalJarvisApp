@@ -12,9 +12,9 @@ import {
 } from "./memecoin";
 import { memeHint, type EnableReview, type MemeHint } from "./memeStrategies";
 import { COPY_SIGNALS_LIMIT } from "./memeCopy";
-import { devDataSet, type FixtureSet } from "./tradingApi";
+import { MEME_DATA_SETS, devDataSet, keepDevDataSet, type FixtureSet } from "./tradingApi";
 
-async function signedIn(): Promise<void> {
+export async function signedIn(): Promise<void> {
   const auth = await currentAuthStatus();
   if (!auth.authenticated) throw { name: "ApiError", status: 401 };
 }
@@ -121,18 +121,28 @@ async function fetchMeme(live: () => Promise<unknown>, fixture: (f: Fixtures, se
   return live();
 }
 
-/** Load one memecoin read, again whenever the dev data set changes. Only the
- *  newest request may set the state. `refresh` is the background variant: it
- *  merges with `merge` when given, and a failure keeps what is shown and only
- *  sets `quietFailure`; `keepShown` makes `reload` keep it on a failure too. */
-export function useMemeRead<T>(opts: {
-  live: () => Promise<unknown>;
-  fixture: (f: Fixtures, set: FixtureSet) => unknown;
-  /** Response guard from memecoin.ts; null = invalid. */
+type ReadOptions<T> = {
+  /** Response guard; null = invalid. */
   read: (x: unknown) => T | null;
   merge?: (have: T, fresh: T) => T;
   keepShown?: boolean;
-}): { state: Ref<MemeRead<T>>; quietFailure: Ref<MemeFailure | null>; reload: () => Promise<void>; refresh: () => Promise<void> } {
+};
+type Read<T> = { state: Ref<MemeRead<T>>; quietFailure: Ref<MemeFailure | null>; reload: () => Promise<void>; refresh: () => Promise<void> };
+
+/** Load one memecoin read (see useRead). */
+export function useMemeRead<T>({ live, fixture, ...opts }: ReadOptions<T> & {
+  live: () => Promise<unknown>;
+  fixture: (f: Fixtures, set: FixtureSet) => unknown;
+}): Read<T> {
+  keepDevDataSet(MEME_DATA_SETS);
+  return useRead({ ...opts, load: () => fetchMeme(live, fixture) });
+}
+
+/** Load one read, again whenever the dev data set changes. Only the newest
+ *  request may set the state. `refresh` is the background variant: it
+ *  merges with `merge` when given, and a failure keeps what is shown and only
+ *  sets `quietFailure`; `keepShown` makes `reload` keep it on a failure too. */
+export function useRead<T>(opts: ReadOptions<T> & { load: () => Promise<unknown> }): Read<T> {
   const state = ref({ kind: "loading" }) as Ref<MemeRead<T>>;
   const quietFailure = ref<MemeFailure | null>(null);
   let seq = 0;
@@ -146,7 +156,7 @@ export function useMemeRead<T>(opts: {
     if (!background && state.value.kind !== "ok") state.value = { kind: "loading" };
     let next: MemeRead<T>;
     try {
-      const data = opts.read(await fetchMeme(opts.live, opts.fixture));
+      const data = opts.read(await opts.load());
       next = data ? { kind: "ok", data } : { kind: "failed", failure: "failed" };
     } catch (error) {
       next = { kind: "failed", failure: memeFailure(error) };
